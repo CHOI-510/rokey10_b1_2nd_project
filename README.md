@@ -4,7 +4,8 @@
 Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목) + 웹캠 2대.
 
 **모든 공정은 관제(`work_control`)를 거친다.** 파트끼리는 직접 부르지 않는다.
-구조·메시지·좌표: [docs/INTERFACES.md](docs/INTERFACES.md) · 팀원 코드 합치기: [docs/MERGE.md](docs/MERGE.md)
+
+**팀원은 이 순서로 읽는다:** README → [CONTRIBUTING.md](CONTRIBUTING.md)(브랜치·PR 규칙) → [docs/MERGE.md](docs/MERGE.md)(파트별로 볼 파일과 코드 넣는 법) → [docs/INTERFACES.md](docs/INTERFACES.md)(구조·메시지·좌표)
 
 | 패키지 | 역할 |
 |---|---|
@@ -18,6 +19,7 @@ Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목
 | `work_fake` | 장비·API 없이 시험하는 가상 비전 + 로봇 + 조립 판단 |
 
 `*_template.py` 는 팀원 코드로 교체할 파일이고, 나머지는 통신·안전 검사라 그대로 쓴다.
+지금은 fake 모드까지 확인했고 **실제 로봇·카메라·GPT-4o·마이크는 아직 시험하지 않았다.**
 
 ## 빌드
 ```bash
