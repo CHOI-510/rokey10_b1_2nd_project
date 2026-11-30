@@ -9,9 +9,10 @@ from rclpy.action import GoalResponse  # noqa: E402
 from work_common.config import Config  # noqa: E402
 from work_common.control_watch import ControlWatch  # noqa: E402
 from work_common.errors import ErrorCode  # noqa: E402
+from work_common.types import RobotSafety  # noqa: E402
 from work_interfaces.action import MoveTo, PickPlace  # noqa: E402
 from work_interfaces.msg import GraspTarget  # noqa: E402
-from work_robot.motion import Motion  # noqa: E402
+from work_robot.motion import Motion, dsr_safety  # noqa: E402
 from work_robot.robot_node import DsrMotion, RobotNode  # noqa: E402
 
 POSE = [400.0, 0.0, 200.0, 0.0, 180.0, 0.0]
@@ -20,13 +21,15 @@ POSE = [400.0, 0.0, 200.0, 0.0, 180.0, 0.0]
 class FakeMotion(Motion):
     def __init__(self, width=25.0):
         super().__init__()
-        self.calls, self.width, self.on_call = [], width, lambda name: None
+        self.calls, self.args, self.width, self.on_call = [], [], width, lambda name: None
+        self.dsr_state, self.recovered = 1, 0             # 두산 상태 번호 (1 STANDBY)
 
     def __getattribute__(self, name):
         if name in ('move_to', 'grip', 'approach_hook', 'leave_hook', 'approach_table', 'lift',
                     'place_tray', 'hang', 'release', 'retreat', 'stop'):
             def call(*args):
                 self.calls.append(name)
+                self.args.append((name, args))
                 self.on_call(name)
                 if name != 'stop':
                     self.check_abort()
@@ -38,6 +41,16 @@ class FakeMotion(Motion):
 
     def grip_width(self):
         return self.width
+
+    def self_check(self):
+        return [], []
+
+    def safety(self):
+        return dsr_safety(self.dsr_state)
+
+    def recover_safe_off(self):
+        self.recovered += 1
+        self.dsr_state = 1
 
     def current_posx(self):
         return POSE
@@ -66,6 +79,7 @@ def node():
     n.cfg.poses['tray'] = POSE
     n.workspace, n.grip_tol, n.max_width = {'x': [200, 700], 'y': [-400, 400], 'z': [20, 700]}, 6, 110
     n.watch, n.lost, n.stop_at, n.goal_seq = ControlWatch(1.0), '', 0.0, 0
+    n.lost_code, n.safety, n.safety_detail = ErrorCode.CONTROL_LOST, RobotSafety.NORMAL, 'STANDBY'
     n.watch.beat('control')
     n.watch.start()
     n.event, n.publish_state = (lambda *a, **k: None), (lambda: None)
@@ -284,3 +298,95 @@ def test_shutdown_during_motion_tries_to_stop(node):
     node.on_goal(None)
     node.on_shutdown()
     assert node.motion.calls == ['stop'] and node.motion.abort.is_set() and node.closing.is_set()
+
+
+# ---------------- 움직이기 전 실패 · 공구 전달 · 점검
+def test_motion_started_tells_control_if_robot_moved(node):
+    bad = node.do_pick_place(pick(place_id='tray_2'))              # 자세 없음 -> 검사에서 실패
+    assert not bad.success and bad.failed_stage == 'CHECK' and bad.motion_started is False
+    assert node.do_pick_place(pick()).motion_started is True
+    node.cfg.poses['home'] = POSE
+    node.motion.current_posx = lambda: [float('nan')] * 6           # 이동 뒤 도착 자세 오류 -> 움직인 것
+    r = node.do_move_to(Handle(MoveTo.Goal(pose_name='home')))
+    assert not r.success and r.motion_started is True
+
+
+def test_tool_is_given_to_motion(node):
+    assert node.do_pick_place(pick()).success
+    assert node.do_pick_place(pick(place_to='HOOK', place_id='H01', **target())).success
+    args = dict(node.motion.args)                                   # 동작 이름 -> 받은 인자
+    assert args['approach_hook'][1]['id'] == 'hammer' and args['approach_hook'][2] is None
+    assert args['leave_hook'][1]['id'] == args['place_tray'][1]['id'] == args['approach_table'][1]['id'] == 'hammer'
+    assert args['hang'][1]['id'] == 'hammer' and args['hang'][2].heading_known
+    assert 'loop_to_grasp_mm' in args['hang'][1]
+
+
+def test_state_echoes_heard_control_id(node):
+    sent = []
+    node.state_pub = NS(publish=sent.append)
+    node.get_clock = lambda: NS(now=lambda: __import__('rclpy.time', fromlist=['Time']).Time(10**18))
+    RobotNode.publish_state(node)
+    assert sent[-1].control_id == 'control'
+    node.watch = ControlWatch(1.0)                                  # 신호를 못 들음
+    RobotNode.publish_state(node)
+    assert sent[-1].control_id == ''
+
+
+def test_self_check_reports_without_moving(node):
+    from work_interfaces.srv import SelfCheck
+    r = node.on_check(SelfCheck.Request(), SelfCheck.Response())
+    assert r.success and any('그리퍼 값' in w for w in r.warnings) and node.motion.calls == []
+    assert any('H02' in w and 'default_grasp_posx' in w for w in r.warnings)
+    node.workspace, node.watch = None, ControlWatch(1.0)
+    r = node.on_check(SelfCheck.Request(), SelfCheck.Response())
+    assert not r.success and len(r.problems) == 2
+    plain = RobotNode.__new__(RobotNode)                            # 연결 전 템플릿
+    plain.cfg, plain.motion, plain.workspace, plain.watch = Config(), Motion(), {'x': [0, 1]}, node.watch
+    assert any('DsrMotion' in p for p in plain.on_check(SelfCheck.Request(), SelfCheck.Response()).problems)
+
+
+# ---------------- 펜던트 비상정지 · 안전 상태
+@pytest.mark.parametrize('state, code', [(1, 'NORMAL'), (2, 'NORMAL'), (6, 'EMERGENCY_STOP'), (3, 'SAFE_OFF'),
+                                         (5, 'SAFETY_STOP'), (9, 'SAFETY_STOP'), (4, 'NOT_READY'), (99, 'UNKNOWN')])
+def test_doosan_state_map(state, code):
+    assert dsr_safety(state)[0].value == code
+
+
+def test_state_reports_safety(node):
+    sent = []
+    node.state_pub = NS(publish=sent.append)
+    node.get_clock = lambda: NS(now=lambda: __import__('rclpy.time', fromlist=['Time']).Time(10**18))
+    node.motion.dsr_state = 6
+    RobotNode.publish_state(node)
+    assert (sent[-1].safety, sent[-1].safety_detail) == ('EMERGENCY_STOP', 'EMERGENCY_STOP')
+
+
+def test_pendant_estop_stops_motion_and_blocks_goals(node):
+    def on_call(name):
+        if name == 'leave_hook':                       # 동작 중 펜던트 비상정지
+            node.motion.dsr_state, node.safety = 6, RobotSafety.EMERGENCY_STOP
+            node._watch_once()
+    node.motion.on_call = on_call
+    r = node.do_pick_place(pick())
+    assert not r.success and r.error_code == ErrorCode.ROBOT_SAFETY_STOP and r.motion_started
+    assert 'stop' in node.motion.calls and node.motion.abort.is_set()
+    assert node.on_goal(None) == GoalResponse.REJECT                   # 눌려 있는 동안 새 goal 거절
+    node.motion.dsr_state, node.safety = 1, RobotSafety.NORMAL         # 펜던트에서 해제
+    assert node.on_goal(None) == GoalResponse.ACCEPT
+
+
+def test_recover_only_from_safe_off(node):
+    from work_interfaces.srv import RecoverRobot
+    node.motion.dsr_state = 6                                           # 버튼이 눌려 있음
+    r = node.on_recover(RecoverRobot.Request(), RecoverRobot.Response())
+    assert not r.success and r.safety == 'EMERGENCY_STOP' and node.motion.recovered == 0
+    node.motion.dsr_state = 3                                           # 버튼을 풀어 서보만 꺼짐
+    r = node.on_recover(RecoverRobot.Request(), RecoverRobot.Response())
+    assert r.success and r.safety == 'NORMAL' and node.motion.recovered == 1 and node.motion.calls == []
+
+
+def test_self_check_reports_unreadable_safety(node):
+    from work_interfaces.srv import SelfCheck
+    node.motion.safety = lambda: (RobotSafety.UNKNOWN, 'Motion.safety 미구현')
+    r = node.on_check(SelfCheck.Request(), SelfCheck.Response())
+    assert r.success and any('펜던트 비상정지' in w for w in r.warnings)

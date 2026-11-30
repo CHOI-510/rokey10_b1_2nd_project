@@ -6,7 +6,7 @@ sequenceDiagram
   participant VI as 비전
   participant A as work_assembly (GPT-4o)
 
-  Note over C,A: 조립 시작 때도 같은 순서로 시작 상태(start)를 확인한다
+  Note over C,A: 조립 시작 때도 같은 순서로 시작 상태(start)를 확인한다 (시작 점검에서 조립 판단이 FAIL 이면 조립 시작은 막힘)
   C->>W: "N단계예요. ..." (필요한 공구는 FETCH 로 전달)
   Note over W,C: WAIT_WORKER · 작업자 조립 중 (공구 요청 가능)
   W->>C: "다 했어" (DONE)
@@ -19,6 +19,7 @@ sequenceDiagram
   VI-->>C: 사진 1장
   C->>A: JudgeAssembly(단계 ID, 사진)
   A-->>C: PASS / FAIL / UNSURE + 할 말
+  Note over A: 사진·결과를 ~/work_data/judge 에 저장 (정확도 계산용)
   end
 
   alt PASS

@@ -86,6 +86,16 @@ class Clients:
     def add_action(self, act_type, name):
         self._act[name] = ActionClient(self.node, act_type, name, callback_group=self.group)
 
+    # ------------------------------------------------------------ 연결 상태 (preflight·화면 표시)
+    def ready(self, name):
+        """그 서비스·Action 서버가 지금 응답할 수 있는지 (기다리지 않음)."""
+        if name in self._srv:
+            return self._srv[name].service_is_ready()
+        return name in self._act and self._act[name].server_is_ready()
+
+    def missing(self):
+        return sorted(n for n in [*self._srv, *self._act] if not self.ready(n))
+
     # ------------------------------------------------------------ goal 추적
     def _settled(self, goal):
         with self._pending_lock:

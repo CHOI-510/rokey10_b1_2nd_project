@@ -1,0 +1,11 @@
+# 비전 점검 (관제의 preflight). 로봇을 움직이지 않고, 지금 들어오는 영상만 본다
+string[] view_ids
+---
+bool   success
+int32  error_code
+string reason
+string origin                # FAKE / REAL
+builtin_interfaces/Time stamp
+bool   model_ready           # 공구 모델이 올라와 있다
+bool   tray_areas_set        # board.yaml tray_areas_mm 가 정해져 있다 (트레이가 없으면 [] 도 정한 것)
+work_interfaces/ViewCheck[] views

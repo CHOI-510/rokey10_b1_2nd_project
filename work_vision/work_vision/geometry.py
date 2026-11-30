@@ -2,10 +2,15 @@
 """카메라별 좌표 계산. 카메라마다 픽셀 -> base 좌표(project)만 다르다.
 - 고정 카메라: 호모그래피 (픽셀 -> 작업대 XY mm), z = 작업대 높이 + 공구 두께
 - 손목 카메라: 정렬된 depth + CameraInfo + (촬영 자세 @ 핸드아이). 촬영 자세와 핸드아이는 같은 TCP 기준
-point_mm 의 z 는 모든 카메라에서 공구 윗면이다. 좌표를 믿을 수 없으면 ValueError (NaN 을 내보내지 않는다)."""
+point_mm 의 z 는 모든 카메라에서 공구 윗면이다. 좌표를 믿을 수 없으면 ValueError (NaN 을 내보내지 않는다).
+설정값이 없어서 못 구하면 MissingCalibration (ValueError 의 한 종류) -> 비전은 NO_CALIBRATION 으로 답한다."""
 import numpy as np
 from work_common import geometry as g
 from work_interfaces.msg import GraspTarget
+
+
+class MissingCalibration(ValueError):
+    """보정값·공구 치수가 없어서 좌표를 구할 수 없음 (계산 실패가 아니라 설정 문제)."""
 
 
 def to_target(det, ax, project, offset_mm):
@@ -24,9 +29,15 @@ def to_target(det, ax, project, offset_mm):
                        heading_known=bool(ax.heading_known), confidence=float(det.confidence))
 
 
+def areas_at(point, areas):
+    """base XY 가 들어 있는 구역들의 id. areas = [{id, x: [lo, hi], y: [lo, hi]}] (트레이 칸)."""
+    return [a.get('id', '') for a in areas
+            if a['x'][0] <= point[0] <= a['x'][1] and a['y'][0] <= point[1] <= a['y'][1]]
+
+
 def in_areas(point, areas):
-    """base XY 가 구역 [{x: [lo, hi], y: [lo, hi]}] 중 하나에 있는지 (트레이 제외용)."""
-    return any(a['x'][0] <= point[0] <= a['x'][1] and a['y'][0] <= point[1] <= a['y'][1] for a in areas)
+    """base XY 가 구역 중 하나에 있는지 (트레이 제외용)."""
+    return bool(areas_at(point, areas))
 
 
 class HomographyGeometry:
@@ -37,9 +48,13 @@ class HomographyGeometry:
 
     def projector(self, det, frame, tool):
         if not tool.get('thickness_mm'):
-            raise ValueError('tools.yaml thickness_mm 없음 (z 를 알 수 없음)')
+            raise MissingCalibration(f'tools.yaml {det.class_id}.thickness_mm 없음 (z 를 알 수 없음)')
         z = self.z + tool['thickness_mm']
         return lambda uv: np.array([*g.homography_apply(self.H, *uv), z])
+
+    def plane_projector(self, det, frame):
+        """작업대 평면 위치만 (트레이 칸 확인용, 공구 두께가 없어도 된다)."""
+        return lambda uv: np.array([*g.homography_apply(self.H, *uv), self.z])
 
 
 class DepthGeometry:
@@ -61,3 +76,6 @@ class DepthGeometry:
             z = float(np.median(near if near.size else frame.depth[valid]))   # 주변에 없으면 공구 전체 중앙값
             return g.transform(T, g.deproject(uv[0], uv[1], z * frame.depth_scale_m * 1000.0, frame.K))
         return project
+
+    def plane_projector(self, det, frame):
+        return self.projector(det, frame, {})

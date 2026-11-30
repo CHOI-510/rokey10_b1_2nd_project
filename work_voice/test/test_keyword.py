@@ -9,7 +9,8 @@ CFG = Config()
     ('야 드라이버 줘', 'REQUEST_TOOL', 'screwdriver'), ('몽키스패너 줘', 'REQUEST_TOOL', 'wrench'),
     ('스패너 줘', 'REQUEST_TOOL', 'spanner'), ('정리해 줘', 'TIDY', ''), ('다 했어', 'DONE', ''),
     ('조립 다 됐어', 'DONE', ''), ('다 끝냈어', 'DONE', ''), ('다시 시작해', 'RESUME', ''),
-    ('드라이버 필요 없어', 'CANCEL', 'screwdriver'), ('조립 시작하자', 'START_ASSEMBLY', '')])
+    ('드라이버 필요 없어', 'CANCEL', 'screwdriver'), ('조립 시작하자', 'START_ASSEMBLY', ''),
+    ('다시 점검해', 'PREFLIGHT', ''), ('점검해 줘', 'PREFLIGHT', '')])
 def test_clear(text, command, item):
     assert parse(text, CFG) == (command, item, 0.9)
 

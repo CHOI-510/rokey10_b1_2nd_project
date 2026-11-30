@@ -1,7 +1,8 @@
 # STATUS: DONE | 관제 | TODO(P1): 쥐고 있는 공구 바로 건네기
 """정리.
 TIDY: 작업대(table_scan) 확인 -> 공구마다 STOW 작업을 큐에 넣는다 (낮은 우선순위).
-STOW: 빈 후크 고르기 -> 다시 찾기 -> (위/아래 모르면 table_refine 재측정) -> PickPlace(TABLE -> HOOK) -> board_check 확인.
+STOW: 빈 후크 고르기(기본은 공구 자기 자리만) -> 다시 찾기 -> (위/아래 모르면 table_refine 재측정)
+      -> PickPlace(TABLE -> HOOK) -> board_check 확인.
 STOW 사이사이에 FETCH 가 끼어들 수 있다 (scheduler 규칙)."""
 from work_common.types import JobKind, Outcome, ToolLocation
 
@@ -42,6 +43,8 @@ def run_stow(ctx):
         return Outcome.PASS, 'already_on_board'
     hook = _choose_hook(ctx, tool, [h.hook_id for h in hooks if not h.occupied])
     if not hook:
+        if not ctx.cfg.control['tidy'].get('any_hook'):
+            ctx.announce(f'{ctx.tool_name(tool)} 자리가 비어 있지 않아서 걸 수 없어요.')
         hold('no_empty_hook')
     # 스캔 후 작업자가 가져갔을 수 있다 -> 다시 찾지 못하면 옛 좌표로 움직이지 않는다
     found = ctx.locate('table_scan', [tool])
@@ -67,11 +70,13 @@ def run_stow(ctx):
 
 
 def _choose_hook(ctx, tool, empty):
-    """P0: default_tool 후크 우선, 없으면 크기가 맞는 빈 후크 중 첫 번째."""
-    need = SIZE.get(ctx.cfg.tools[tool].get('hook_size', 'S'), 0)
+    """비어 있는 후크 중 공구의 기본 후크(board.yaml default_tool)를 고른다.
+    tidy.any_hook: true 일 때만 기본 후크가 차 있으면 크기가 맞는 다른 빈 후크를 쓴다
+    (후크 자세는 기본 공구 기준이라 로봇이 공구별로 보정해야 한다: tools.yaml loop_to_grasp_mm)."""
     hooks = ctx.cfg.hooks
+    own = [h for h in empty if hooks[h].get('default_tool') == tool]
+    if own or not ctx.cfg.control['tidy'].get('any_hook'):
+        return own[0] if own else ''
+    need = SIZE.get(ctx.cfg.tools[tool].get('hook_size', 'S'), 0)
     fits = [h for h in empty if SIZE.get(hooks[h].get('size', 'L'), 2) >= need]
-    for h in fits:
-        if hooks[h].get('default_tool') == tool:
-            return h
     return fits[0] if fits else ''

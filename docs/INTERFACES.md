@@ -16,7 +16,8 @@
 
 | state | 조건 | 하는 일 |
 |---|---|---|
-| `STOPPED` | **관제 시작 직후**, STOP, 로봇 동작 실패·결과 불확실·동작 뒤 확인 실패, 관제 내부 오류 | RESUME 전까지 새 작업을 시작하지 않음 |
+| `CHECKING` | 통과해야 일을 받는 점검 중 (켜진 직후, 점검 실패 뒤 RESUME) | 로봇은 움직이지 않음. TEXT·STOP 만 받음 |
+| `STOPPED` | 시작 점검 실패, STOP, 로봇 동작 실패·결과 불확실·동작 뒤 확인 실패, 관제 내부 오류 | RESUME 전까지 새 작업을 시작하지 않음 |
 | `BUSY` | 작업 하나를 실행 중 | 새 명령은 큐에 넣음 |
 | `WAIT_WORKER` | 조립 중이고 작업자 차례 | DONE 을 기다림. 공구 요청·정리도 가능 |
 | `READY` | 그 밖의 경우 | 명령을 기다림 |
@@ -25,39 +26,74 @@
 - 작업: `FETCH`(1) → `INSPECT`·`FASTEN`(2) → `TIDY`·`STOW`(3). 작은 번호 먼저. `TIDY` 는 공구별 `STOW` 로 나뉜다. `FASTEN` 은 미구현(HOLD).
 - 작업 결과: `PASS` / `FAIL`(조립 미완료) / `HOLD`(못 함·판단 못 함·중단).
 - 공구 위치: `SLOT`(후크) / `HANDED`(건넴) / `FLOOR`(작업대) / `UNKNOWN`. 힌트로만 쓰고 움직이기 전에 비전으로 다시 찾는다.
-- 로봇: `motion` = `MOVING` / `STOPPED` / `UNKNOWN`, `grip` = `EMPTY` / `HOLDING` / `UNKNOWN`.
+- 로봇: `motion` = `MOVING` / `STOPPED` / `UNKNOWN`, `grip` = `EMPTY` / `HOLDING` / `UNKNOWN`,
+  `safety` = `NORMAL` / `EMERGENCY_STOP` / `SAFETY_STOP` / `SAFE_OFF` / `NOT_READY` / `UNKNOWN` (컨트롤러 안전 상태, 아래 "정지와 재개").
   `RobotState.STOPPED` 는 **로봇이 실제로 멈춘 것**이고, 관제의 `STOPPED` 는 **새 작업을 막은 것**이다.
-- 지금 쓸 수 있는 명령은 `allowed_commands` 에 있다.
+- **가정 1: 같은 종류 공구는 하나다.** 비전이 같은 클래스를 두 개 주면 confidence 가 높은 것만 쓰고, 정리도 종류당 한 번만 등록된다.
+- **가정 2: STOP 은 관제 lock 을 거친다.** `ctx.commit()` 안에서 서비스·LLM 을 부르지 않는다 (부르면 STOP 이 늦어진다. 그래도 heartbeat 가 끊겨 로봇은 1초 안에 멈춘다).
+- 지금 쓸 수 있는 명령은 `allowed_commands` 에 있다. 조립 판단 점검이 FAIL 이면 `START_ASSEMBLY` 가 빠진다.
+- 화면용: `hooks`(후크 쪽에서 본 상태), `preflight_state`·`preflight`(점검 항목별 결과), `parts_missing`(지금 응답하지 않는 서비스·Action).
+
+## 시작 점검 (preflight)
+관제는 켜지면 **로봇을 움직이지 않고 유료 API 도 부르지 않는** 점검을 한다. 통과하면 바로 `READY` 가 되어 공구 요청·조립 시작을 받는다.
+다른 노드가 늦게 뜰 수 있으므로 시작 직후에는 `control.yaml startup.wait_s`(20초) 동안 다시 해 본다.
+
+| 항목 | 필수 | 확인하는 것 |
+|---|---|---|
+| `robot` | O | 로봇 Action 서버, 관제 시작 뒤 측정한 RobotState 가 `STOPPED`+`EMPTY`+`safety` 정상, **로봇이 이 관제의 heartbeat 를 듣는지**(`RobotState.control_id` 왕복), 끝나지 않은 goal, 로봇 자체 점검(`/work/robot/check`) |
+| `board_check` | O | 후크 확인 카메라 영상, 공구 모델, 후크 ROI |
+| `table_scan` | O | 작업대 카메라 영상, 공구 모델, 좌표 보정값, 트레이 영역 |
+| `table_refine`, `hook_refine` | - | 손목 카메라 영상·depth·보정값. 없으면 그 과정만 못 씀 (WARN) |
+| `assembly` | - | 조립 판단 자체 점검(API 키, 정답 사진), 조립 사진 카메라. FAIL 이면 `START_ASSEMBLY` 만 막힌다 |
+| `voice` | - | 문장 해석 서비스. 없으면 버튼·CLI 만 (WARN) |
+| `config` | - | 실제 로봇에 보낼 자세 중 비어 있는 것, 기본 후크가 없는 공구, (실제 비전이면) `thickness_mm` 없는 공구 (WARN) |
+
+- 필수 항목이 하나라도 FAIL 이면 `STOPPED` + `hold_reason`(무엇이 왜) + 안내 말. 고친 뒤 **RESUME 하면 다시 점검**하고, 통과해야 `READY` 가 된다.
+  점검을 통과하기 전에는 STOP 을 눌러도 이 조건이 풀리지 않는다.
+- `PREFLIGHT`(버튼 "점검", `cli check`, "다시 점검해")로 언제든 다시 한다. 작업 중이면 끝난 뒤에 한다. 이때 state 는 그대로이고
+  `preflight_state=CHECKING` 으로 보인다 (그 사이 들어온 명령은 점검 뒤에 실행). `READY` 에서 실패하면 `STOPPED` 가 된다.
+- 결과는 `task_result`(`kind=PREFLIGHT`)와 `event_log`(`stage=PREFLIGHT`)에 남는다. 터미널에서는 `cli status`.
+- `startup.auto_ready: false` 면 통과해도 `STOPPED` 로 두고 사람이 RESUME 한다 (실물 첫 시험용).
+- 점검 서비스: `/work/vision/check`(`CheckVision`), `/work/robot/check`·`/work/assembly/check`(`SelfCheck`). 노드가 처리하므로 팀원 코드는 바꾸지 않아도 된다
+  (로봇은 `Motion.self_check()` 를 채우면 장비 연결까지 본다).
 
 ## 서비스 · Action
 | 이름 | 타입 | 제공 | 내용 |
 |---|---|---|---|
 | `/work/job_command` | `JobCommand` | 관제 | 모든 명령의 입구 |
-| `/work/emergency_stop` | `EmergencyStop` | 관제 | STOP 과 같음 (STOP 버튼용) |
+| `/work/emergency_stop` | `EmergencyStop` | 관제 | STOP 과 같음 (관제 모니터·작업자 화면 STOP 버튼) |
 | `/work/voice/parse_command` | `ParseCommand` | 음성 | 문장 → 명령·공구·되물을지 |
-| `/work/vision/locate_tools` | `LocateTools` | 비전 | 카메라 → `GraspTarget[]` (트레이에 있는 공구는 제외) |
+| `/work/vision/locate_tools` | `LocateTools` | 비전 | 카메라 → `GraspTarget[]` (트레이에 있는 공구는 제외) + 차 있는 트레이 칸 `tray_occupied` |
 | `/work/vision/inspect_board` | `InspectBoard` | 비전 | 카메라 → `HookState[]` |
 | `/work/vision/capture_image` | `CaptureImage` | 비전 | 카메라 → 요청 이후에 찍힌 사진 1장 |
 | `/work/assembly/judge` | `JudgeAssembly` | 조립 판단 | 제품·단계 ID·사진 → `PASS` / `FAIL` / `UNSURE` + 할 말 |
 | `/work/robot/move_to` | `MoveTo` | 로봇 | 자세 이름 → `reached_posx` |
 | `/work/robot/pick_place` | `PickPlace` | 로봇 | 공구를 집어서 놓기 |
+| `/work/vision/check` | `CheckVision` | 비전 | 카메라별 영상·depth·보정값·ROI (점검용, 검출 안 함) |
+| `/work/robot/check` · `/work/assembly/check` | `SelfCheck` | 로봇 · 조립 판단 | 움직이지 않는 자체 점검 → `problems` / `warnings` |
+| `/work/robot/recover` | `RecoverRobot` | 로봇 | `SAFE_OFF`(서보 꺼짐)일 때만 서보를 다시 켠다. 움직이지 않음. 관제가 RESUME 때만 부름 |
 
 관제만 부르는 것: 비전·조립 판단·로봇·`ParseCommand`. 비전 응답에는 모두 `success · error_code · reason · origin · stamp` 가 있다.
 
 | PickPlace | pick_from | place_to | target |
 |---|---|---|---|
-| 타공판 공구 건네기 | HOOK | TRAY | 선택 |
-| 작업대 공구 건네기 | TABLE | TRAY | 필수 |
+| 타공판 공구 건네기 | HOOK | TRAY (`place_id` = 빈 칸) | 선택 |
+| 작업대 공구 건네기 | TABLE | TRAY (`place_id` = 빈 칸) | 필수 |
 | 작업대 공구 정리 | TABLE | HOOK | 필수, `heading_known=true` |
 
 트레이에서 바로 집는 동작은 없다. 작업자가 다 쓴 공구를 작업대에 놓으면 정리한다.
+- **트레이 칸:** `control.yaml fetch.trays` 순서로 비전이 비었다고 한 첫 칸에 놓는다. 칸 이름은 `poses.yaml`(놓는 자세)·`board.yaml tray_areas_mm[].id`(영역)와 같다.
+  다 차 있으면 **집기 전에** 작업자에게 알리고 그 작업만 HOLD 한다 (겹쳐 놓지 않음).
+- **후크:** `tidy.any_hook: false`(기본)면 공구는 자기 후크(`board.yaml default_tool`)에만 건다. 자기 후크가 차 있으면 알리고 정리하지 않는다.
+  `true` 면 맞는 크기의 빈 후크 아무 데나 건다. 이때 로봇은 공구마다 걸기 자세를 보정해야 한다 (`Motion` 이 받는 `tool`, `tools.yaml loop_to_grasp_mm`).
+- **움직이기 전 실패:** `MoveTo`·`PickPlace` 결과의 `motion_started=false`(설정·좌표 검사에서 실패)는 로봇이 움직이지 않은 것이므로 관제를 멈추지 않고 그 작업만 HOLD 한다.
 
 ## 토픽
 | 이름 | 타입 | 발행 → 구독 |
 |---|---|---|
 | `/work/control_status` | `ControlStatus` | 관제 → UI, 음성 |
 | `/work/announce` | `String` | 관제 → TTS |
-| `/work/robot/state` | `RobotState` | 로봇 → 관제 (5Hz) |
+| `/work/robot/state` | `RobotState` | 로봇 → 관제 (5Hz). 정지·파지·안전 상태(펜던트 비상정지)·들은 관제 ID |
 | `/work/control/heartbeat` | `String` (관제 ID) | 관제 → 로봇 (10Hz) |
 | `/work/task_result` | `TaskResult` | 관제 → DB |
 | `/work/event_log` | `LogEvent` | 전체 → DB, 관제 모니터 |
@@ -80,6 +116,8 @@
 - 단계 ID 는 `recipe.yaml`(순서·안내·공구)과 `work_assembly/config/criteria.yaml`(확인 기준·정답 사진)이 같아야 한다.
   기준이 없는 단계가 있으면 work_assembly 가 시작되지 않는다. 확신이 `min_confidence` 보다 낮은 PASS 는 UNSURE 가 된다.
 - `mode:=real` 에서는 FAKE 사진이나 FAKE 판단을 쓰지 않는다.
+- 판단한 사진과 결과는 work_assembly 가 `~/work_data/judge/` 에 남긴다 (`judgements.jsonl` 의 `truth` 는 사람이 나중에 채워 정확도를 센다).
+  손·얼굴이 나올 수 있으니 저장소에 올리지 않는다.
 
 ## 문장 명령
 1. 음성·UI 는 문장을 `JobCommand(command=TEXT, text=문장)` 로 보낸다. 응답 `parsing` 은 접수했다는 뜻이고, 결과는 announce 와 control_status 로 온다.
@@ -91,18 +129,36 @@
    문장으로 한 답은 말할 때 묻고 있던 질문에만 쓴다.
 
 ## 정지와 재개
+**비상정지는 세 곳에서 된다.**
+
+| 어디서 | 어떻게 관제에 오나 | 관제가 하는 일 |
+|---|---|---|
+| 관제 모니터 STOP 버튼 | `EmergencyStop` (`source=admin`) | 아래 STOP |
+| 작업자 화면 STOP 버튼 (음성 "멈춰", `cli stop` 도 같음) | `EmergencyStop` / `JobCommand STOP` | 아래 STOP |
+| **티치 펜던트 비상정지 버튼** | 로봇 컨트롤러가 바로 멈추고, 로봇 노드가 `RobotState.safety=EMERGENCY_STOP` 로 알림 (0.2초 주기) | 바로 `STOPPED` + 안내. 하던 goal 은 `ROBOT_SAFETY_STOP` 으로 끝남 |
+
+- 펜던트 쪽 순서: 버튼 누름(`EMERGENCY_STOP`, 재개 안 받음) → 버튼 풂(`SAFE_OFF`, "재개라고 말하면 서보를 켜고 다시 점검할게요")
+  → RESUME → 관제가 `/work/robot/recover` 로 **서보만** 켬(움직이지 않음) → 시작 점검 → 통과하면 `READY`, 남은 큐 실행.
+- 보호 정지(`SAFETY_STOP`: 충돌 감지 등)와 `NOT_READY`(티칭 모드 등)는 펜던트에서 해제한다. 해제되면 "정상으로 돌아왔어요" → RESUME → 시작 점검.
+- 로봇 노드는 안전 정지 상태에서 goal 을 받지 않는다. 관제도 `safety` 가 정상이 아니면 새 동작을 보내지 않는다.
+- `safety=UNKNOWN`(로봇 쪽 `Motion.safety()` 미구현)이면 펜던트 비상정지를 관제가 모른다. 로봇은 물리적으로 멈추지만 관제는
+  다음 동작이 실패할 때 알게 된다. 시작 점검이 WARN 으로 알려 준다.
+- STOP 은 확인 창 없이 바로 보낸다 (1차 프로젝트 관리자 GUI 는 확인 창이 있었음).
 - STOP: 새 작업을 막고 Action 에 취소를 요청한다. 대기 큐는 남긴다. 해석 중이던 문장은 버린다.
 - 로봇 동작 실패, 결과 불확실, 동작 뒤 확인 실패도 `STOPPED` 로 멈춘다 (`hold_reason`).
 - RESUME: 보낸 Action 이 모두 끝나고, **그 뒤에 로봇에서 측정한** RobotState 가 `STOPPED` + `EMPTY` 일 때만 (`resume_ready`).
   중단된 작업은 다시 하지 않고 남은 큐만 실행한다. 공구를 쥐고 있으면 사람이 안전 절차에 따라 빼낸다.
 - 새 로봇 동작도 같은 RobotState 조건일 때만 보낸다. 1초 넘게 새로 측정한 상태가 없거나, 시계가 안 맞거나, FAKE·REAL 로봇이 같이 있으면 보내지 않는다.
 - `RobotState.stamp` 는 발행한 시각이 아니라 **장비에서 상태를 읽은 시각**이다. 로봇과 관제를 다른 PC 에서 실행하면 시간을 동기화한다.
-- **관제는 켜질 때마다 `STOPPED` 로 시작한다.** 이전 큐와 조립 단계는 남지 않는다. 사람이 확인하고 RESUME 한다 (조건은 위와 같고, 시작 이후에 측정한 상태만 쓴다).
+- **관제는 켜지면 시작 점검을 하고, 통과하면 `READY` 가 된다** (위 "시작 점검"). 이전 큐와 조립 단계는 남지 않는다. 로봇 상태는 시작 이후에 측정한 것만 쓴다.
+- 같은 자세로 `MoveTo` 를 연달아 보내지 않는다 (마지막 이동 뒤 로봇이 움직이지 않았을 때만). STOP·멈춤 뒤에는 자세를 잊고 다시 보낸다.
 - **로봇 노드는 동작 중에 관제 신호가 1초(`robot.yaml control_timeout_s`) 끊기거나 관제 ID 가 바뀌면 스스로 정지한다.**
   ID 는 관제가 켜질 때마다 바뀌므로 1초 안에 다시 켜져도 알 수 있다. 결과는 `CONTROL_LOST` 실패다. 정지 명령이 실패하면 0.5초마다 다시 시도한다.
   관제 신호가 없으면 goal 을 받지 않는다. 관제는 작업 스레드가 죽거나 lock 이 풀리지 않으면 신호를 보내지 않는다.
+  로봇은 들은 관제 ID 를 `RobotState.control_id` 로 돌려보낸다 (시작 점검에서 왕복 확인).
+  그래서 STOP 의 취소 요청이 네트워크 문제로 로봇에 닿지 않으면 신호도 끊긴 것이므로 로봇이 1초 안에 스스로 멈춘다.
 - 로봇 노드·PC 가 꺼지거나 `stop()` 이 동작하지 않으면 소프트웨어로 멈출 수 없다. **물리 비상정지가 꼭 필요하다.**
-- 화면은 상태가 2초 끊기면 "연결 끊김"을 표시한다. STOP 이 2초 안에 확인되지 않으면 물리 비상정지를 누르라고 알린다.
+- 화면은 상태가 2초 끊기면 "연결 끊김"을 표시한다. STOP 이 2초 안에 확인되지 않으면 물리 비상정지를 누르라고 알린다 (기준과 문구는 `work_common/ui_contract.py`).
 - 조립 검사가 실패·취소·중단되면 같은 단계에서 DONE 으로 다시 검사한다.
 - 급한 명령이 와도 실행 중인 작업은 끊지 않고 다음 순서에 끼워 넣는다 (STOP 제외).
 
@@ -122,17 +178,17 @@
 
 | 과정 | 하는 일 | 기본 카메라 (촬영 자세) |
 |---|---|---|
-| `board_check` | 후크 상태 | `side_view` |
-| `table_scan` | 작업대 공구 찾기 | `top_view` |
+| `board_check` | 후크 상태 | `side_view` (`home`) |
+| `table_scan` | 작업대 공구 찾기 | `top_view` (`home`) |
 | `table_refine` | 공구 방향을 모를 때 다시 보기 | `robot_view` (`view_table`) |
 | `hook_refine` | 걸린 공구 다시 재기 (기본 꺼짐) | `robot_view` (후크별 `view_pose`) |
 | `assembly` | 조립 확인 사진 | `robot_view` (`view_assembly`) |
 
-- 손목 카메라(`robot_view`, RealSense)는 자세가 꼭 필요하다. 고정 카메라에도 자세를 넣으면 로봇이 화면을 비켜 준다.
+- 손목 카메라(`robot_view`, RealSense)는 자세가 꼭 필요하다. 고정 카메라에도 자세를 넣으면 로봇이 화면을 비켜 준다 (기본: `home`. 로봇 팔이 후크·작업대를 가리지 않는 자세로 티칭).
 - 카메라를 바꾸면 필요한 값도 채운다. 사진은 추가 설정이 없고, 후크 확인은 `board.yaml rois.<카메라>`,
   공구 좌표는 그 카메라의 보정값(고정: `homography` + `table_z_mm`, 손목: `hand_eye`)이 필요하다. 없으면 `NO_CALIBRATION`.
 - 고정 카메라의 공구 좌표는 작업대 평면 기준이라 작업대가 보여야 한다. 조립 사진의 카메라를 바꾸면 정답 사진도 다시 찍는다.
-- 없는 카메라·자세, 자세 없는 손목 카메라는 관제가 시작할 때 오류로 알린다.
+- 없는 카메라·자세, 자세 없는 손목 카메라, 설정끼리 이름이 안 맞는 것(recipe·후크의 공구, 후크 `view_pose`, `fetch.trays` ↔ 자세·트레이 영역)은 관제가 시작할 때 오류로 알린다.
 - **영상 받는 방법은 launch 의 `camera_mode`(real / udp / topic)로 고른다** ([README](../README.md)). 토픽은 `work_common/camera_topics.py` 한 곳에서 정하고 비전과 관제 모니터가 같은 방식을 쓴다.
   udp 는 `/camera_udp/<카메라>/image_raw` 로 따로 나오고 **Depth 가 없다** (손목 공구 좌표는 `NO_DEPTH`). 시각은 받은 시각이라 2.5초를 더 기다린다 (`cameras.yaml udp.settle_s`).
 - 구독은 `CAMERA_QOS`(BEST_EFFORT), 해상도는 학습과 같은 640×480.
@@ -140,4 +196,4 @@
 - 카메라와 비전을 다른 PC 에서 실행하면 시간을 동기화한다.
 - 비전 모델의 클래스 이름은 `tools.yaml` 키와 같아야 한다 (고리는 `loop`).
 
-그림: `docs/diagrams/` (0 구성, 1 상태는 PNG / 2 건네기, 3 정리, 4 조립, 5 정지는 Mermaid `.mmd`)
+그림: `docs/diagrams/` (0 구성, 1 상태는 PNG / 2 건네기, 3 정리, 4 조립, 5 정지, 6 시작 점검은 Mermaid `.mmd`)

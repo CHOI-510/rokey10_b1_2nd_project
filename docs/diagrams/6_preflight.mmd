@@ -1,0 +1,30 @@
+sequenceDiagram
+  autonumber
+  actor W as 작업자
+  participant C as 관제
+  participant R as 로봇
+  participant V as 비전
+  participant A as 조립 판단
+
+  rect rgb(238,237,254)
+  Note over C: 켜짐 · state=CHECKING · 새 작업 막음 (로봇은 움직이지 않음)
+  C->>R: heartbeat(관제 ID) 10Hz
+  R-->>C: RobotState STOPPED · EMPTY · control_id=관제 ID
+  C->>R: /work/robot/check (SelfCheck)
+  R-->>C: problems · warnings
+  C->>V: /work/vision/check (CheckVision: 쓰는 카메라들)
+  V-->>C: 카메라별 영상 · depth · 보정값 · ROI · 모델
+  C->>A: /work/assembly/check (SelfCheck, API 는 부르지 않음)
+  A-->>C: API 키 · 정답 사진
+  Note over C: 필수(robot · board_check · table_scan) 실패면 startup.wait_s 동안 1초마다 다시
+  end
+
+  alt 필수 항목 통과
+    C->>W: "점검을 통과했어요. 준비됐어요." · state=READY
+    W->>C: "망치 줘" → 바로 FETCH
+  else 필수 항목 실패
+    C->>W: "점검에서 문제가 있어요. board_check: side_view 영상 없음. 고친 뒤 재개라고 말해 주세요."
+    Note over C: state=STOPPED · hold_reason=점검 실패 - … · 화면에 항목별 결과
+    W->>C: (고친 뒤) RESUME → 다시 점검 (1번부터)
+  end
+  Note over C,A: assembly 만 실패: READY 이지만 START_ASSEMBLY 는 막힘 · voice 없음: 버튼·CLI 만

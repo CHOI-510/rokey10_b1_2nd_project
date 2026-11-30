@@ -62,7 +62,8 @@ def service(criteria, out, tmp_path, data=b'photo', step_id='step1'):
     (tmp_path / 'ok.jpg').write_bytes(b'reference')
     criteria['steps']['step1']['references'] = [{'file': 'ok.jpg', 'label': '정답'}]
     llm = Llm(out)
-    node = NS(criteria=criteria, judge=Judge(llm, criteria, str(tmp_path)), event=lambda *a, **k: None)
+    node = NS(criteria=criteria, judge=Judge(llm, criteria, str(tmp_path)), event=lambda *a, **k: None,
+              _save=lambda *a: None)
     req = JudgeAssembly.Request(product='demo_toy', step_id=step_id)
     req.image.data = data
     return AssemblyNode.on_judge(node, req, JudgeAssembly.Response()), llm
@@ -95,3 +96,41 @@ def test_missing_reference_photo_is_found_at_startup(criteria, tmp_path):
     criteria['steps']['step1']['references'] = [{'file': 'none.jpg', 'label': '정답'}]
     with pytest.raises(OSError):
         Judge(Llm({}), criteria, str(tmp_path))
+
+
+# ---------------- 판단 사진 기록 · 시작 점검
+def test_judgement_photo_and_row_are_saved(criteria, tmp_path):
+    pytest.importorskip('rclpy')
+    import json
+    from work_assembly.assembly_node import AssemblyNode
+    from work_interfaces.srv import JudgeAssembly
+    node = NS(save_dir=str(tmp_path / 'judge'), event=lambda *a, **k: None)
+    req = JudgeAssembly.Request(job_id='J1', product='demo_toy', step_id='step1')
+    req.image.data = b'photo'
+    AssemblyNode._save(node, req, Judgement('FAIL', '덜 끼워짐', 0.8))
+    photos = list((tmp_path / 'judge').glob('*_step1_FAIL.jpg'))
+    row = json.loads((tmp_path / 'judge' / 'judgements.jsonl').read_text(encoding='utf-8'))
+    assert len(photos) == 1 and photos[0].read_bytes() == b'photo'
+    assert row['verdict'] == 'FAIL' and row['photo'] == photos[0].name and row['truth'] == ''
+
+
+def test_save_failure_only_warns(criteria, tmp_path):
+    pytest.importorskip('rclpy')
+    from work_assembly.assembly_node import AssemblyNode
+    from work_interfaces.srv import JudgeAssembly
+    (tmp_path / 'file').write_text('x')
+    warned = []
+    node = NS(save_dir=str(tmp_path / 'file' / 'judge'), event=lambda *a, **k: warned.append(a[1]))
+    AssemblyNode._save(node, JudgeAssembly.Request(step_id='step1'), Judgement('PASS', '', 0.9))
+    assert warned == ['WARN']
+
+
+def test_self_check_without_calling_api(criteria):
+    pytest.importorskip('rclpy')
+    from work_assembly.assembly_node import AssemblyNode
+    from work_interfaces.srv import SelfCheck
+    llm = Llm(AssertionError('점검은 API 를 부르지 않는다'))
+    r = AssemblyNode.on_check(NS(llm=llm, criteria=criteria), SelfCheck.Request(), SelfCheck.Response())
+    assert r.success and r.warnings                                 # 정답 사진이 없는 단계 경고
+    llm.ready = False
+    assert not AssemblyNode.on_check(NS(llm=llm, criteria=criteria), SelfCheck.Request(), SelfCheck.Response()).success

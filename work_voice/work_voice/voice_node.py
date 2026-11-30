@@ -66,6 +66,7 @@ class VoiceNode(WorkNode):
         tools = next((x.get('tools', []) for x in self.cfg.recipe['steps'] if x['id'] == s.step_id), [])
         self.parser.step_tool = tools[0] if len(tools) == 1 else ''
         self.parser.context = {
+            'state': s.state, 'hold_reason': s.hold_reason,           # "다시 해 봐" -> 멈춰 있으면 RESUME
             'session': s.session, 'step': f'{s.step}/{s.total_steps}', 'step_id': s.step_id,
             'step_tools': tools, 'tools': {t.tool_id: t.location for t in s.tools}}
 

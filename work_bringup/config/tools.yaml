@@ -8,6 +8,7 @@ tools:
     grip_width_mm: null       # 공구를 잡았을 때 실제로 측정되는 폭 (파지 확인용). 없으면 집지 않음
     grip_force_n: 20
     grasp_offset_mm: null     # 손잡이 끝에서 몇 mm 를 잡을지 (없으면 마스크 길이의 25% 지점)
+    loop_to_grasp_mm: null    # 고리 중심 -> 잡는 점 (mm). 로봇이 걸기·꺼내기 자세를 공구별로 보정할 때 (tidy.any_hook: true 면 필요)
     thickness_mm: null        # 고정 카메라의 z(공구 윗면) 계산용. 없으면 고정 카메라로 좌표를 구하지 않음
     handle_end: wide          # PCA 폭 비교 보조 규칙 (wide | narrow)
   hammer:
@@ -17,6 +18,7 @@ tools:
     grip_width_mm: null
     grip_force_n: 30
     grasp_offset_mm: null
+    loop_to_grasp_mm: null
     thickness_mm: null
     handle_end: narrow
   wrench:
@@ -26,6 +28,7 @@ tools:
     grip_width_mm: null
     grip_force_n: 25
     grasp_offset_mm: null
+    loop_to_grasp_mm: null
     thickness_mm: null
     handle_end: narrow
   spanner:
@@ -35,6 +38,7 @@ tools:
     grip_width_mm: null
     grip_force_n: 25
     grasp_offset_mm: null
+    loop_to_grasp_mm: null
     thickness_mm: null
     handle_end: narrow
   cutter:
@@ -44,5 +48,6 @@ tools:
     grip_width_mm: null
     grip_force_n: 20
     grasp_offset_mm: null
+    loop_to_grasp_mm: null
     thickness_mm: null
     handle_end: wide

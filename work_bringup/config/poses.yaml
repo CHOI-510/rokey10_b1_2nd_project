@@ -1,9 +1,9 @@
 # 이름 붙인 자세 (posx: mm, deg, ZYZ). null 은 티칭 후 채움.
 poses:
-  home:          null
+  home:          null     # top_view·side_view 시야 밖 자세 (확인 전에 여기로 비킨다). 설치 후 카메라 화면으로 확인
   view_table:    null     # robot_view 로 작업대 정밀 확인 (정리할 때 위/아래 모르면 사용)
   view_assembly: null     # robot_view 로 조립품 확인
-  tray:          null     # 트레이 놓는 자세
+  tray:          null     # 트레이 첫 번째 칸에 놓는 자세 (control.yaml fetch.trays)
   tray_2:        null     # 트레이 두 번째 칸
   board_H01:     null     # 후크 정면 촬영 자세
   board_H02:     null

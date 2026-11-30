@@ -15,6 +15,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/LogEvent.msg"
   "msg/TaskResult.msg"
   "msg/RobotState.msg"
+  "msg/PreflightItem.msg"
+  "msg/ViewCheck.msg"
   "srv/JobCommand.srv"
   "srv/InspectBoard.srv"
   "srv/LocateTools.srv"
@@ -22,6 +24,9 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/ParseCommand.srv"
   "srv/EmergencyStop.srv"
   "srv/JudgeAssembly.srv"
+  "srv/CheckVision.srv"
+  "srv/SelfCheck.srv"
+  "srv/RecoverRobot.srv"
   "action/MoveTo.action"
   "action/PickPlace.action"
   DEPENDENCIES builtin_interfaces sensor_msgs

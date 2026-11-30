@@ -6,6 +6,8 @@
 잡는 방향 규칙: TCP +X = 공구 손잡이 -> 머리 (GraspTarget.yaw_deg). 그래서 걸 때 고리는 항상 같은 쪽.
 움직이기 전에 설정값·좌표·작업영역을 검사한다. 취소하면 motion.stop() 을 바로 부르고, 멈춘 뒤에 goal 을 끝낸다.
 동작 중 관제 신호가 끊기거나 관제가 다시 시작되면 스스로 멈춘다 (관제 신호가 없으면 goal 도 받지 않는다).
+펜던트 비상정지·보호 정지 등 컨트롤러 안전 상태(Motion.safety)를 RobotState.safety 로 알리고, 그 상태에서는
+하던 동작을 끝내고(ROBOT_SAFETY_STOP) 새 goal 을 받지 않는다. SAFE_OFF 는 관제가 요청할 때만 서보를 다시 켠다.
 이 노드나 PC 가 꺼지면 소프트웨어로는 멈출 수 없다. 물리 비상정지 장치는 별도로 반드시 둔다."""
 import math
 import threading
@@ -21,15 +23,17 @@ from work_common.control_watch import ControlWatch
 from work_common.errors import ErrorCode
 from work_common.node_base import WorkNode, run_node
 from work_common.qos import EVENT_QOS, HEARTBEAT_QOS
-from work_common.types import Origin, RobotGrip, RobotMotion
+from work_common.types import SAFETY_HALT, Origin, RobotGrip, RobotMotion, RobotSafety
 from work_interfaces.action import MoveTo, PickPlace
 from work_interfaces.msg import RobotState
+from work_interfaces.srv import RecoverRobot, SelfCheck
 
 from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 곳
 from .motion import MotionError
 
 STOP_WAIT_S = 5.0
 STOP_RETRY_S = 0.5
+RECOVER_WAIT_S = 3.0                           # 서보를 켠 뒤 NORMAL 이 될 때까지 기다리는 시간
 
 
 class RobotNode(WorkNode):
@@ -42,7 +46,9 @@ class RobotNode(WorkNode):
         self.grip_tol = rc['gripper']['grip_ok_tolerance_mm']
         self.watch = ControlWatch(rc['control_timeout_s'])
         self.goal_seq = 0                      # 늦게 끝난 정지 처리가 다음 goal 에 영향을 주지 않게
-        self.lost, self.stop_at = '', 0.0      # 관제를 잃은 이유, 다음 정지 시도 시각 (inf 면 정지 명령 성공)
+        self.lost, self.stop_at = '', 0.0      # 멈춰야 하는 이유(관제 끊김·안전 정지), 다음 정지 시도 시각 (inf 면 끝)
+        self.lost_code = ErrorCode.CONTROL_LOST
+        self.safety, self.safety_detail = RobotSafety.UNKNOWN, ''      # 마지막으로 읽은 안전 상태 (5Hz)
         self.create_subscription(String, names.CONTROL_HEARTBEAT, lambda m: self.watch.beat(m.data),
                                  HEARTBEAT_QOS, callback_group=MutuallyExclusiveCallbackGroup())
         self.state_pub = self.create_publisher(RobotState, names.ROBOT_STATE, EVENT_QOS)
@@ -51,6 +57,8 @@ class RobotNode(WorkNode):
                   cancel_callback=self.on_cancel)
         self._servers = [ActionServer(self, MoveTo, names.MOVE_TO, self.do_move_to, **kw),
                          ActionServer(self, PickPlace, names.PICK_PLACE, self.do_pick_place, **kw)]
+        self.create_service(SelfCheck, names.CHECK_ROBOT, self.on_check, callback_group=ReentrantCallbackGroup())
+        self.create_service(RecoverRobot, names.RECOVER_ROBOT, self.on_recover, callback_group=ReentrantCallbackGroup())
         # executor 가 막혀도 감시는 돌도록 타이머가 아닌 스레드로 (막히면 신호도 못 받으므로 멈추게 된다)
         self.closing = threading.Event()
         self._watcher = threading.Thread(target=self._watch_loop, daemon=True)
@@ -69,21 +77,99 @@ class RobotNode(WorkNode):
         except Exception as e:
             return RobotMotion.UNKNOWN, RobotGrip.UNKNOWN, time.monotonic(), repr(e)
 
+    def _safety(self):
+        """(RobotSafety, 컨트롤러 상태 이름). 읽지 못하면 UNKNOWN."""
+        try:
+            code, detail = self.motion.safety()
+            return RobotSafety(code), str(detail)
+        except Exception as e:
+            return RobotSafety.UNKNOWN, repr(e)
+
+    def _halt_reason(self):
+        """(지금 멈춰야 하는 이유, 에러 코드). 관제 끊김이 먼저, 그다음 컨트롤러 안전 정지."""
+        lost = self.watch.problem()
+        if lost:
+            return lost, ErrorCode.CONTROL_LOST
+        if self.safety in SAFETY_HALT:
+            return f'로봇 {self.safety.value} ({self.safety_detail})', ErrorCode.ROBOT_SAFETY_STOP
+        return '', ErrorCode.CONTROL_LOST
+
     def publish_state(self):
         motion, grip, measured_at, message = self._state()
+        self.safety, self.safety_detail = self._safety()
         now = self.get_clock().now()           # ROS 시각을 먼저 읽어야 stamp 가 실제 측정보다 늦어지지 않는다
         stamp = (now - Duration(nanoseconds=int((time.monotonic() - measured_at) * 1e9))).to_msg()
         self.state_pub.publish(RobotState(stamp=stamp, origin=Origin.REAL.value,
                                           motion=motion.value, grip=grip.value,
-                                          message=self.lost or message))
+                                          message=self.lost or message, control_id=self.watch.heard(),
+                                          safety=self.safety.value, safety_detail=self.safety_detail))
+
+    def on_check(self, _req, res):
+        """preflight: 움직이지 않고 확인한다. 상태를 읽을 수 있는지, 작업영역, 관제 신호, DsrMotion 자체 점검."""
+        res.origin = Origin.REAL.value
+        motion, grip, _, error = self._state()
+        problems, warnings = [], []
+        if error or motion == RobotMotion.UNKNOWN:
+            problems.append(f'로봇 상태를 읽을 수 없음 {error}'.strip())
+        safety, detail = self._safety()        # 안전 정지 자체는 RobotState.safety 로 관제가 본다
+        if safety == RobotSafety.UNKNOWN:
+            warnings.append(f'안전 상태를 읽지 못해 펜던트 비상정지를 관제가 알 수 없음 ({detail})')
+        if not self.workspace:
+            problems.append('robot.yaml workspace_mm 이 없음')
+        if not self.watch.heard():
+            problems.append('관제 신호(heartbeat)를 듣지 못함')
+        try:
+            more_problems, more_warnings = self.motion.self_check()
+            problems += list(more_problems)
+            warnings += list(more_warnings)
+        except Exception as e:
+            problems.append(f'DsrMotion.self_check 오류: {e!r}')
+        missing = sorted(t for t, c in self.cfg.tools.items()
+                         if not all(c.get(k) for k in ('grip_command_mm', 'grip_width_mm', 'grip_force_n')))
+        if missing:
+            warnings.append(f'그리퍼 값이 없어 집을 수 없는 공구: {", ".join(missing)}')
+        no_grasp = sorted(h for h, c in self.cfg.hooks.items() if not c.get('default_grasp_posx'))
+        if no_grasp and not self.cfg.control['fetch'].get('refine_with_wrist'):
+            warnings.append(f'default_grasp_posx 가 없어 꺼낼 수 없는 후크: {", ".join(no_grasp)}')
+        res.success, res.problems, res.warnings = not problems, problems, warnings
+        return res
+
+    def on_recover(self, _req, res):
+        """SAFE_OFF 일 때만 서보를 다시 켠다 (움직이지 않음). 비상정지·보호 정지는 펜던트에서 해제한다."""
+        safety, detail = self._safety()
+        if self.busy:
+            res.message = '동작 중에는 하지 않음'
+        elif safety == RobotSafety.NORMAL:
+            res.success, res.message = True, '이미 정상'
+        elif safety != RobotSafety.SAFE_OFF:
+            res.message = f'{safety.value}({detail}) 는 펜던트에서 원인을 확인하고 해제해야 함'
+        else:
+            self.event('SAFE_OFF -> 서보 다시 켜기 (움직이지 않음)', 'WARN', 'SAFETY')
+            try:
+                self.motion.recover_safe_off()
+                end = time.monotonic() + RECOVER_WAIT_S
+                while safety != RobotSafety.NORMAL and time.monotonic() < end:
+                    time.sleep(0.1)
+                    safety, detail = self._safety()
+                res.success = safety == RobotSafety.NORMAL
+                res.message = '서보 켜짐' if res.success else f'서보를 켠 뒤 정상 상태를 확인하지 못함 ({detail})'
+            except NotImplementedError:
+                res.message = 'DsrMotion.recover_safe_off 미구현'
+            except Exception as e:
+                res.message = f'서보 켜기 실패: {e!r}'
+        res.safety = safety.value
+        return res
 
     def on_goal(self, _goal):
+        safety, detail = self._safety()        # 펜던트 비상정지 등이면 받지 않는다
         with self.lock:                        # 확인과 예약을 한 번에 (동시에 온 goal 둘 다 받지 않게)
             if self.busy:
                 return GoalResponse.REJECT
-            problem = self.watch.start()
+            halted = f'로봇 {safety.value} ({detail})' if safety in SAFETY_HALT else ''
+            problem = halted or self.watch.start()
             if not problem:
                 self.busy, self.lost, self.stop_at = True, '', 0.0
+                self.lost_code = ErrorCode.CONTROL_LOST
                 self.goal_seq += 1
                 self.motion.abort.clear()
         if problem:
@@ -109,20 +195,22 @@ class RobotNode(WorkNode):
             time.sleep(0.1)
 
     def _watch_once(self):
-        """동작 중 관제를 잃으면 정지한다. 정지 명령이 실패하면 성공할 때까지 다시 시도한다."""
+        """동작 중 관제를 잃거나 컨트롤러가 안전 정지하면 멈춘다. 관제를 잃었을 때 정지 명령이 실패하면
+        성공할 때까지 다시 시도한다 (안전 정지는 컨트롤러가 이미 멈췄으므로 한 번만)."""
         with self.lock:
             if not self.busy:
                 return
             first = not self.lost
-            self.lost = self.lost or self.watch.problem()
+            if not self.lost:
+                self.lost, self.lost_code = self._halt_reason()
             if not self.lost or time.monotonic() < self.stop_at:
                 return
             self.motion.abort.set()
             self.stop_at = time.monotonic() + STOP_RETRY_S
-            seq, reason = self.goal_seq, self.lost
+            seq, reason, code = self.goal_seq, self.lost, self.lost_code
         stopped = self._safe_stop()            # 로그보다 정지가 먼저
         with self.lock:
-            if stopped and seq == self.goal_seq:
+            if (stopped or code == ErrorCode.ROBOT_SAFETY_STOP) and seq == self.goal_seq:
                 self.stop_at = math.inf
         if first:
             self.event(f'{reason} -> 정지', 'ERROR', 'STOP')
@@ -155,12 +243,12 @@ class RobotNode(WorkNode):
     # ------------------------------------------------------------ 공통 실행 틀
     def _execute(self, handle, act, body):
         res, t0 = act.Result(), time.monotonic()
-        current = ['']
+        current, started = [''], [False]           # started: 검사(CHECK)를 지나 첫 동작 단계에 들어갔는지
 
         def stage(name, progress, log=''):
-            current[0] = name
+            current[0], started[0] = name, True
             if self.lost:
-                raise MotionError(name, self.lost, ErrorCode.CONTROL_LOST)
+                raise MotionError(name, self.lost, self.lost_code)
             if handle.is_cancel_requested:
                 raise MotionError(name, 'cancelled', ErrorCode.CANCELLED)
             fb = act.Feedback(stage=name, progress=progress)
@@ -180,10 +268,12 @@ class RobotNode(WorkNode):
             except Exception as e:
                 code, message = ErrorCode.INTERNAL, repr(e)
             with self.lock:                    # 마지막 동작 중에 끊긴 경우도 성공으로 끝내지 않는다
-                self.lost = lost = self.lost or self.watch.problem()
+                if not self.lost:
+                    self.lost, self.lost_code = self._halt_reason()
+                lost, lost_code = self.lost, self.lost_code
             cancelled = code != ErrorCode.OK and handle.is_cancel_requested
             if lost:
-                code, message = ErrorCode.CONTROL_LOST, lost
+                code, message = lost_code, lost
             elif cancelled:
                 code = ErrorCode.CANCELLED
             if lost or cancelled:              # 멈춘 뒤에 goal 을 끝낸다
@@ -195,6 +285,7 @@ class RobotNode(WorkNode):
             with self.lock:
                 self.busy = False
         res.success, res.error_code, res.message = code == ErrorCode.OK, int(code), message
+        res.motion_started = started[0]
         if hasattr(res, 'failed_stage'):
             res.failed_stage = '' if res.success else current[0]
             res.duration_s = float(time.monotonic() - t0)
@@ -276,21 +367,22 @@ class RobotNode(WorkNode):
                 self._check_point('target', target.point_mm, 3)
                 if not math.isfinite(target.yaw_deg):
                     raise MotionError('CHECK', 'target.yaw_deg 가 숫자가 아님', ErrorCode.INVALID_REQUEST)
+            tool = dict(tool, id=goal.tool_id)        # 공구별 보정용으로 Motion 에 넘긴다
             pick_hook = self._hook(goal.pick_hook_id, target is None) if goal.pick_from == 'HOOK' else None
             place_hook = self._hook(goal.place_id, True) if goal.place_to == 'HOOK' else None
             tray = self._pose(goal.place_id) if goal.place_to == 'TRAY' else None
 
             # 2) 집기
             stage('APPROACH', 10, goal.pick_hook_id or 'table')
-            m.approach_hook(pick_hook, target) if pick_hook else m.approach_table(target)
+            m.approach_hook(pick_hook, tool, target) if pick_hook else m.approach_table(target, tool)
             stage('GRASP', 25)
             m.grip(command, force)
             res.grip_width_mm = self._check_grip(width)
             stage('LIFT', 40)
-            m.leave_hook(pick_hook) if pick_hook else m.lift()
+            m.leave_hook(pick_hook, tool) if pick_hook else m.lift()
             # 3) 놓기
             stage('HANG' if place_hook else 'PLACE', 65, goal.place_id)
-            m.hang(place_hook) if place_hook else m.place_tray(tray)
+            m.hang(place_hook, tool, target) if place_hook else m.place_tray(tray, tool)
             stage('RELEASE', 90)
             m.release()
             stage('RETREAT', 95)

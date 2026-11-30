@@ -3,7 +3,11 @@
 - 명령은 node.command(...), 정지는 node.stop() 만 쓴다
 - 버튼은 status.allowed_commands 로 켜고 끈다. STOP 은 항상 누를 수 있게 한다
 - status.confirm_question 이 있으면 네(YES) / 아니요(NO) 를 보여준다
-- CONFIRM_STEP 은 관제 화면 전용이라 여기에 두지 않는다"""
+- CONFIRM_STEP 은 관제 화면 전용이라 여기에 두지 않는다
+- state: CHECKING(시작 점검 중, 로봇은 안 움직임) / READY / BUSY / WAIT_WORKER / STOPPED.
+  STOPPED 면 hold_reason(왜 멈췄는지, 점검 실패 이유 포함)을 크게 보여주고, resume_ready 일 때 재개 버튼을 켠다
+- 점검 항목별 결과(preflight)는 관제 화면에 자세히 있다. 여기서는 FAIL 항목만 보여줘도 된다
+- robot_safety 가 NORMAL 이 아니면 (EMERGENCY_STOP 등: 펜던트 비상정지) 빨갛게 크게 보여준다"""
 import time
 
 
@@ -24,8 +28,11 @@ class Screen:
         line = (f'[{s.state}] session={s.session} step={s.step}/{s.total_steps} {s.step_id or "-"} '
                 f'판단={s.last_verdict or "-"}({s.attempts}) | now={cur} | queue={jobs}\n   tools: {tools}\n'
                 f'   allowed={s.allowed_commands} | last={s.last_reason}\n'
-                f'   robot={s.robot_origin or "-"}/{s.robot_motion}/{s.robot_grip} hold={s.hold_reason or "-"} '
-                f'resume_ready={s.resume_ready} question={s.confirm_question or "-"}')
+                f'   robot={s.robot_origin or "-"}/{s.robot_motion}/{s.robot_grip}/안전 {s.robot_safety or "-"} '
+                f'hold={s.hold_reason or "-"} '
+                f'resume_ready={s.resume_ready} question={s.confirm_question or "-"}\n'
+                f'   preflight={s.preflight_state or "-"} '
+                + ' '.join(f'{c.name}={c.level}' for c in s.preflight))
         if line != self.last:
             self.last = line
             self.node.get_logger().info('\n' + line)

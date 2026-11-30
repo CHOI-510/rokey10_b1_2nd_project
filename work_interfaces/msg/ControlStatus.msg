@@ -1,7 +1,7 @@
 # /work/control_status : UI 가 보는 유일한 상태
 builtin_interfaces/Time stamp
 string mode             # fake / real
-string state            # READY / BUSY / WAIT_WORKER / STOPPED
+string state            # CHECKING / READY / BUSY / WAIT_WORKER / STOPPED
 string session          # IDLE / ASSEMBLY
 uint8 step              # 현재 조립 단계 (1부터)
 uint8 total_steps
@@ -12,6 +12,7 @@ JobInfo current_job
 bool has_current_job
 JobInfo[] queue
 ToolState[] tools
+HookState[] hooks       # 마지막으로 본 후크 상태
 string[] allowed_commands
 string last_reason
 string last_announce
@@ -21,3 +22,7 @@ string confirm_question # 비어 있지 않으면 YES / NO 를 기다리는 중
 string robot_origin     # RobotState 요약 (오래되면 빈 값 / UNKNOWN)
 string robot_motion
 string robot_grip
+string robot_safety     # RobotState.safety (NORMAL 이 아니면 화면에 크게)
+string preflight_state  # CHECKING / PASSED / FAILED / '' (아직 안 함)
+PreflightItem[] preflight
+string[] parts_missing  # 지금 응답하지 않는 서비스·Action 이름

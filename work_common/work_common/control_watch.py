@@ -21,6 +21,11 @@ class ControlWatch:
     def _lost(self):
         return self._at is None or self.clock() - self._at > self.timeout_s
 
+    def heard(self):
+        """지금 듣고 있는 관제 ID (끊겼으면 ''). RobotState.control_id 로 돌려줘서 관제가 양방향 연결을 확인한다."""
+        with self._lock:
+            return '' if self._lost() else self._id
+
     def start(self):
         """동작을 시작할 때. 시작할 수 없는 이유 ('' 이면 가능)."""
         with self._lock:

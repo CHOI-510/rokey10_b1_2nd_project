@@ -1,9 +1,10 @@
 # STATUS: DONE | 관제
 """공구 꺼내서 건네기 (FETCH).
-1. 타공판(board_check) -> 있으면 (선택: hook_refine 재측정) -> PickPlace(HOOK -> TRAY)
-2. 작업대(table_scan) -> 있으면 PickPlace(TABLE -> TRAY)
+1. 타공판(board_check) -> 있으면 빈 트레이 칸 확인 -> (선택: hook_refine 재측정) -> PickPlace(HOOK -> 트레이 칸)
+2. 작업대(table_scan) -> 있으면 빈 트레이 칸 확인 -> PickPlace(TABLE -> 트레이 칸)
 3. 둘 다 없으면 HANDED 기록 여부에 따라 안내
-순서는 world 의 마지막 기록으로 정한다 (FLOOR 였으면 작업대 먼저)."""
+순서는 world 의 마지막 기록으로 정한다 (FLOOR 였으면 작업대 먼저).
+트레이 칸이 모두 차 있으면 집기 전에 멈추고 작업자에게 알린다 (겹쳐 놓지 않는다)."""
 from work_common.types import Outcome, ToolLocation
 
 from .base import hold
@@ -34,6 +35,7 @@ def _from_board(ctx, tool, cfg):
     hook = next((h.hook_id for h in hooks if h.occupied and h.class_id == tool), '')
     if not hook:
         return False
+    tray = ctx.free_tray(tool)                          # 집기 전에 놓을 곳부터 정한다
     target = None
     if cfg['refine_with_wrist']:
         found = ctx.locate('hook_refine', [tool], ctx.cfg.hooks[hook]['view_pose'])
@@ -42,8 +44,8 @@ def _from_board(ctx, tool, cfg):
         else:
             ctx.event('재측정 실패 -> 후크 기본 파지 자세 사용', 'WARN')
     ctx.event(f'{tool} @ {hook} 꺼내기')
-    ctx.pick_place(tool, 'HOOK', 'TRAY', cfg['target'], pick_hook_id=hook, target=target)
-    ctx.world.set_tool(tool, ToolLocation.HANDED)      # 동작 결과는 확인 단계와 따로 기록
+    ctx.pick_place(tool, 'HOOK', 'TRAY', tray, pick_hook_id=hook, target=target)
+    ctx.world.set_tool(tool, ToolLocation.HANDED, tray)  # 동작 결과는 확인 단계와 따로 기록
     if cfg['verify_board_after']:
         hooks = ctx.inspect_board(after_motion=True)
         if not any(h.hook_id == hook and not h.occupied for h in hooks):
@@ -56,7 +58,8 @@ def _from_table(ctx, tool, cfg):
     found = ctx.locate('table_scan', [tool])
     if not found:
         return False
-    ctx.event(f'{tool} 작업대에서 집기 (conf={found[0].confidence:.2f})')
-    ctx.pick_place(tool, 'TABLE', 'TRAY', cfg['target'], target=found[0])
-    ctx.world.set_tool(tool, ToolLocation.HANDED)
+    tray = ctx.free_tray(tool)                          # 같은 사진의 트레이 칸 결과를 쓴다
+    ctx.event(f'{tool} 작업대에서 집기 (conf={found[0].confidence:.2f}) -> {tray}')
+    ctx.pick_place(tool, 'TABLE', 'TRAY', tray, target=found[0])
+    ctx.world.set_tool(tool, ToolLocation.HANDED, tray)
     return True

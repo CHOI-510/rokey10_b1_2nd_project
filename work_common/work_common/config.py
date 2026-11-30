@@ -24,10 +24,13 @@ def default_config_dir():
 
 def load_env(config_dir=''):
     """.env 를 찾아 환경변수로 등록 (이미 있는 값은 덮어쓰지 않음). 찾은 경로 반환.
-    찾는 순서: $WORK_ENV_FILE -> repo 루트(config 폴더 기준 ../../.env) -> ~/cobot2_ws/src/work_project/.env"""
-    cdir = os.path.realpath(config_dir or default_config_dir())   # symlink-install 이면 src 로 풀림
+    찾는 순서: $WORK_ENV_FILE -> 설정 파일의 실제 위치 기준 repo 루트 -> 설정 폴더 기준 -> ~/cobot2_ws/src/work_project/.env
+    colcon --symlink-install 은 파일마다 링크를 만들므로, 폴더가 아니라 파일(llm.yaml)의 실제 위치를 따라가야 src 가 나온다."""
+    cdir = config_dir or default_config_dir()
+    real = os.path.dirname(os.path.realpath(os.path.join(cdir, 'llm.yaml')))
     candidates = [os.environ.get('WORK_ENV_FILE', ''),
-                  os.path.join(cdir, '..', '..', '.env'),
+                  os.path.join(real, '..', '..', '.env'),
+                  os.path.join(os.path.realpath(cdir), '..', '..', '.env'),
                   os.path.expanduser('~/cobot2_ws/src/work_project/.env')]
     for path in candidates:
         if path and os.path.isfile(path):
@@ -95,9 +98,11 @@ class Config:
         return names[0]
 
     def tool_by_word(self, word):
-        """'드라이버' -> 'screwdriver'. 음성/LLM 결과 정규화용."""
-        word = (word or '').strip().lower()
+        """'드라이버', '십자 드라이버' -> 'screwdriver'. 띄어쓰기·대소문자는 무시한다 (kw_parse 와 같은 비교)."""
+        word = compact(word)
+        if not word:
+            return ''
         for tid, t in self.tools.items():
-            if word == tid or word in [n.lower() for n in t.get('names_ko', [])]:
+            if word == compact(tid) or word in [compact(n) for n in t.get('names_ko', [])]:
                 return tid
         return ''
