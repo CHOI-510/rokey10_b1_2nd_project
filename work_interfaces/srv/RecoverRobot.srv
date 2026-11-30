@@ -1,0 +1,7 @@
+# 관제 -> 로봇: 서보가 꺼진(SAFE_OFF) 로봇의 서보만 다시 켠다. 로봇은 움직이지 않는다.
+# 비상정지 버튼이 눌려 있거나 보호 정지(SAFETY_STOP)면 하지 않는다 (펜던트에서 원인을 확인하고 해제).
+# 관제는 사람이 RESUME 했을 때만 부르고, 그 뒤 시작 점검을 다시 한다.
+---
+bool   success          # 지금 NORMAL 이면 true (이미 NORMAL 이었어도 true)
+string message
+string safety           # 응답할 때의 안전 상태 (RobotState.safety 와 같은 값)

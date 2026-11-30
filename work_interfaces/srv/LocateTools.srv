@@ -1,8 +1,8 @@
-# 공구 위치 찾기. top_view(작업대) / robot_view(가까이 재측정)
+# 공구 위치 찾기. 어떤 카메라든 가능 (과정별 카메라는 control.yaml views). 트레이 안 공구는 targets 에서 뺀다
 string     job_id
 string     view_id
 string[]   class_filter      # 비우면 전부
-bool       has_capture_posx  # robot_view 면 true
+bool       has_capture_posx  # 손목 카메라(mount: wrist)면 true
 float64[6] capture_posx      # MoveTo 결과 reached_posx 그대로
 ---
 bool   success
@@ -11,3 +11,4 @@ string reason
 string origin                # FAKE / REAL
 builtin_interfaces/Time stamp
 work_interfaces/GraspTarget[] targets
+string[] tray_occupied       # 공구가 들어 있는 트레이 칸 ID (board.yaml tray_areas_mm[].id). class_filter 와 상관없이 전부

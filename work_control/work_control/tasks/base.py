@@ -40,6 +40,7 @@ class TaskContext:
         self.io = node.io
         self.t = node.cfg.control['timeouts_s']
         self.min_conf = node.cfg.control['vision']['min_confidence']
+        self.trays_seen = None             # 이 작업에서 마지막으로 본 '공구가 든 트레이 칸' (LocateTools)
 
     # ---------- 공통 ----------
     def check_stop(self):
@@ -107,11 +108,23 @@ class TaskContext:
         if capture_posx is not None and robot != res.origin:
             hold(f'origin_mismatch: robot={robot} vision={res.origin} (촬영 자세를 쓸 수 없음)')
         self.origins.add(res.origin)
+        self.trays_seen = set(res.tray_occupied)
         valid = [t for t in res.targets if _finite(t)]
         if len(valid) != len(res.targets):
             self.event(f'좌표가 잘못된 target {len(res.targets) - len(valid)}개 제외', 'WARN')
         return sorted([t for t in valid if t.confidence >= self.min_conf],
                       key=lambda t: -t.confidence)
+
+    def free_tray(self, tool):
+        """공구를 놓을 빈 트레이 칸 (control.yaml fetch.trays 순서). 칸은 비전(table_scan)으로 확인한다.
+        모두 차 있으면 작업자에게 알리고 hold (겹쳐 놓지 않는다)."""
+        if self.trays_seen is None:
+            self.locate('table_scan', [tool])
+        free = [t for t in self.cfg.control['fetch']['trays'] if t not in self.trays_seen]
+        if not free:
+            self.announce('트레이가 모두 차 있어요. 다 쓴 공구를 작업대에 놓아 주세요.')
+            hold('tray_full')
+        return free[0]
 
     # ---------- 조립 판단 ----------
     def judge(self, product, step_id, image):
@@ -147,17 +160,25 @@ class TaskContext:
             time.sleep(0.05)
 
     def move_to(self, pose_name):
+        """이미 그 자세에 있고 그 뒤로 로봇이 움직이지 않았으면 다시 보내지 않는다 (확인 전 비키기가 반복되지 않게)."""
+        at = self.node.at_pose
+        if at and at[0] == pose_name and self.node.robot.moved_at <= at[2]:
+            self.check_stop()
+            return list(at[1])
+        self.node.at_pose = None
         self._wait_robot()
         goal = MoveTo.Goal(job_id=self.job.job_id, pose_name=pose_name)
         res = self._run(names.MOVE_TO, goal, self.t['move_to'])
         posx = list(res.reached_posx)
         if not all(math.isfinite(v) for v in posx):
             hold(f'{pose_name}: 도착 자세가 유효하지 않음 {posx}', pause=True)
+        self.node.at_pose = (pose_name, posx, self.io.settled_at)
         return posx
 
     def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None):
         """pick_from: HOOK / TABLE, place_to: TRAY / HOOK"""
         # 실제 로봇은 실제 비전 정보로만 움직인다 (좌표뿐 아니라 후크 점유도 포함)
+        self.node.at_pose = None
         self._wait_robot()
         robot = self.node.robot.summary()[0]
         if robot != Origin.FAKE.value and self.origins != {Origin.REAL.value}:
@@ -186,7 +207,8 @@ class TaskContext:
             hold(f'{name}: {e}', e.motion)
         if not res.success:
             stage = getattr(res, 'failed_stage', '')
-            hold(f'{name}: {_code(res.error_code)} at {stage} {res.message}', pause=True)
+            # 움직이기 전(설정·좌표 검사)에 실패했으면 공구·로봇은 그대로다 -> 멈추지 않고 이 작업만 끝낸다
+            hold(f'{name}: {_code(res.error_code)} at {stage} {res.message}', pause=res.motion_started)
         return res
 
 

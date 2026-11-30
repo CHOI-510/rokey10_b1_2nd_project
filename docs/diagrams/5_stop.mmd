@@ -28,3 +28,17 @@ sequenceDiagram
   W->>C: RESUME
   Note over C,R: state=READY → 남은 큐 다시 실행 (BUSY)
   end
+
+  rect rgb(250,238,218)
+  Note over W,R: 티치 펜던트 비상정지 (하드웨어)
+  W->>R: 펜던트 비상정지 버튼 → 컨트롤러가 바로 정지
+  R-->>C: RobotState safety=EMERGENCY_STOP (0.2초 안) · 하던 goal 은 ROBOT_SAFETY_STOP
+  C->>W: "로봇 비상정지 버튼이 눌렸어요 …" · state=STOPPED · 재개 거절
+  W->>R: 버튼 풂
+  R-->>C: safety=SAFE_OFF
+  C->>W: "재개라고 말하면 서보를 켜고 다시 점검할게요"
+  W->>C: RESUME
+  C->>R: /work/robot/recover (서보만 켬, 움직이지 않음)
+  R-->>C: safety=NORMAL
+  Note over C: 시작 점검 → 통과하면 READY → 남은 큐 실행
+  end

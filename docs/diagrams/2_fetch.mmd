@@ -19,24 +19,27 @@ sequenceDiagram
 
   rect rgb(230,241,251)
   Note over C,VI: state=BUSY · current_job=FETCH screwdriver
+  C->>R: MoveTo(home) 고정 카메라 앞을 비켜 줌 (이미 home 이면 생략)
   C->>VI: InspectBoard (board_check 카메라)
   VI-->>C: hooks[] (H03 = screwdriver)
   alt 타공판에 있음
+    C->>VI: LocateTools (table_scan 카메라) → tray_occupied
+    VI-->>C: 차 있는 트레이 칸 [tray] → 빈 칸 tray_2 (다 차 있으면 집기 전에 "트레이를 비워 주세요" HOLD)
     opt refine_with_wrist = true
       C->>R: MoveTo(board_H03)
       R-->>C: reached_posx
       C->>VI: LocateTools (hook_refine 카메라, [screwdriver], capture_posx)
       VI-->>C: GraspTarget
     end
-    C->>R: PickPlace(screwdriver, HOOK H03 → TRAY)
+    C->>R: PickPlace(screwdriver, HOOK H03 → TRAY tray_2)
     R-->>C: feedback APPROACH → GRASP → LIFT → UNHOOK → PLACE
     R-->>C: success · grip_width_mm
     C->>VI: InspectBoard (board_check 카메라) 확인
     VI-->>C: H03 비어 있음
   else 타공판에 없음 → 작업대
     C->>VI: LocateTools (table_scan 카메라, [screwdriver])
-    VI-->>C: GraspTarget
-    C->>R: PickPlace(screwdriver, TABLE → TRAY, target)
+    VI-->>C: GraspTarget · tray_occupied (같은 사진으로 빈 칸 선택)
+    C->>R: PickPlace(screwdriver, TABLE → TRAY 빈 칸, target)
     R-->>C: success
   else 어디에도 없음
     C->>V: /announce "드라이버가 안 보여요" → HOLD
@@ -44,7 +47,8 @@ sequenceDiagram
   end
 
   rect rgb(234,243,222)
-  Note over C,VI: state=READY · tools.screwdriver=HANDED · task_result=PASS
+  Note over C,VI: state=READY · tools.screwdriver=HANDED@tray_2 · task_result=PASS
+  Note over C,R: 설정·좌표 검사에서 실패(motion_started=false)면 움직이지 않았으므로 STOPPED 없이 그 작업만 HOLD
   C->>V: /announce "트레이에 놨어요"
   V->>W: TTS
   end

@@ -6,14 +6,15 @@ string job_id
 string tool_id                  # tools.yaml 에서 그립 폭·힘·오프셋 조회
 string pick_from                # HOOK / TABLE
 string pick_hook_id             # pick_from == HOOK
-bool   has_target               # TABLE 이면 필수, HOOK 이면 robot_view 재측정했을 때만
+bool   has_target               # TABLE 이면 필수, HOOK 이면 hook_refine 으로 다시 쟀을 때만
 work_interfaces/GraspTarget target
 string place_to                 # TRAY / HOOK
-string place_id                 # tray, tray_2, H03 ...
+string place_id                 # 트레이 칸(control.yaml fetch.trays) 또는 후크 ID
 ---
 bool    success
 int32   error_code
-string  failed_stage            # APPROACH / GRASP / LIFT / UNHOOK / TRANSFER / ORIENT / HANG / PLACE / RELEASE / RETREAT
+string  failed_stage            # CHECK(움직이기 전) / APPROACH / GRASP / LIFT / HANG / PLACE / RELEASE / RETREAT
+bool    motion_started          # false: 움직이기 전(설정·좌표 검사)에 실패 -> 관제는 멈추지 않는다
 string  message
 float32 grip_width_mm           # 닫힌 뒤 RG2 실측 폭 (파지 확인)
 float32 duration_s

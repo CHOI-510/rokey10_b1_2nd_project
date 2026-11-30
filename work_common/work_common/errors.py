@@ -11,8 +11,7 @@ class ErrorCode(IntEnum):
 
     # vision 10~
     VIEW_NOT_SUPPORTED = 10
-    NOT_FOUND = 11
-    LOW_CONFIDENCE = 12
+    # 11, 12 는 비워 둠 (예전 NOT_FOUND, LOW_CONFIDENCE)
     STALE_FRAME = 13
     NO_FRAME = 14
     NO_DEPTH = 15
@@ -24,7 +23,8 @@ class ErrorCode(IntEnum):
     HANG_FAILED = 22
     MOTION_FAILED = 23
     UNKNOWN_POSE = 24
-    GRIP_TOO_WIDE = 25
+    # 25 는 비워 둠 (예전 GRIP_TOO_WIDE)
+    ROBOT_SAFETY_STOP = 26  # 펜던트 비상정지·보호 정지 등으로 로봇 컨트롤러가 멈춤
 
     # control 30~
     STOPPED = 30

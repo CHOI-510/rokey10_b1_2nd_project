@@ -1,0 +1,6 @@
+# 파트 자체 점검 (관제의 preflight). 로봇을 움직이거나 유료 API 를 부르지 않는다
+---
+bool     success             # problems 가 없으면 true
+string   origin              # FAKE / REAL
+string[] problems            # 이게 있으면 그 파트는 쓸 수 없다
+string[] warnings            # 쓸 수는 있지만 알아야 할 것

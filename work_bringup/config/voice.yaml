@@ -1,3 +1,5 @@
+# wakeword · mute_after_tts_s · stt · tts 는 마이크·TTS 담당 코드(mic_template / tts_template)가 읽는다.
+# keywords · answers · next_tool · hedges 는 문장 해석(work_voice/kw_parse)이 읽는다.
 wakeword: 로키              # 이름 부르면 활성화 (실제 단어는 팀에서 확정)
 mute_after_tts_s: 1.0       # TTS 직후 일반 명령을 무시하는 시간 (정지 말은 무시하지 않도록 구현)
 stt: {provider: openai, model: whisper-1}   # 팀 키에 허용됨
@@ -11,6 +13,7 @@ keywords:                   # 긴 말부터 찾는다. 두 명령 이상이 걸�
   NEXT_GUIDE: [다음, 뭐 해, 뭐해]
   RESUME: [재개, 다시 시작]
   CANCEL: [취소, 필요 없]
+  PREFLIGHT: [점검해, 점검 다시, 다시 점검]   # 로봇은 움직이지 않는 점검
 answers:                    # 문장 전체가 같을 때만 (따옴표 필수: YAML 은 YES / NO 를 참 / 거짓으로 읽는다)
   'YES': [네, 예, 응, 어, 그래, 맞아, 맞아요]
   'NO': [아니, 아니요, 아니야, 아니오]

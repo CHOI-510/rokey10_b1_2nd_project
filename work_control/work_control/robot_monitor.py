@@ -4,13 +4,14 @@
 import threading
 import time
 
-from work_common.types import RobotGrip, RobotMotion
+from work_common.stamps import to_ns
+from work_common.types import SAFETY_HALT, RobotGrip, RobotMotion
 
 FUTURE_NS = 200_000_000            # 이보다 미래의 stamp 는 시계가 안 맞는 것으로 본다
 
 
 def stamp_ns(msg):
-    return msg.stamp.sec * 1_000_000_000 + msg.stamp.nanosec
+    return to_ns(msg.stamp)
 
 
 class RobotMonitor:
@@ -18,10 +19,13 @@ class RobotMonitor:
         self.max_age_ns, self.clock = int(max_age_s * 1e9), clock
         self._lock = threading.Lock()
         self._last = {}                    # origin -> (받은 시각 ns, RobotState)
+        self.moved_at = 0                  # 마지막으로 STOPPED 가 아닌 상태를 측정한 시각 (자세 기억을 버릴 때 씀)
 
     def update(self, msg):
         with self._lock:
             self._last[msg.origin] = (self.clock(), msg)
+            if msg.motion != RobotMotion.STOPPED.value:
+                self.moved_at = max(self.moved_at, stamp_ns(msg))
 
     def _read(self, after=0):
         """(RobotState 또는 None, 쓸 수 없는 이유)"""
@@ -40,6 +44,10 @@ class RobotMonitor:
             return None, '새로 측정한 로봇 상태를 기다리고 있어요'
         return msg, ''
 
+    def read(self, after=0):
+        """(믿을 수 있는 RobotState 또는 None, 이유). preflight 가 control_id 까지 본다."""
+        return self._read(after)
+
     def summary(self):
         """(origin, motion, grip). 믿을 수 없으면 ('', UNKNOWN, UNKNOWN)."""
         m, _ = self._read()
@@ -54,6 +62,8 @@ class RobotMonitor:
             return f'로봇이 멈춘 상태가 아니에요 ({m.motion})'
         if m.grip != RobotGrip.EMPTY.value:
             return f'그리퍼가 빈 상태가 아니에요 ({m.grip})'
+        if m.safety in SAFETY_HALT:
+            return f'로봇이 {m.safety} 상태예요 ({m.safety_detail})'
         return ''
 
     def unsafe(self):

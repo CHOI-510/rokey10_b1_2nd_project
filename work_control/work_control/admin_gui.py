@@ -15,19 +15,19 @@ from work_common.camera_topics import camera_topics
 from work_common.node_base import WorkNode, spin_in_thread
 from sensor_msgs.msg import CompressedImage, Image
 from work_common.qos import CAMERA_QOS, EVENT_QOS, STATUS_QOS
+from work_common.ui_contract import STALE_S, STOP_FAILED, STOP_REPLY_S
 from work_interfaces.msg import ControlStatus, LogEvent
 from work_interfaces.srv import EmergencyStop, JobCommand
 
-STATE_COLOR = {'READY': '#1D9E75', 'BUSY': '#378ADD', 'WAIT_WORKER': '#BA7517', 'STOPPED': '#E24B4A'}
+STATE_COLOR = {'CHECKING': '#7F77DD', 'READY': '#1D9E75', 'BUSY': '#378ADD', 'WAIT_WORKER': '#BA7517',
+               'STOPPED': '#E24B4A'}
+CHECK_MARK = {'OK': '✓', 'WARN': '!', 'FAIL': '✗'}
 LEVEL_COLOR = {'INFO': '#444441', 'WARN': '#BA7517', 'ERROR': '#E24B4A'}
 VIEWS = [('top_view', '작업대 (top)'), ('robot_view', '손목 (robot)'), ('side_view', '타공판 (side)')]
-STALE_S = 2.0                   # 관제 상태(0.5초마다)가 이만큼 끊기면 "연결 끊김"
-STOP_REPLY_S = 2.0
-STOP_FAILED = 'STOP 이 전달됐는지 확인하지 못했어요. 물리 비상정지를 누르세요!'
 PREVIEW_W = 320                 # 미리보기 폭 (640 -> 320, 2배 축소)
 BUTTONS = [('조립 시작', 'START_ASSEMBLY'), ('다 했어', 'DONE'), ('다음 안내', 'NEXT_GUIDE'),
            ('정리', 'TIDY'), ('대기 취소', 'CANCEL'), ('재개', 'RESUME'),
-           ('네', 'YES'), ('아니요', 'NO'), ('직접 확인 후 통과', 'CONFIRM_STEP')]
+           ('네', 'YES'), ('아니요', 'NO'), ('점검', 'PREFLIGHT'), ('직접 확인 후 통과', 'CONFIRM_STEP')]
 
 
 class AdminNode(WorkNode):
@@ -180,6 +180,13 @@ class AdminGui:
         for c, w in (('#0', 110), ('loc', 80), ('hook', 60)):
             self.tools.column(c, width=w)
         self.tools.pack(fill='x')
+        ttk.Label(left, text='시작 점검 (preflight)').pack(anchor='w', pady=(8, 0))
+        self.checks = ttk.Treeview(left, columns=('detail',), height=7)
+        self.checks.heading('#0', text='항목')
+        self.checks.heading('detail', text='결과')
+        self.checks.column('#0', width=110)
+        self.checks.column('detail', width=150)
+        self.checks.pack(fill='x')
         ttk.Label(left, text='명령 응답').pack(anchor='w', pady=(8, 0))
         self.replies = tk.Listbox(left, width=30, height=8)
         self.replies.pack(fill='both', expand=True)
@@ -225,6 +232,8 @@ class AdminGui:
         if cmd == 'CONFIRM_STEP':
             if messagebox.askyesno('직접 확인', f'{step_id} 조립 상태를 눈으로 확인했나요?\n통과시키면 다음 단계로 넘어갑니다.'):
                 self.node.command(cmd, step_id)
+            return
+        if cmd == 'CANCEL' and not messagebox.askyesno('대기 취소', '대기 중인 작업을 모두 취소할까요?\n(지금 하는 동작은 끊지 않습니다)'):
             return
         self.node.command(cmd)
 
@@ -291,7 +300,11 @@ class AdminGui:
         cur = f'{s.current_job.kind} {s.current_job.item_id} ({s.current_job.job_id})' if s.has_current_job else '없음'
         self.job.config(text=f'실행 중: {cur}')
         hold = f'   멈춘 이유: {s.hold_reason}' if s.hold_reason else ''
-        self.robot.config(text=f'로봇: {s.robot_origin or "없음"} / {s.robot_motion} / 그리퍼 {s.robot_grip}{hold}')
+        missing = f'   응답 없음: {", ".join(s.parts_missing)}' if s.parts_missing else ''
+        halted = s.robot_safety not in ('', 'NORMAL', 'UNKNOWN')      # 펜던트 비상정지 등
+        safety = f' / 안전 {s.robot_safety}' if s.robot_safety else ''
+        robot = f'로봇: {s.robot_origin or "없음"} / {s.robot_motion} / 그리퍼 {s.robot_grip}{safety}'
+        self.robot.config(text=robot + hold + missing, foreground=STATE_COLOR['STOPPED'] if halted else '')
         self.say.config(text=f'🔊 {s.last_announce}' if s.last_announce else '')
         self.queue.delete(0, 'end')
         for j in s.queue:
@@ -299,6 +312,14 @@ class AdminGui:
         self.tools.delete(*self.tools.get_children())
         for t in s.tools:
             self.tools.insert('', 'end', text=t.tool_id, values=(t.location, t.hook_id))
+        for h in s.hooks:                                  # 후크 쪽에서 본 상태 (종류를 모르면 '?')
+            self.tools.insert('', 'end', text=f'후크 {h.hook_id}',
+                              values=('차 있음' if h.occupied else '빔', h.class_id or ('?' if h.occupied else '')))
+        self.checks.delete(*self.checks.get_children())
+        self.checks.insert('', 'end', text=f'상태 {s.preflight_state or "-"}', values=('',))
+        for c in s.preflight:
+            self.checks.insert('', 'end', text=f'{CHECK_MARK.get(c.level, "?")} {c.name}{" *" if c.required else ""}',
+                               values=(c.detail,))
         allowed = set(s.allowed_commands)
         for cmd, b in self.buttons.items():
             b.state(['!disabled'] if cmd in allowed else ['disabled'])
@@ -345,5 +366,7 @@ def main():
         root = tk.Tk()
         AdminGui(root, node, inbox)
         root.mainloop()
+    except KeyboardInterrupt:          # launch 를 Ctrl-C 로 끌 때 오류처럼 보이지 않게
+        pass
     finally:
         close()

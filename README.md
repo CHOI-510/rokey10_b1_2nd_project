@@ -13,7 +13,7 @@ Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목
 | `work_control` | 관제: 명령 입구, 큐, 정지·재개, 작업 순서, **조립 단계 진행**, 관제 모니터 GUI |
 | `work_vision` | 후크 상태, 공구 위치, 사진 촬영 (카메라 3대) |
 | `work_assembly` | 사진으로 조립 완료 판단 (GPT-4o). 단계는 넘기지 않음 |
-| `work_robot` | MoveTo, PickPlace, 로봇 상태 |
+| `work_robot` | MoveTo, PickPlace, 로봇 상태 (펜던트 비상정지 등 안전 상태 포함) |
 | `work_voice` | 마이크 문장을 관제로 전달, 문장 해석, TTS |
 | `work_database` / `work_ui` | 결과·로그 저장 / 작업자 화면 |
 | `work_fake` | 장비·API 없이 시험하는 가상 비전 + 로봇 + 조립 판단 |
@@ -64,13 +64,29 @@ ros2 launch work_bringup system.launch.py mode:=real robot:=false camera_mode:=t
 
 ### 명령 보내기
 ```bash
-ros2 run work_control cli resume                                # 관제는 STOPPED 로 시작한다. 로봇을 확인하고 재개
+ros2 run work_control cli status                                # 관제는 켜지면 스스로 점검한다. 통과하면 READY, 실패하면 STOPPED + 이유
+ros2 run work_control cli resume                                # 점검 실패를 고친 뒤: 다시 점검해서 통과하면 READY
 ros2 run work_control cli request 드라이버
-ros2 run work_control cli start | done | guide | tidy | stop | resume | cancel [공구]   # 하나씩 골라서 실행
+ros2 run work_control cli start | done | guide | tidy | stop | resume | check | cancel [공구]   # 하나씩 골라서 실행
 ros2 run work_control cli say 망치 줘                           # 음성처럼 문장으로. 되물으면 cli yes / no
 ros2 run work_voice voice_node --ros-args -p input_mode:=keyboard   # launch 에 voice:=false 를 주고 실행 (TTS 도 꺼짐)
 ```
-fake scenario 목록과 설명은 `work_fake/work_fake/fake_world.py` 맨 위에 있다 (판단 실패·정지 상황 포함).
+fake scenario 목록과 설명은 `work_fake/work_fake/fake_world.py` 맨 위에 있다 (판단 실패·정지·점검 실패·트레이 가득 참 포함).
+점검 항목과 실패했을 때 하는 일은 [INTERFACES.md](docs/INTERFACES.md#시작-점검-preflight) 에 있다.
+
+펜던트 비상정지를 fake 로 시험하기 (`scenario:=pendant_estop` 은 공구를 든 채 자동으로 눌렀다 3초 뒤 풂):
+```bash
+ros2 param set /work_fake_world robot_safety EMERGENCY_STOP        # 버튼 누름 -> 관제 STOPPED + 안내, 재개 안 받음
+ros2 param set /work_fake_world robot_safety SAFE_OFF              # 버튼 풂
+ros2 run work_control cli resume                                   # 서보 켜기 -> 다시 점검 -> READY
+```
+
+시작 점검 실패 → 고침 → 재개를 fake 로 시험하기 (`camera_down` 은 고칠 때까지 계속 실패한다):
+```bash
+ros2 launch work_bringup system.launch.py scenario:=camera_down    # 약 20초 기다린 뒤 STOPPED + "board_check: side_view 영상 없음"
+ros2 param set /work_fake_world scenario normal                    # 사람이 카메라를 고친 것처럼
+ros2 run work_control cli resume                                   # 다시 점검 -> 통과 -> READY
+```
 
 ## 카메라
 ### 영상 받는 방법 (`camera_mode`)
@@ -105,6 +121,8 @@ fake scenario 목록과 설명은 `work_fake/work_fake/fake_world.py` 맨 위에
 
 ## 실물에서 꼭 지킬 것
 캘리브레이션 파일이나 정답 사진을 추가하면 다시 빌드한다. **소프트웨어 STOP 은 물리 비상정지를 대신하지 않는다.**
+비상정지는 관제 모니터·작업자 화면의 STOP(음성 "멈춰", `cli stop`)과 **티치 펜던트 버튼** 세 곳에서 된다.
+펜던트를 누르면 관제도 바로 멈추고, 풀고 나서 재개하면 서보만 다시 켜고 점검한 뒤 이어서 한다 ([INTERFACES.md](docs/INTERFACES.md#정지와-재개)).
 **끄기 전에 STOP 을 누르고 로봇이 멈춘 것을 확인한다.** launch 를 Ctrl-C 로 끄면 로봇 노드도 같이 꺼져서 스스로 멈추지 못할 수 있다.
 
 ## 테스트

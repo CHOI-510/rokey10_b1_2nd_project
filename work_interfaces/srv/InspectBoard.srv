@@ -1,4 +1,4 @@
-# 타공판 후크 상태. side_view
+# 타공판 후크 상태. 어떤 카메라든 가능 (board.yaml rois.<카메라> 가 있는 후크만 보고)
 string job_id
 string view_id
 ---

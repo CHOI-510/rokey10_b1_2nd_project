@@ -26,7 +26,7 @@ from work_control.robot_monitor import RobotMonitor  # noqa: E402
 class Io:
     def __init__(self):
         self.goals, self.cancels, self.responses = [], 0, []
-        self.sent, self.settled_at, self.requests, self.poses = 0, 0, [], []
+        self.sent, self.settled_at, self.requests, self.poses, self.picks = 0, 0, [], [], []
 
     def pending(self):
         return self.goals
@@ -44,12 +44,20 @@ class Io:
     def run(self, name, goal, timeout, feedback=None, abort=None):
         self.sent += 1
         self.poses.append(getattr(goal, 'pose_name', ''))
-        return NS(success=True, reached_posx=[0.0] * 6)
+        if hasattr(goal, 'tool_id'):
+            self.picks.append(goal)
+        return NS(success=True, reached_posx=[0.0] * 6, motion_started=True)
+
+    def ready(self, name):
+        return True
+
+    def missing(self):
+        return []
 
 
 class Robot:
     def __init__(self):
-        self.origin, self.reason, self.is_unsafe = 'FAKE', '', False
+        self.origin, self.reason, self.is_unsafe, self.moved_at = 'FAKE', '', False, 0
 
     def summary(self):
         return self.origin, 'STOPPED', 'EMPTY'
@@ -70,6 +78,9 @@ def node():
     n.stopped, n.stop_seq, n.last_reason = False, 0, ''
     n.hold_reason, n.pending, n.robot, n.mode = '', None, Robot(), 'fake'
     n.texts = queue.Queue(maxsize=5)
+    n.at_pose, n.checking, n.blocked_by_preflight, n._preflight_request = None, False, False, None
+    n.preflight_items, n.preflight_state, n.control_id, n.closing = [], '', 'C1', threading.Event()
+    n.robot_safety, n.safety_blocked = 'NORMAL', False
     n.said, n.results = [], []
     n.announce = lambda text, job_id='': n.said.append(text)
     n.event = lambda *a, **k: None
@@ -211,7 +222,7 @@ def test_stow_does_not_use_old_coordinates(node):
     node.io.responses = [_board(H01=''), _targets()]
     with pytest.raises(TaskEnd) as e:
         tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer', payload={'target': _hammer()})))
-    assert e.value.reason == 'tool_moved_before_stow' and node.io.sent == 0
+    assert e.value.reason == 'tool_moved_before_stow' and node.io.picks == []
 
 
 @pytest.mark.parametrize('hung, ok', [('hammer', True), ('wrench', False), ('', False)])
@@ -228,7 +239,7 @@ def test_stow_checks_tool_class(node, hung, ok):
 
 def test_fetch_verify_error_blocks_but_keeps_handed(node):
     failed = InspectBoard.Response(success=False, error_code=int(ErrorCode.NO_FRAME))
-    node.io.responses = [_board(H01='hammer'), failed]
+    node.io.responses = [_board(H01='hammer'), _targets(), failed]
     with pytest.raises(TaskEnd) as e:
         fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
     assert e.value.pause and node.world.location('hammer') == ToolLocation.HANDED
@@ -236,10 +247,10 @@ def test_fetch_verify_error_blocks_but_keeps_handed(node):
 
 def test_real_robot_rejects_fake_vision(node):
     node.robot.origin = 'REAL'
-    node.io.responses = [_board(H01='hammer')]         # 좌표 없이 후크 점유만 써도 막는다
+    node.io.responses = [_board(H01='hammer'), _targets()]   # 좌표 없이 후크 점유만 써도 막는다
     with pytest.raises(TaskEnd) as e:
         fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
-    assert 'origin_mismatch' in e.value.reason and node.io.sent == 0
+    assert 'origin_mismatch' in e.value.reason and node.io.picks == []
 
 
 def test_fake_robot_pose_not_used_with_real_vision(node):
@@ -500,6 +511,7 @@ def test_hook_pose_and_fixed_camera_with_pose(node):
     assert ctx.look('hook_refine', 'board_H03')[0] == 'robot_view'
     node.cfg.control['views']['board_check'] = {'view': 'side_view', 'pose': 'home'}    # 로봇이 비켜 준다
     assert ctx.look('board_check') == ('side_view', None) and node.io.poses == ['board_H03', 'home']
+    assert ctx.look('board_check') == ('side_view', None) and node.io.poses == ['board_H03', 'home']  # 이미 home
 
 
 @pytest.mark.parametrize('views', [
@@ -518,15 +530,11 @@ def test_bad_timeout_is_found_at_startup():
 
 
 # ---------------- 시작 · 생존 신호
-def test_control_starts_stopped_until_person_resumes(node):
+def test_control_starts_blocked_and_checks_first(node):
     node.io.clock = lambda: 123
     node._start_stopped()
-    assert node.state().value == 'STOPPED' and node.hold_reason and node.io.settled_at == 123
+    assert node.state().value == 'STOPPED' and node.io.settled_at == 123 and node._preflight_request == 'startup'
     assert not cmd(node, 'REQUEST_TOOL', '망치').accepted and not cmd(node, 'START_ASSEMBLY').accepted
-    node.robot.reason = '로봇이 멈춘 상태가 아니에요 (MOVING)'
-    assert not cmd(node, 'RESUME').accepted
-    node.robot.reason = ''
-    assert cmd(node, 'RESUME').accepted and cmd(node, 'REQUEST_TOOL', '망치').accepted
 
 
 def test_heartbeat_stops_when_control_cannot_work(node):
@@ -548,3 +556,280 @@ def test_heartbeat_stops_when_control_cannot_work(node):
     node._worker = NS(is_alive=lambda: False)                # 작업 스레드가 죽음
     node.heartbeat()
     assert beats == ['id1']
+
+
+# ---------------- 시작 점검 (preflight)
+from work_interfaces.msg import ViewCheck  # noqa: E402
+from work_interfaces.srv import CheckVision, SelfCheck  # noqa: E402
+from work_control.preflight import used_poses  # noqa: E402
+
+
+def _checks(node, side=True, judge_problems=(), robot_problems=(), heard='C1', motion='STOPPED', grip='EMPTY',
+            safety='NORMAL'):
+    """preflight 가 부르는 순서: 로봇 점검 -> 비전 점검 -> 조립 판단 점검."""
+    views = [ViewCheck(view_id=v, frame_ok=side or v != 'side_view', depth_ok=True, calibrated=True, hook_rois=6)
+             for v in ('robot_view', 'side_view', 'top_view')]
+    node.io.responses = [
+        SelfCheck.Response(success=not robot_problems, origin='FAKE', problems=list(robot_problems)),
+        CheckVision.Response(success=True, origin='FAKE', model_ready=True, tray_areas_set=True, views=views),
+        SelfCheck.Response(success=not judge_problems, origin='FAKE', problems=list(judge_problems))]
+    node.robot.read = lambda after=0: (NS(motion=motion, grip=grip, control_id=heard, origin='FAKE',
+                                          safety=safety, safety_detail=safety), '')
+    node.cfg.control['startup']['wait_s'] = 0.0
+
+
+def _start(node, **checks):
+    node.io.clock = lambda: 0
+    node._start_stopped()
+    _checks(node, **checks)
+    node._worker_step()                                     # worker 가 점검을 실행한다
+
+
+def test_startup_check_passes_to_ready(node):
+    node.io.clock = lambda: 0
+    node._start_stopped()
+    node.checking = True
+    assert node.state().value == 'CHECKING' and node.allowed(node.state()) == ['TEXT', 'STOP']
+    assert not cmd(node, 'REQUEST_TOOL', '망치').accepted and '점검 중' in node.said[-1]
+    node.checking = False
+    _start(node)
+    assert node.state().value == 'READY' and node.preflight_state == 'PASSED' and '준비됐어요' in node.said[-1]
+    assert cmd(node, 'REQUEST_TOOL', '망치').accepted and cmd(node, 'START_ASSEMBLY').accepted
+    assert node.results[-1].kind == 'PREFLIGHT' and node.results[-1].outcome == 'PASS'
+
+
+@pytest.mark.parametrize('checks, failing', [
+    (dict(side=False), 'board_check'), (dict(heard=''), 'robot'), (dict(grip='HOLDING'), 'robot'),
+    (dict(motion='UNKNOWN'), '로봇 상태를 읽지 못함'),
+    (dict(robot_problems=['로봇 상태를 읽을 수 없음']), 'robot')])
+def test_startup_check_failure_stays_stopped_until_fixed(node, checks, failing):
+    _start(node, **checks)
+    assert node.state().value == 'STOPPED' and node.blocked_by_preflight and failing in node.hold_reason
+    assert not cmd(node, 'REQUEST_TOOL', '망치').accepted
+    assert 'RESUME' in node.allowed(node.state())            # 고친 뒤 재개 -> 다시 점검
+    assert cmd(node, 'RESUME').accepted and node._preflight_request == 'resume'
+    _checks(node)
+    node._worker_step()
+    assert node.state().value == 'READY'
+
+
+def test_assembly_not_ready_only_blocks_assembly(node):
+    _start(node, judge_problems=['OpenAI 키 없음'])
+    assert node.state().value == 'READY' and '조립 확인은 지금 쓸 수 없어요' in node.said[-1]
+    assert 'START_ASSEMBLY' not in node.allowed(node.state())
+    assert not cmd(node, 'START_ASSEMBLY').accepted and cmd(node, 'REQUEST_TOOL', '망치').accepted
+
+
+def test_stop_during_startup_check_is_not_overridden(node, monkeypatch):
+    from work_control import preflight as pf
+    real_run = pf.Preflight.run
+
+    def run(self):
+        cmd(node, 'STOP')                                   # 점검 중 사람이 STOP
+        return real_run(self)
+    monkeypatch.setattr(pf.Preflight, 'run', run)
+    _start(node)
+    assert node.state().value == 'STOPPED' and 'STOP' in node.hold_reason and node.blocked_by_preflight
+    monkeypatch.setattr(pf.Preflight, 'run', real_run)
+    assert cmd(node, 'RESUME').accepted and node._preflight_request == 'resume'      # 점검 없이 READY 가 되지 않음
+    _checks(node)
+    node._worker_step()
+    assert node.state().value == 'READY'
+
+
+def test_manual_ready_mode_needs_person(node):
+    node.cfg.control['startup']['auto_ready'] = False
+    _start(node)
+    assert node.state().value == 'STOPPED' and '점검 통과' in node.hold_reason
+    assert cmd(node, 'RESUME').accepted and node.state().value == 'READY'
+
+
+def test_preflight_command_queues_and_failure_blocks(node):
+    _start(node)
+    assert cmd(node, 'PREFLIGHT').accepted and not cmd(node, 'PREFLIGHT').accepted       # 두 번은 안 받음
+    node.checking = True                                    # READY 에서 하는 점검: 상태·버튼은 그대로
+    assert node.state().value == 'READY' and 'REQUEST_TOOL' in node.allowed(node.state())
+    node.checking = False
+    _checks(node, side=False)
+    node._worker_step()
+    assert node.state().value == 'STOPPED' and node.blocked_by_preflight
+    cmd(node, 'STOP')                                       # 실패 뒤 STOP 을 눌러도 재개 = 다시 점검
+    assert node.blocked_by_preflight and cmd(node, 'RESUME').accepted and node._preflight_request == 'resume'
+
+
+def test_check_passed_while_stopped_for_other_reason_still_needs_resume(node):
+    _start(node)
+    cmd(node, 'STOP')
+    assert cmd(node, 'PREFLIGHT').accepted
+    _checks(node)
+    node._worker_step()
+    assert node.state().value == 'STOPPED' and node.said[-1] == '점검을 통과했어요.'
+
+
+def test_config_warnings_name_what_to_fill(node):
+    from work_control.preflight import Preflight
+    node.robot.summary = lambda: ('FAKE', '', '')
+    check = Preflight(node)
+    assert check.config().level == 'OK'                     # fake 비전은 보정값이 필요 없음
+    check.vision_origin = 'REAL'
+    warn = check.config()
+    assert warn.level == 'WARN' and 'thickness_mm' in warn.detail and not warn.required
+    for t in node.cfg.tools.values():
+        t['thickness_mm'] = 20
+    assert check.config().level == 'OK'
+
+
+def test_used_poses_follow_views_and_trays():
+    cfg = Config()
+    assert set(used_poses(cfg)) == {'home', 'tray', 'tray_2', 'view_table', 'view_assembly'}
+    cfg.control['fetch']['refine_with_wrist'] = True
+    assert 'board_H01' in used_poses(cfg)
+
+
+# ---------------- 트레이 칸
+def _locate_with(*targets, trays=()):
+    return LocateTools.Response(success=True, origin='FAKE', targets=list(targets), tray_occupied=list(trays))
+
+
+def test_fetch_uses_free_tray_slot(node):
+    node.io.responses = [_board(H01=''), _locate_with(_hammer(), trays=['tray'])]
+    assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))[0] == Outcome.PASS
+    assert node.io.picks[-1].place_id == 'tray_2'
+    rec = node.world.tools['hammer']
+    assert rec.location == ToolLocation.HANDED and rec.hook_id == 'tray_2'
+
+
+@pytest.mark.parametrize('on_board', [True, False])
+def test_full_tray_stops_before_picking(node, on_board):
+    full = ['tray', 'tray_2']
+    node.io.responses = ([_board(H01='hammer'), _locate_with(trays=full)] if on_board
+                         else [_board(H01=''), _locate_with(_hammer(), trays=full)])
+    with pytest.raises(TaskEnd) as e:
+        fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
+    assert e.value.reason == 'tray_full' and not e.value.pause and node.io.picks == []
+    assert '트레이가 모두 차 있어요' in node.said[-1]
+
+
+# ---------------- 후크 고르기
+@pytest.mark.parametrize('any_hook, hook', [(False, ''), (True, 'H06')])
+def test_tool_goes_only_to_its_own_hook_unless_allowed(node, any_hook, hook):
+    node.cfg.control['tidy']['any_hook'] = any_hook
+    empty = ['H06']                                         # 망치 자리(H01)는 차 있음
+    assert tidy._choose_hook(NS(cfg=node.cfg), 'hammer', empty) == hook
+    assert tidy._choose_hook(NS(cfg=node.cfg), 'hammer', ['H01', 'H06']) == 'H01'
+
+
+# ---------------- 움직이기 전 실패
+@pytest.mark.parametrize('started', [False, True])
+def test_failure_before_motion_does_not_stop_control(node, monkeypatch, started):
+    node.world.set_tool('hammer', ToolLocation.SLOT, 'H01')
+    node.io.run = lambda *a, **k: NS(success=False, error_code=int(ErrorCode.UNKNOWN_POSE), failed_stage='CHECK',
+                                     message='poses.tray 값이 없음', motion_started=started, reached_posx=[0.0] * 6)
+    node.cfg.control['views']['board_check'] = {'view': 'side_view'}      # home 이동 없이 바로 PickPlace
+    node.cfg.control['views']['table_scan'] = {'view': 'top_view'}
+    node.io.responses = [_board(H01='hammer'), _locate_with()]
+    assert cmd(node, 'REQUEST_TOOL', '망치').accepted
+    node._worker_step()
+    assert node.stopped is started
+    assert node.world.location('hammer') == (ToolLocation.UNKNOWN if started else ToolLocation.SLOT)
+
+
+# ---------------- 자세 기억
+def test_pose_memory_is_dropped_when_robot_moved_or_stopped(node):
+    ctx = TaskContext(node, Job(JobKind.FETCH, 'hammer'))
+    ctx.move_to('home')
+    ctx.move_to('home')
+    assert node.io.poses == ['home']
+    node.robot.moved_at = 5                                 # 사람이 로봇을 움직였거나 다른 동작
+    ctx.move_to('home')
+    assert node.io.poses == ['home', 'home']
+    cmd(node, 'STOP')
+    assert node.at_pose is None
+
+
+# ---------------- 설정 교차 검사
+@pytest.mark.parametrize('change', [
+    lambda c: c.recipe['steps'][0].update(tools=['driver']),
+    lambda c: c.hooks['H01'].update(default_tool='hamer'),
+    lambda c: c.hooks['H01'].update(view_pose='no_pose'),
+    lambda c: c.control['fetch'].update(trays=['tray', 'tray_3']),
+    lambda c: c.control['fetch'].update(trays=[]),
+    lambda c: c.load('board').update(tray_areas_mm=[{'id': 'tray', 'x': [0, 1], 'y': [0, 1]}]),
+    lambda c: c.load('board').update(tray_areas_mm=[{'x': [0, 1], 'y': [0, 1]}, {'id': 'tray_2', 'x': [0, 1], 'y': [0, 1]}]),
+    lambda c: c.control['timeouts_s'].update(service=4.0),                    # udp 영상 대기보다 짧음
+    lambda c: c.load('cameras').update(frame_timeout_s=3.0)])
+def test_names_must_match_across_config(change):
+    cfg = Config()
+    assert config_problems(cfg) == []
+    change(cfg)
+    assert config_problems(cfg)
+
+
+def test_tool_words_ignore_spaces():
+    assert Config().tool_by_word('십자 드라이버') == 'screwdriver' and Config().tool_by_word(' ') == ''
+
+
+# ---------------- 펜던트 비상정지 (로봇 안전 상태)
+def test_pendant_estop_release_and_resume(node):
+    from work_interfaces.srv import RecoverRobot
+    assert cmd(node, 'REQUEST_TOOL', '망치').accepted                # 큐에 일이 있는 READY
+    node._watch_safety('EMERGENCY_STOP', 'EMERGENCY_STOP')            # 펜던트 버튼
+    assert node.state().value == 'STOPPED' and 'EMERGENCY_STOP' in node.hold_reason
+    assert '비상정지 버튼이 눌렸어요' in node.said[-1] and node.blocked_by_preflight
+    assert 'RESUME' not in node.allowed(node.state()) and not cmd(node, 'RESUME').accepted
+    assert '버튼이 눌려 있어요' in node.said[-1]
+
+    node._watch_safety('SAFE_OFF', 'SAFE_OFF')                        # 버튼을 풂 -> 서보 꺼짐
+    assert '서보를 켜고' in node.said[-1] and 'RESUME' in node.allowed(node.state())
+    assert cmd(node, 'RESUME').accepted and node._preflight_request == 'resume'
+    _checks(node)
+    real_call = node.io.call
+
+    def call(name, req, timeout, abort=None):
+        if isinstance(req, RecoverRobot.Request):                     # 로봇이 서보를 켜고 NORMAL 을 알림
+            node._watch_safety('NORMAL', 'STANDBY')
+            return RecoverRobot.Response(success=True, message='서보 켜짐', safety='NORMAL')
+        return real_call(name, req, timeout, abort)
+    node.io.call = call
+    node._worker_step()
+    assert node.state().value == 'READY' and node.sched.snapshot()[1]            # 큐는 그대로 남음
+    assert '서보를 다시 켜고 점검할게요' in ' '.join(node.said) and node.said[-1].startswith('점검을 통과')
+    assert not any('정상 상태로 돌아왔어요' in x for x in node.said)
+
+
+def test_safety_stop_during_job_and_check(node):
+    node._watch_safety('SAFETY_STOP', 'SAFE_STOP')
+    assert node.state().value == 'STOPPED' and '보호 정지' in node.said[-1]
+    assert node.robot_safety == 'SAFETY_STOP'
+    node._watch_safety('NORMAL', 'STANDBY')                           # 펜던트에서 해제
+    assert '정상 상태로 돌아왔어요' in node.said[-1] and node.state().value == 'STOPPED'
+    assert cmd(node, 'RESUME').accepted and node._preflight_request == 'resume'   # 다시 점검해야 READY
+
+
+def test_robot_not_ready_at_startup_is_left_to_the_check(node):
+    node.io.clock = lambda: 0
+    node._start_stopped()
+    node.checking = True
+    node._watch_safety('NOT_READY', 'INITIALIZING')                   # 켜지는 중인 로봇
+    assert node.said == [] and node.stop_seq == 0                     # 점검을 끊지 않는다
+    node.checking = False
+    _checks(node, safety='NOT_READY')
+    node._worker_step()
+    assert node.state().value == 'STOPPED' and 'robot: 로봇 NOT_READY' in node.hold_reason
+
+
+def test_unknown_safety_does_not_stop(node):
+    node._watch_safety('UNKNOWN', 'Motion.safety 미구현')
+    assert node.state().value == 'READY' and node.said == []
+
+
+def test_monitor_refuses_motion_when_safety_halted():
+    clock = [10**18]
+    m = RobotMonitor(1.0, clock=lambda: clock[0])
+    msg = RobotState(origin='FAKE', motion='STOPPED', grip='EMPTY', safety='EMERGENCY_STOP')
+    msg.stamp.sec = 10**9
+    m.update(msg)
+    assert 'EMERGENCY_STOP' in m.problem()
+    msg.safety = 'NORMAL'
+    m.update(msg)
+    assert m.problem() == ''

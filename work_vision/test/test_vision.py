@@ -249,3 +249,38 @@ def test_no_signal_screen_is_dropped():
         cv2.putText(tile, text, (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
         assert is_no_signal(tile)
     assert not is_no_signal(np.full((480, 640, 3), 90, np.uint8))
+
+
+# ---------------- 트레이 칸 · 두께 보정 · 시작 점검
+def test_tray_occupancy_is_reported_for_any_class(vision):
+    vision.cfg.load('board')['tray_areas_mm'] = [{'id': 'tray', 'x': [100, 200], 'y': [100, 200]},
+                                                 {'id': 'tray_2', 'x': [500, 600], 'y': [100, 200]}]
+    r = find(vision, class_filter=['screwdriver'])                     # 찾는 공구와 상관없이
+    assert r.success and list(r.tray_occupied) == ['tray'] and r.targets == []
+
+
+def test_missing_thickness_is_calibration_error(vision):
+    vision.cfg.tools['hammer']['thickness_mm'] = None
+    r = find(vision)
+    assert not r.success and r.error_code == ErrorCode.NO_CALIBRATION and 'thickness' in r.reason
+
+
+def test_check_reports_each_camera_without_detecting(vision):
+    from work_interfaces.srv import CheckVision
+    vision.settle_s, vision.frame_timeout_s = 0.0, 0.0
+    vision.get_clock = lambda: NS(now=lambda: NS(nanoseconds=10**12))
+    vision.tool_det = NS(ready=True, run=lambda bgr: pytest.fail('점검은 검출을 돌리지 않는다'))
+
+    def wait(view, after, timeout, depth=False):
+        if view == 'side_view' or (depth and view == 'robot_view'):
+            raise FrameError(ErrorCode.NO_FRAME if view == 'side_view' else ErrorCode.NO_DEPTH, '영상 없음')
+    vision.hub = NS(wait=wait)
+    del vision.geometry['top_view']
+    r = vision.check(CheckVision.Request(view_ids=['robot_view', 'side_view', 'top_view', 'nope']),
+                     CheckVision.Response())
+    v = {c.view_id: c for c in r.views}
+    assert r.success and r.model_ready and r.tray_areas_set
+    assert v['robot_view'].frame_ok and not v['robot_view'].depth_ok
+    assert not v['side_view'].frame_ok and v['side_view'].depth_ok and v['side_view'].hook_rois == 1
+    assert v['top_view'].frame_ok and not v['top_view'].calibrated
+    assert not v['nope'].frame_ok and 'cameras.yaml' in v['nope'].detail

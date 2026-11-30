@@ -1,14 +1,7 @@
 """전체 실행. 예) ros2 launch work_bringup system.launch.py mode:=real camera_mode:=udp
-
-mode        fake | real      fake: 실제로 켜지 않은 파트를 fake 로 대신. real: fake 를 쓰지 않음
-vision robot assembly        true: 실제 노드 실행
-            true | false     false: 실행하지 않음 (fake 모드는 fake 로 대신, real 모드는 다른 PC 등에서 따로 실행)
-                             안 쓰면 mode 에 따름 (fake -> false, real -> true)
-voice       true | false     voice_node(문장 해석·마이크) + tts_node (fake 없음, 기본 true)
-camera_mode real | udp | topic
-            real : 이 PC 에 연결된 카메라 (cobot_camera 를 같이 실행)
-            udp  : 다른 PC 가 보내는 H.264 UDP 를 받음 (컬러만. 손목 Depth 좌표는 못 씀)
-            topic: 이미 나오는 ROS 토픽을 받음 (기본값. 카메라를 실행하지 않음)
+인자와 설명은 아래 ARGS 한 곳에 있다 (ros2 launch work_bringup system.launch.py --show-args).
+vision / robot / assembly 가 auto 면 mode 에 따른다 (fake -> fake 노드로 대신, real -> 실제 노드).
+false 면 실행하지 않는다 (fake 모드는 fake 로 대신, real 모드는 다른 PC 등에서 따로 실행).
 모르는 인자나 잘못된 값이 있으면 아무것도 실행하지 않는다 (오타가 조용히 무시되지 않게)."""
 import os
 

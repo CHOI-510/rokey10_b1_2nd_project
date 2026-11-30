@@ -6,6 +6,7 @@ bool       success
 int32      error_code
 string     message
 float64[6] reached_posx         # -> 손목 카메라로 LocateTools 를 부를 때의 capture_posx
+bool       motion_started       # false: 움직이기 전(설정·좌표 검사)에 실패 -> 관제는 멈추지 않는다
 ---
 string stage
 uint8  progress

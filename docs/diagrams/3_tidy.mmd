@@ -17,7 +17,7 @@ sequenceDiagram
   rect rgb(230,241,251)
   Note over C,VI: current_job=STOW hammer · queue=[STOW wrench, TIDY]
   C->>VI: InspectBoard (board_check 카메라)
-  VI-->>C: 빈 후크 H01
+  VI-->>C: 망치 자리 H01 비어 있음 (차 있으면 알리고 HOLD. tidy.any_hook: true 면 맞는 크기 빈 후크)
   C->>VI: LocateTools (table_scan 카메라, [hammer]) 다시 찾기
   VI-->>C: GraspTarget (없으면 움직이지 않고 HOLD)
   C->>R: PickPlace(hammer, TABLE → HOOK H01, target)

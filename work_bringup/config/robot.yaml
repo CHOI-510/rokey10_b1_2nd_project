@@ -1,3 +1,4 @@
+# robot · gripper 의 연결·속도 값은 DsrMotion(로봇 담당 코드)이 읽는다. 아래 control_timeout_s·workspace_mm 은 robot_node 가 읽는다.
 robot:
   namespace: dsr01
   model: m0609

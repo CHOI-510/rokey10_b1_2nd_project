@@ -14,6 +14,7 @@ import numpy as np
 from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 from work_common.errors import ErrorCode
 from work_common.qos import CAMERA_QOS
+from work_common.stamps import to_ns
 
 
 @dataclass
@@ -62,7 +63,7 @@ def _decompress(msg):
 
 
 def stamp_ns(msg):
-    return msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
+    return to_ns(msg.header.stamp)
 
 
 class CameraHub:

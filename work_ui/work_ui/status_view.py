@@ -8,14 +8,12 @@ import rclpy
 from work_common import names
 from work_common.node_base import WorkNode, spin_in_thread
 from work_common.qos import STATUS_QOS
+from work_common.ui_contract import STALE_S, STOP_FAILED, STOP_REPLY_S  # noqa: F401  (관제 모니터와 같은 기준)
 from work_interfaces.msg import ControlStatus
 from work_interfaces.srv import EmergencyStop, JobCommand
 
 from .screen_template import Screen          # <- 팀원 코드로 교체할 곳
 
-STALE_S = 2.0                                # 관제 상태는 0.5초마다 온다
-STOP_REPLY_S = 2.0
-STOP_FAILED = 'STOP 이 관제에 전달됐는지 확인하지 못했어요. 물리 비상정지를 누르세요.'
 
 
 class StatusView(WorkNode):

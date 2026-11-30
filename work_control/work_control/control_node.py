@@ -6,8 +6,11 @@
 - 작업 스레드: 큐에서 하나씩 꺼내 task 실행 (Action 하나는 끊지 않음)
 - STOP: 새 작업 차단 + 진행 중 Action 취소 요청 (취소 요청이 곧 로봇 정지는 아님)
 - 로봇 동작이 실패하거나 결과가 불확실해도 STOPPED 로 멈춘다 (공구를 쥐고 있을 수 있음)
-- 켜지면 STOPPED 로 시작한다 (이전 큐·동작을 모르므로 사람이 확인하고 RESUME)
+- 켜지면 시작 점검(preflight)부터 한다. 필수 항목이 통과하면 READY (control.yaml startup.auto_ready),
+  실패하면 이유와 함께 STOPPED. 점검 실패로 멈췄을 때 RESUME 하면 점검을 다시 한다. PREFLIGHT 명령으로 언제든 다시 점검
 - 생존 신호(heartbeat)를 보낸다. 끊기거나 ID 가 바뀌면 로봇 노드가 스스로 멈춘다
+- 비상정지는 세 곳: 관제 모니터·작업자 화면(·음성·CLI)의 STOP, 티치 펜던트 버튼(RobotState.safety 로 알아차림).
+  펜던트 쪽은 바로 STOPPED + 안내. 풀고 나서 RESUME 하면 SAFE_OFF 인 서보만 다시 켜고(움직이지 않음) 시작 점검을 다시 한다
 - RESUME: 보낸 Action 이 모두 끝났고, RobotState 로 정지 + 빈 그리퍼가 확인된 뒤에만.
   중단된 작업은 다시 하지 않고 남은 큐만 실행
 - /work/control_status, /work/task_result, /work/announce 발행"""
@@ -22,15 +25,18 @@ from builtin_interfaces.msg import Time
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from std_msgs.msg import String
 from work_common import names
+from work_common.errors import ErrorCode
 from work_common.node_base import WorkNode, run_node
 from work_common.qos import EVENT_QOS, HEARTBEAT_QOS, STATUS_QOS
-from work_common.types import Command, ControlState, JobKind, JobReply, Outcome, Verdict
+from work_common.types import (SAFETY_HALT, VERDICT_MANUAL, Command, ControlState, JobKind, JobReply, Level,
+                               Outcome, PreflightState, RobotSafety, Verdict)
 from work_interfaces.action import MoveTo, PickPlace
-from work_interfaces.msg import ControlStatus, JobInfo, RobotState, TaskResult, ToolState
-from work_interfaces.srv import (CaptureImage, EmergencyStop, InspectBoard, JobCommand,
-                                 JudgeAssembly, LocateTools, ParseCommand)
+from work_interfaces.msg import ControlStatus, HookState, JobInfo, RobotState, TaskResult, ToolState
+from work_interfaces.srv import (CaptureImage, CheckVision, EmergencyStop, InspectBoard, JobCommand,
+                                 JudgeAssembly, LocateTools, ParseCommand, RecoverRobot, SelfCheck)
 
 from .clients import CallError, Clients
+from .preflight import Preflight, failed, passed
 from .robot_monitor import RobotMonitor
 from .scheduler import Job, Scheduler
 from .startup import config_problems
@@ -49,14 +55,26 @@ RUNNERS = {
 
 
 HEARTBEAT_S = 0.1
-START_REASON = '관제를 새로 시작함: 로봇과 작업대를 확인한 뒤 재개하세요'
+START_REASON = '시작 점검 중'
 
 QUESTIONS = {
     Command.START_ASSEMBLY: '조립을 시작할까요?', Command.DONE: '다 하셨나요? 확인해 볼까요?',
     Command.REQUEST_TOOL: '{tool} 가져다 드릴까요?', Command.NEXT_GUIDE: '지금 할 일을 알려드릴까요?',
     Command.TIDY: '공구를 정리할까요?', Command.CANCEL: '{tool} 작업을 취소할까요?',
-    Command.RESUME: '작업을 재개할까요?',
+    Command.RESUME: '작업을 재개할까요?', Command.PREFLIGHT: '점검을 다시 할까요?',
 }
+
+# 로봇 컨트롤러 안전 상태가 바뀌었을 때 할 말 (펜던트 비상정지 등)
+SAFETY_SAY = {
+    RobotSafety.EMERGENCY_STOP: '로봇 비상정지 버튼이 눌렸어요. 주변을 확인하고 버튼을 푼 뒤 재개라고 말해 주세요.',
+    RobotSafety.SAFETY_STOP: '로봇이 보호 정지했어요. 부딪힌 곳이 없는지 보고 펜던트에서 해제한 뒤 재개라고 말해 주세요.',
+    RobotSafety.SAFE_OFF: '로봇 서보가 꺼져 있어요. 주변을 확인하고 재개라고 말하면 서보를 켜고 다시 점검할게요.',
+    RobotSafety.NOT_READY: '로봇이 준비 상태가 아니에요. 펜던트를 확인해 주세요.',
+}
+# 재개를 받지 않는 안전 상태 (SAFE_OFF 는 재개 때 서보를 켠다)
+SAFETY_NO_RESUME = {RobotSafety.EMERGENCY_STOP: '로봇 비상정지 버튼이 눌려 있어요',
+                    RobotSafety.SAFETY_STOP: '로봇이 보호 정지 상태예요. 펜던트에서 해제해 주세요',
+                    RobotSafety.NOT_READY: '로봇이 준비 상태가 아니에요'}
 
 
 @dataclass
@@ -75,7 +93,7 @@ class ControlNode(WorkNode):
         if problems:
             raise ValueError('설정 오류:\n- ' + '\n- '.join(problems))
         ctl = self.cfg.control
-        self.sched = Scheduler(ctl.get('priority'))
+        self.sched = Scheduler()                # 우선순위는 work_common/types.PRIORITY 한 곳
         self.world = World(self.cfg.tools.keys(), self.cfg.hooks.keys())
         self.session = AssemblySession()
         self.stopped = False
@@ -86,6 +104,12 @@ class ControlNode(WorkNode):
         self.hold_reason = ''
         self.pending = None
         self.texts = queue.Queue(maxsize=5)
+        self.at_pose = None            # (자세 이름, 도착 posx, 도착 시각) 같은 자세로 다시 보내지 않기 위해
+        self.checking = False          # preflight 실행 중
+        self.blocked_by_preflight = False   # 점검 실패(또는 시작 직후)로 멈춘 것 -> RESUME 하면 다시 점검
+        self.preflight_items, self.preflight_state = [], PreflightState.NONE.value
+        self._preflight_request = None
+        self.robot_safety, self.safety_blocked = '', False   # RobotState.safety, 그 때문에 멈췄는지
 
         def clock():
             return self.get_clock().now().nanoseconds
@@ -97,12 +121,14 @@ class ControlNode(WorkNode):
                           gate=self.lock, clock=clock)
         for srv, name in [(InspectBoard, names.INSPECT_BOARD), (LocateTools, names.LOCATE_TOOLS),
                           (CaptureImage, names.CAPTURE_IMAGE),
-                          (JudgeAssembly, names.JUDGE_ASSEMBLY), (ParseCommand, names.PARSE_COMMAND)]:
+                          (JudgeAssembly, names.JUDGE_ASSEMBLY), (ParseCommand, names.PARSE_COMMAND),
+                          (CheckVision, names.CHECK_VISION), (SelfCheck, names.CHECK_ROBOT),
+                          (SelfCheck, names.CHECK_ASSEMBLY), (RecoverRobot, names.RECOVER_ROBOT)]:
             self.io.add_service(srv, name)
         for act, name in [(MoveTo, names.MOVE_TO), (PickPlace, names.PICK_PLACE)]:
             self.io.add_action(act, name)
 
-        self.create_subscription(RobotState, names.ROBOT_STATE, self.robot.update, EVENT_QOS,
+        self.create_subscription(RobotState, names.ROBOT_STATE, self._on_robot_state, EVENT_QOS,
                                  callback_group=io_group)
         self.status_pub = self.create_publisher(ControlStatus, names.CONTROL_STATUS, STATUS_QOS)
         self.result_pub = self.create_publisher(TaskResult, names.TASK_RESULT, EVENT_QOS)
@@ -111,20 +137,22 @@ class ControlNode(WorkNode):
         self.create_service(EmergencyStop, names.EMERGENCY_STOP, self.on_estop, callback_group=cmd_group)
         self.create_timer(1.0 / ctl.get('status_rate_hz', 2.0), self.publish_status, callback_group=io_group)
 
+        self.control_id = uuid.uuid4().hex      # 켜질 때마다 새로 만든다 -> 로봇이 재시작을 알 수 있다
         self._start_stopped()
         self.closing = threading.Event()
         self._worker = threading.Thread(target=self.worker, daemon=True)
         self._worker.start()
         self._text_worker = threading.Thread(target=self.text_worker, daemon=True)
         self._text_worker.start()
-        self.control_id = uuid.uuid4().hex      # 켜질 때마다 새로 만든다 -> 로봇이 재시작을 알 수 있다
         self.heartbeat_pub = self.create_publisher(String, names.CONTROL_HEARTBEAT, HEARTBEAT_QOS)
         self.create_timer(HEARTBEAT_S, self.heartbeat, callback_group=MutuallyExclusiveCallbackGroup())
         self.event(f'control ready (mode={self.mode})')
 
     def _start_stopped(self):
-        """이전 관제가 보낸 동작이 남아 있을 수 있으므로, 지금 이후에 측정한 로봇 상태로만 재개한다."""
+        """새 작업을 막은 채로 시작 점검을 예약한다. 이전 관제가 보낸 동작이 남아 있을 수 있으므로
+        로봇 상태는 지금 이후에 측정한 것만 믿는다. 점검을 통과하면 worker 가 READY 로 바꾼다."""
         self.stopped, self.hold_reason, self.io.settled_at = True, START_REASON, self.io.clock()
+        self.blocked_by_preflight, self._preflight_request = True, 'startup'
 
     def on_shutdown(self):
         self.closing.set()
@@ -161,6 +189,11 @@ class ControlNode(WorkNode):
         if cmd in (Command.YES, Command.NO):
             return self._answer(res, cmd)
         self.pending = None            # 다른 명령이 오면 되물은 것은 취소
+        if cmd == Command.PREFLIGHT:
+            return self._preflight_command(res)
+        if self.checking and self.blocked_by_preflight:
+            self.announce('시작 점검 중이에요. 잠시만요.')
+            return self._reply(res, False, JobReply.REJECTED, reason='checking')
         if cmd == Command.RESUME:
             return self._resume(res)
         if self.stopped:
@@ -301,7 +334,7 @@ class ControlNode(WorkNode):
         s, step_id = self.session, self.session.step_id(self.cfg.recipe)
         if req.source != 'admin' or not self._can_confirm_step() or req.item_id != step_id:
             return self._reply(res, False, JobReply.REJECTED, reason='CONFIRM_STEP not allowed')
-        s.verdict = 'MANUAL'
+        s.verdict = VERDICT_MANUAL
         reason = f'manual_confirm: {assembly.advance(self.cfg, self.sched, self.announce, s)}'
         self.event(f'{step_id} 사람이 확인하고 통과', 'WARN', 'JUDGE')
         self._publish_result(Job(JobKind.INSPECT, step_id, req.source), Outcome.PASS, reason, 0.0)
@@ -309,6 +342,10 @@ class ControlNode(WorkNode):
         return self._reply(res, True, JobReply.DONE, reason=reason)
 
     def _start_assembly(self, res, source):
+        if failed(self.preflight_items, 'assembly'):
+            detail = next(i.detail for i in self.preflight_items if i.name == 'assembly')
+            self.announce('조립 확인 기능이 준비되지 않아서 조립을 시작할 수 없어요. 관제 화면에서 점검 결과를 확인해 주세요.')
+            return self._reply(res, False, JobReply.REJECTED, reason=f'assembly not ready: {detail}')
         cur, _ = self.sched.snapshot()
         if cur and cur.kind == JobKind.INSPECT:
             self.announce('지금 확인 중이에요. 끝나면 다시 말해 주세요.')
@@ -365,12 +402,16 @@ class ControlNode(WorkNode):
         res.accepted, res.reply, res.job_id, res.reason = accepted, reply.value, job_id, reason
         return res
 
-    def _block(self, reason):
-        """새 작업·goal 을 막고, 진행 중이거나 응답을 기다리는 goal 에 취소를 요청한다."""
+    def _block(self, reason, by_preflight=False):
+        """새 작업·goal 을 막고, 진행 중이거나 응답을 기다리는 goal 에 취소를 요청한다.
+        by_preflight: 점검 실패로 멈춤 -> RESUME 하면 점검을 다시 한다. 그 밖의 이유는 사람이 확인하고 RESUME.
+        점검을 통과하기 전에 STOP 해도 '다시 점검' 은 남는다 (통과해야만 풀린다)."""
         with self.lock:
             self.stopped = True
             self.stop_seq += 1
             self.last_reason = self.hold_reason = reason
+            self.blocked_by_preflight = self.blocked_by_preflight or by_preflight
+            self.at_pose = None            # 로봇이 어디 있는지 다시 확인하기 전에는 믿지 않는다
         self.io.cancel_pending()
 
     def _stop(self, res, source):
@@ -385,17 +426,137 @@ class ControlNode(WorkNode):
             return '로봇 동작이 끝났는지 아직 확인하지 못했어요'
         return self.robot.problem(self.io.settled_at)
 
+    # ------------------------------------------------------------ 로봇 안전 상태 (펜던트 비상정지)
+    def _on_robot_state(self, msg):
+        self.robot.update(msg)
+        self._watch_safety(msg.safety or RobotSafety.UNKNOWN.value, msg.safety_detail)
+
+    def _watch_safety(self, code, detail):
+        """컨트롤러 안전 상태가 바뀌면: 멈춰야 하는 상태면 STOPPED + 안내, 정상으로 돌아오면 알림.
+        통과해야 일을 받는 점검(시작·재개) 중이면 점검이 판단한다 (켜지는 중인 로봇에 매번 멈추지 않게)."""
+        with self.lock:
+            if code == self.robot_safety:
+                return
+            prev, self.robot_safety = self.robot_safety, code
+            halt = code in SAFETY_HALT
+            if halt and not (self.checking and self.blocked_by_preflight):
+                self._block(f'로봇 {code} ({detail})', by_preflight=True)
+                self.safety_blocked = True
+                say = SAFETY_SAY[RobotSafety(code)]
+            elif code == RobotSafety.NORMAL and self.safety_blocked:
+                self.safety_blocked = False      # 재개하면서 서보를 켠 경우는 점검이 이어서 안내한다
+                waiting = self.stopped and not (self.checking or self._preflight_request)
+                say = '로봇이 정상 상태로 돌아왔어요. 확인한 뒤 재개라고 말해 주세요.' if waiting else ''
+            else:
+                say = ''
+        if halt or prev in SAFETY_HALT:
+            self.event(f'로봇 안전 상태 {prev or "-"} -> {code} ({detail})', 'ERROR' if halt else 'INFO', 'SAFETY')
+        if say:
+            self.announce(say)
+            self.publish_status()
+
+    def _safety_problem(self):
+        """재개를 받지 않는 로봇 안전 상태면 그 이유."""
+        try:
+            return SAFETY_NO_RESUME.get(RobotSafety(self.robot_safety), '')
+        except ValueError:
+            return ''
+
+    def _recover_robot(self, aborted):
+        """사람이 RESUME 했고 로봇이 SAFE_OFF 면 서보만 다시 켠다 (움직이지 않음). 그 뒤 점검이 확인한다."""
+        try:
+            res = self.io.call(names.RECOVER_ROBOT, RecoverRobot.Request(),
+                               self.cfg.control['timeouts_s']['service'], aborted)
+        except CallError as e:
+            self.event(f'서보 켜기 요청 실패: {e}', 'ERROR', 'SAFETY')
+            return
+        self.event(f'서보 켜기: {res.message} ({res.safety})', 'INFO' if res.success else 'WARN', 'SAFETY')
+        end = time.monotonic() + 2.0           # 점검이 옛 SAFE_OFF 상태를 보지 않게 새 RobotState 를 기다린다
+        while res.success and self.robot_safety != RobotSafety.NORMAL and time.monotonic() < end and not aborted():
+            self.closing.wait(0.1)
+
     def _resume(self, res):
         if not self.stopped:
             return self._reply(res, False, JobReply.REJECTED, reason='not stopped')
+        safety = self._safety_problem()
+        if safety:                         # 펜던트에서 풀기 전에는 재개하지 않는다
+            self.announce(f'아직 재개할 수 없어요. {safety}.')
+            return self._reply(res, False, JobReply.REJECTED, reason=safety)
+        if self.blocked_by_preflight:      # 점검 실패·안전 정지로 멈춤 -> 다시 점검해서 통과하면 READY
+            return self._preflight_command(res, 'resume')
         problem = self._resume_problem()
         if problem:
             self.announce(f'아직 재개할 수 없어요. {problem}.')
             return self._reply(res, False, JobReply.REJECTED, reason=problem)
-        self.stopped, self.hold_reason = False, ''
+        self.stopped, self.hold_reason, self.at_pose = False, '', None
         self.announce('다시 시작할게요.')
         self.publish_status()
         return self._reply(res, True, JobReply.DONE)
+
+    def _preflight_command(self, res, trigger='manual'):
+        if self.checking or self._preflight_request:
+            return self._reply(res, False, JobReply.DUPLICATE, reason='already checking')
+        self._preflight_request = trigger
+        busy = self.sched.snapshot()[0] is not None
+        servo = trigger == 'resume' and self.robot_safety == RobotSafety.SAFE_OFF
+        self.announce('하던 작업이 끝나면 점검할게요.' if busy else
+                      '로봇 서보를 다시 켜고 점검할게요. 로봇은 움직이지 않아요.' if servo else
+                      '점검할게요. 로봇은 움직이지 않아요.')
+        self.publish_status()
+        return self._reply(res, True, JobReply.QUEUED if busy else JobReply.STARTED, reason='preflight')
+
+    def _run_preflight(self, trigger):
+        """worker 스레드에서 실행. 시작 직후에는 다른 노드가 뜰 때까지 startup.wait_s 동안 다시 해 본다."""
+        with self.lock:
+            seq = self.stop_seq
+
+        def aborted():
+            return self.closing.is_set() or self.stop_seq != seq
+        startup = self.cfg.control.get('startup') or {}
+        if trigger == 'resume' and self.robot_safety == RobotSafety.SAFE_OFF:
+            self._recover_robot(aborted)
+        wait_s = startup.get('wait_s', 0.0) if trigger == 'startup' else 0.0
+        end, told = time.monotonic() + wait_s, False
+        while True:
+            items = Preflight(self, aborted).run()
+            ok = passed(items)
+            if ok or aborted() or time.monotonic() >= end:
+                break
+            if not told:                                 # 조용히 기다리면 멈춘 것처럼 보인다
+                waiting = ', '.join(i.name for i in items if i.required and i.level == Level.FAIL.value)
+                self.event(f'다른 노드를 기다리는 중 (최대 {wait_s:.0f}초): {waiting}', stage='PREFLIGHT')
+                told = True
+            self.preflight_items = items                 # 기다리는 동안에도 화면에 보인다
+            self.publish_status()
+            self.closing.wait(1.0)
+        say = self._finish_preflight(trigger, items, ok, aborted(), startup.get('auto_ready', True))
+        for i in items:
+            self.event(f'{i.name}: {i.level} {i.detail}', 'INFO' if i.level == Level.OK.value else 'WARN', 'PREFLIGHT')
+        self._publish_result(Job(JobKind.INSPECT, 'preflight', trigger), Outcome.PASS if ok else Outcome.HOLD,
+                             '; '.join(f'{i.name}={i.level}' for i in items), 0.0, kind='PREFLIGHT')
+        if say:
+            self.announce(say)
+        self.publish_status()
+
+    def _finish_preflight(self, trigger, items, ok, aborted, auto_ready):
+        with self.lock:
+            self.checking, self.preflight_items = False, items
+            self.preflight_state = (PreflightState.PASSED if ok else PreflightState.FAILED).value
+            if aborted:                    # 점검 중 STOP: STOP 이유가 남는다
+                return ''
+            fails = [f'{i.name}: {i.detail}' for i in items if i.required and i.level == Level.FAIL.value]
+            extra = ' 조립 확인은 지금 쓸 수 없어요.' if failed(items, 'assembly') else ''
+            if not ok:
+                self._block('점검 실패 - ' + ' / '.join(fails), by_preflight=True)
+                return f'점검에서 문제가 있어요. {fails[0]}. 고친 뒤 재개라고 말해 주세요.{extra}'
+            if not self.blocked_by_preflight:
+                return f'점검을 통과했어요.{extra}'
+            self.blocked_by_preflight = False
+            if trigger == 'startup' and not auto_ready:
+                self.hold_reason = '점검 통과: 로봇과 작업대를 확인한 뒤 재개하세요'
+                return f'점검을 통과했어요. 확인한 뒤 재개라고 말해 주세요.{extra}'
+            self.stopped, self.hold_reason, self.at_pose = False, '', None
+            return f'점검을 통과했어요. 준비됐어요.{extra}'
 
     def on_estop(self, req, res):
         self._stop(JobCommand.Response(), req.source or 'estop')
@@ -419,7 +580,15 @@ class ControlNode(WorkNode):
 
     def _worker_step(self):
         with self.lock:                 # STOP·세션 교체와 겹치지 않게 작업과 STOP 번호를 같이 잡는다
-            job, seq = (None if self.stopped else self.sched.next()), self.stop_seq
+            check, self._preflight_request = self._preflight_request, None
+            if check:
+                self.checking, self.preflight_state = True, PreflightState.CHECKING.value
+            job = None if self.stopped or check else self.sched.next()
+            seq = self.stop_seq
+        if check:
+            self.publish_status()
+            self._run_preflight(check)
+            return
         if not job:
             time.sleep(0.05)
             return
@@ -449,7 +618,9 @@ class ControlNode(WorkNode):
             self.sched.finish()
             self.last_reason = reason
         if outcome != Outcome.PASS and not stopped:
-            if pause:
+            if pause and ErrorCode.ROBOT_SAFETY_STOP.name in reason:
+                pass                    # 펜던트 비상정지 등: 안전 상태를 본 쪽(_watch_safety)이 알맞게 안내한다
+            elif pause:
                 self.announce('로봇 작업에 문제가 생겨서 멈췄어요. 그리퍼와 공구를 확인한 뒤 재개해 주세요.', job.job_id)
             elif not ctx.said:
                 self.announce(assembly.RETRY if job.kind == JobKind.INSPECT
@@ -462,9 +633,9 @@ class ControlNode(WorkNode):
         self.publish_status()
 
     # ------------------------------------------------------------ outputs
-    def _publish_result(self, job, outcome, reason, duration_s):
+    def _publish_result(self, job, outcome, reason, duration_s, kind=''):
         self.result_pub.publish(TaskResult(
-            stamp=self.now_msg(), job_id=job.job_id, kind=job.kind.value, item_id=job.item,
+            stamp=self.now_msg(), job_id=job.job_id, kind=kind or job.kind.value, item_id=job.item,
             source=job.source, outcome=outcome.value, reason=reason, duration_s=float(duration_s)))
 
     def announce(self, text, job_id=''):
@@ -474,6 +645,8 @@ class ControlNode(WorkNode):
 
     def state(self):
         cur, _ = self.sched.snapshot()
+        if self.checking and self.blocked_by_preflight:    # 통과해야 일을 받는 점검 (시작·실패 뒤 재개)
+            return ControlState.CHECKING                  # READY 에서 한 PREFLIGHT 는 READY 그대로 (preflight_state 로 표시)
         if self.stopped:
             return ControlState.STOPPED
         if cur:
@@ -482,12 +655,21 @@ class ControlNode(WorkNode):
             return ControlState.WAIT_WORKER
         return ControlState.READY
 
+    def _resume_ready(self):
+        if not self.stopped or self.checking or self._safety_problem():
+            return False
+        return self.blocked_by_preflight or not self._resume_problem()
+
     def allowed(self, state):
         answers = [Command.YES, Command.NO] if self._valid_pending() else []
+        check = [] if self.checking or self._preflight_request else [Command.PREFLIGHT]
+        if state == ControlState.CHECKING:
+            return [Command.TEXT.value, Command.STOP.value]
         if state == ControlState.STOPPED:
-            return [c.value for c in [Command.TEXT, *answers] + ([] if self._resume_problem() else [Command.RESUME])]
-        cmds = [Command.TEXT, *answers, Command.REQUEST_TOOL, Command.TIDY, Command.CANCEL, Command.STOP]
-        cmds.append(Command.START_ASSEMBLY)          # 세션 중이면 처음부터 다시
+            return [c.value for c in [Command.TEXT, *answers, *check] + ([Command.RESUME] if self._resume_ready() else [])]
+        cmds = [Command.TEXT, *answers, Command.REQUEST_TOOL, Command.TIDY, Command.CANCEL, Command.STOP, *check]
+        if not failed(self.preflight_items, 'assembly'):
+            cmds.append(Command.START_ASSEMBLY)      # 세션 중이면 처음부터 다시
         if self.session.active:
             cmds.append(Command.NEXT_GUIDE)
             if self.session.waiting:
@@ -514,15 +696,19 @@ class ControlNode(WorkNode):
             queue=[self._info(j, 'QUEUED') for j in queue],
             allowed_commands=self.allowed(st), last_reason=self.last_reason,
             last_announce=self.last_announce, hold_reason=self.hold_reason,
-            resume_ready=self.stopped and not self._resume_problem(),
+            resume_ready=self._resume_ready(),
             confirm_question=pending.question if pending else '',
-            robot_origin=origin, robot_motion=motion, robot_grip=grip)
+            robot_origin=origin, robot_motion=motion, robot_grip=grip, robot_safety=self.robot_safety,
+            preflight_state=self.preflight_state, preflight=list(self.preflight_items),
+            parts_missing=self.io.missing())
         if cur:
             msg.current_job = self._info(cur, 'RUNNING')
         with self.world.lock:
             msg.tools = [ToolState(tool_id=t, location=r.location.value, hook_id=r.hook_id,
                                    last_seen=Time(sec=int(r.last_seen), nanosec=int(r.last_seen % 1 * 1e9)))
                          for t, r in self.world.tools.items()]
+            msg.hooks = [HookState(hook_id=h, occupied=self.world.occupied[h], class_id=c)
+                         for h, c in self.world.hooks.items()]
         self.status_pub.publish(msg)
 
 

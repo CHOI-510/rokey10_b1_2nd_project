@@ -18,6 +18,11 @@ LOCATE_TOOLS = '/work/vision/locate_tools'
 CAPTURE_IMAGE = '/work/vision/capture_image'
 PARSE_COMMAND = '/work/voice/parse_command'
 JUDGE_ASSEMBLY = '/work/assembly/judge'
+# preflight (로봇을 움직이지 않는 점검)
+CHECK_VISION = '/work/vision/check'
+CHECK_ROBOT = '/work/robot/check'
+CHECK_ASSEMBLY = '/work/assembly/check'
+RECOVER_ROBOT = '/work/robot/recover'     # SAFE_OFF 서보 다시 켜기 (움직이지 않음)
 
 # actions
 MOVE_TO = '/work/robot/move_to'

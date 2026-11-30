@@ -1,5 +1,5 @@
 # STATUS: DONE | 관제
-"""Fake 세계: 비전 서비스 3개 + 로봇 Action 2개 + 조립 판단을 '하나의 가상 작업장'으로 구현.
+"""Fake 세계: 비전 서비스 + 로봇 Action 2개 + 조립 판단 + 각 점검 서비스를 '하나의 가상 작업장'으로 구현.
 로봇이 공구를 옮기면 비전 결과도 그에 맞게 바뀐다 -> 관제 시나리오를 끝까지 돌려볼 수 있다.
 
 scenario 파라미터
@@ -20,7 +20,19 @@ scenario 파라미터
   wrong_tool_hung   : 망치를 걸었는데 side_view 에 다른 공구로 보임
   slow_cancel       : 취소 요청 뒤 3초 지나서 멈춤 (RESUME 거절 시험)
   late_accept       : 첫 goal 을 7초 뒤에 수락 (관제는 5초만 기다림)
-  busy_reject       : 첫 goal 을 거절"""
+  busy_reject       : 첫 goal 을 거절
+  camera_down       : side_view 영상이 없음 (시작 점검 실패 -> STOPPED 시험)
+  no_judge_key      : 조립 판단 API 키가 없음 (시작은 READY, 조립 시작만 막힘)
+  trays_full        : 트레이 두 칸에 이미 공구가 있음 (FETCH 가 집기 전에 멈추는지)
+  pendant_estop     : 첫 PickPlace 에서 공구를 든 채 펜던트 비상정지 -> 3초 뒤 버튼을 풂(SAFE_OFF) -> 5초 뒤 공구를 빼냄
+트레이 공구는 작업자가 쓰고 나서 작업대에 내려놓는다고 가정한다: 조립 판단이 PASS 일 때, 그리고 정리 스캔 때.
+
+펜던트 비상정지를 손으로 흉내 내기 (아무 때나):
+  ros2 param set /work_fake_world robot_safety EMERGENCY_STOP   # 버튼 누름 (SAFETY_STOP·NOT_READY 도 가능)
+  ros2 param set /work_fake_world robot_safety SAFE_OFF         # 버튼 풂 -> 관제에서 재개하면 서보를 켬
+실행 중 "사람이 고쳤다"를 흉내 내기 (점검 실패 -> 고침 -> 재개 시험):
+  ros2 param set /work_fake_world scenario normal
+  바로 바뀌는 것은 점검·판단처럼 물어볼 때마다 보는 값이다. 처음에 만든 상황(공구 위치, 트레이)은 그대로다."""
 import random
 import threading
 import time
@@ -29,23 +41,26 @@ import cv2
 import numpy as np
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
+from rcl_interfaces.msg import SetParametersResult
 from work_common import names
 from work_common.control_watch import ControlWatch
 from work_common.errors import ErrorCode
 from work_common.node_base import WorkNode, run_node
 from work_common.qos import EVENT_QOS, HEARTBEAT_QOS
-from work_common.types import Origin, RobotGrip, RobotMotion, Verdict
+from work_common.types import SAFETY_HALT, Origin, RobotGrip, RobotMotion, RobotSafety, Verdict
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 from work_interfaces.action import MoveTo, PickPlace
-from work_interfaces.msg import GraspTarget, HookState, RobotState
-from work_interfaces.srv import CaptureImage, InspectBoard, JudgeAssembly, LocateTools
+from work_interfaces.msg import GraspTarget, HookState, RobotState, ViewCheck
+from work_interfaces.srv import (CaptureImage, CheckVision, InspectBoard, JudgeAssembly, LocateTools, RecoverRobot,
+                                 SelfCheck)
 
 
 class FakeWorld(WorkNode):
     def __init__(self):
         super().__init__('work_fake_world')
         self.scenario = self.declare_parameter('scenario', 'normal').value
+        self.safety = RobotSafety(self.declare_parameter('robot_safety', 'NORMAL').value)   # 펜던트 흉내
         self.lock = threading.RLock()
         self.busy, self.motion, self.held, self.free_at = False, RobotMotion.STOPPED, '', 0.0
         self.speed = 3.0 if self.scenario == 'slow' else 1.0
@@ -56,10 +71,11 @@ class FakeWorld(WorkNode):
         self.no_frame_once = self.scenario == 'no_frame'
         self.late_once = self.scenario == 'late_accept'
         self.reject_once = self.scenario == 'busy_reject'
+        self.estop_once = self.scenario == 'pendant_estop'
 
         # 가상 세계 상태
         self.hooks = {h: c.get('default_tool') or '' for h, c in self.cfg.hooks.items()}
-        self.table, self.tray = {}, []
+        self.table, self.tray = {}, {t: '' for t in self.cfg.control['fetch']['trays']}   # 트레이 칸 -> 공구
         if self.scenario in ('hammer_on_table', 'moved_before_stow', 'wrong_tool_hung'):
             self._remove_from_hooks('hammer')
             self.table['hammer'] = (420.0, 80.0)
@@ -68,6 +84,10 @@ class FakeWorld(WorkNode):
         if self.scenario in ('heading_unknown', 'heading_refined'):
             self._remove_from_hooks('cutter')
             self.table['cutter'] = (350.0, 120.0)
+        if self.scenario == 'trays_full':
+            for slot, tool in zip(self.tray, ('cutter', 'spanner')):
+                self._remove_from_hooks(tool)
+                self.tray[slot] = tool
         self.capture_count = 0
 
         # 내 파트만 진짜로 붙일 때 해당 쪽 fake 를 끈다 (launch: vision:=true / robot:=true / assembly:=true)
@@ -79,8 +99,10 @@ class FakeWorld(WorkNode):
             self.create_service(InspectBoard, names.INSPECT_BOARD, self.inspect_board, callback_group=g)
             self.create_service(LocateTools, names.LOCATE_TOOLS, self.locate, callback_group=g)
             self.create_service(CaptureImage, names.CAPTURE_IMAGE, self.capture_image, callback_group=g)
+            self.create_service(CheckVision, names.CHECK_VISION, self.check_vision, callback_group=g)
         if provide_judge:
             self.create_service(JudgeAssembly, names.JUDGE_ASSEMBLY, self.judge, callback_group=g)
+            self.create_service(SelfCheck, names.CHECK_ASSEMBLY, self.check_judge, callback_group=g)
         self._servers = []
         if provide_robot:
             self.state_pub = self.create_publisher(RobotState, names.ROBOT_STATE, EVENT_QOS)
@@ -92,8 +114,50 @@ class FakeWorld(WorkNode):
                       cancel_callback=lambda _: CancelResponse.ACCEPT)
             self._servers = [ActionServer(self, MoveTo, names.MOVE_TO, self.move_to, **kw),
                              ActionServer(self, PickPlace, names.PICK_PLACE, self.pick_place, **kw)]
+            self.create_service(SelfCheck, names.CHECK_ROBOT, self.check_robot, callback_group=g)
+            self.create_service(RecoverRobot, names.RECOVER_ROBOT, self.recover_robot, callback_group=g)
+        self.add_on_set_parameters_callback(self._on_params)
         self.event(f'fake world ready (scenario={self.scenario}, vision={provide_vision}, '
                    f'robot={provide_robot}, judge={provide_judge}) hooks={self.hooks}')
+
+    def _on_params(self, params):
+        """ros2 param set /work_fake_world scenario normal -> 사람이 문제를 고친 것처럼."""
+        for p in params:
+            if p.name == 'robot_safety':
+                try:
+                    safety = RobotSafety(str(p.value))
+                except ValueError:
+                    return SetParametersResult(successful=False, reason=f'robot_safety: {[s.value for s in RobotSafety]}')
+                self._set_safety(safety, '펜던트 흉내')
+            if p.name == 'scenario':
+                with self.lock:
+                    old, self.scenario = self.scenario, str(p.value)
+                self.event(f'scenario {old} -> {self.scenario} (점검·판단은 바로 바뀜, 공구 위치는 그대로)', 'WARN', 'SCENARIO')
+        return SetParametersResult(successful=True)
+
+    def _set_safety(self, safety, why):
+        with self.lock:
+            old, self.safety = self.safety, safety
+        if old != safety:
+            self.event(f'로봇 안전 상태 {old.value} -> {safety.value} ({why})', 'WARN', 'SAFETY')
+
+    def _release_estop(self):
+        if self.safety == RobotSafety.EMERGENCY_STOP:
+            self._set_safety(RobotSafety.SAFE_OFF, '비상정지 버튼을 풂')
+
+    def recover_robot(self, _req, res):
+        """SAFE_OFF 면 서보를 켠 것처럼 NORMAL 로. 실제 로봇 노드와 같은 규칙."""
+        if self.busy:
+            res.message = '동작 중에는 하지 않음'
+        elif self.safety == RobotSafety.SAFE_OFF:
+            self._set_safety(RobotSafety.NORMAL, '서보 켜기')
+            res.success, res.message = True, 'fake: 서보 켜짐'
+        elif self.safety == RobotSafety.NORMAL:
+            res.success, res.message = True, '이미 정상'
+        else:
+            res.message = f'{self.safety.value} 는 펜던트에서 해제'
+        res.safety = self.safety.value
+        return res
 
     # ---------------- helpers
     def _remove_from_hooks(self, tool):
@@ -135,18 +199,43 @@ class FakeWorld(WorkNode):
                 items = {c: (300.0, 450.0) for c in self.hooks.values() if c}       # 후크 앞에서 봄
             else:
                 if not req.class_filter:
-                    # 전체 스캔(TIDY) 때만: 작업자가 다 쓴 공구를 트레이에서 작업대로 내려놨다고 가정
-                    for t in self.tray:
-                        self.table.setdefault(t, (380.0 + 40 * len(self.table), -60.0))
-                    self.tray = []
+                    self._worker_puts_down_tray_tools()        # 전체 스캔(TIDY): 다 쓴 공구를 작업대에 내려놓음
                 elif self.scenario == 'moved_before_stow' and 'hammer' in req.class_filter:
                     self.table.pop('hammer', None)
                 items = dict(self.table)
+            res.tray_occupied = sorted(slot for slot, tool in self.tray.items() if tool)
         want = set(req.class_filter)
         res.targets = [self._target(t, xy, req.view_id) for t, xy in items.items()
                        if not want or t in want]
         res.success, res.error_code = True, int(ErrorCode.OK)
         return self._stamp(res)
+
+    def _worker_puts_down_tray_tools(self):
+        for slot, tool in self.tray.items():
+            if tool:
+                self.table.setdefault(tool, (380.0 + 40 * len(self.table), -60.0))
+                self.tray[slot] = ''
+
+    def check_vision(self, req, res):
+        res.model_ready, res.tray_areas_set = True, True
+        for view in list(req.view_ids) or list(self.cfg.cameras):
+            down = self.scenario == 'camera_down' and view == 'side_view'
+            known = view in self.cfg.cameras
+            res.views.append(ViewCheck(view_id=view, frame_ok=known and not down, depth_ok=True, calibrated=known,
+                                       hook_rois=len(self.cfg.hooks), detail='(fake 시나리오 camera_down)' if down else ''))
+        res.success, res.error_code = True, int(ErrorCode.OK)
+        return self._stamp(res)
+
+    def check_robot(self, _req, res):
+        res.origin, res.success = Origin.FAKE.value, True
+        return res
+
+    def check_judge(self, _req, res):
+        res.origin = Origin.FAKE.value
+        if self.scenario == 'no_judge_key':
+            res.problems = ['fake: OpenAI 키 없음']
+        res.success = not res.problems
+        return res
 
     def capture_image(self, req, res):
         if req.view_id not in self.cfg.cameras:
@@ -183,6 +272,9 @@ class FakeWorld(WorkNode):
             verdict, advice = Verdict.FAIL, '파란 부품이 덜 끼워졌어요.'
         res.success, res.error_code = True, int(ErrorCode.OK)
         res.verdict, res.advice, res.confidence = verdict.value, advice, 0.9
+        if verdict == Verdict.PASS:
+            with self.lock:
+                self._worker_puts_down_tray_tools()          # 그 단계에 쓴 공구는 다 썼다고 가정
         self.event(f'fake judge {req.step_id} ({len(req.image.data)} bytes) -> {verdict}', stage='JUDGE')
         return res
 
@@ -194,7 +286,9 @@ class FakeWorld(WorkNode):
                 self.held = ''
             grip = RobotGrip.HOLDING if self.held else RobotGrip.EMPTY
             self.state_pub.publish(RobotState(stamp=self.now_msg(), origin=Origin.FAKE.value,
-                                              motion=self.motion.value, grip=grip.value))
+                                              motion=self.motion.value, grip=grip.value,
+                                              control_id=self.watch.heard(),
+                                              safety=self.safety.value, safety_detail=self.safety.value))
 
     def on_goal(self, _goal):
         if self.reject_once:
@@ -204,7 +298,7 @@ class FakeWorld(WorkNode):
             self.late_once = False
             time.sleep(7.0)
         with self.lock:
-            if self.busy or self.watch.start():        # 관제 신호가 없으면 받지 않음
+            if self.safety in SAFETY_HALT or self.busy or self.watch.start():   # 안전 정지·관제 신호 없음이면 거절
                 return GoalResponse.REJECT
             self.busy = True
         return GoalResponse.ACCEPT
@@ -216,6 +310,7 @@ class FakeWorld(WorkNode):
         self.motion = RobotMotion.MOVING
         self.publish_state()
         try:
+            res.motion_started = True                         # fake 는 검사 단계가 없다
             for i, stage in enumerate(stages):
                 if handle.is_cancel_requested:
                     time.sleep(3.0 if self.scenario == 'slow_cancel' else 0.0)
@@ -225,10 +320,9 @@ class FakeWorld(WorkNode):
                 if hasattr(fb, 'log_msg'):
                     fb.log_msg = 'fake'
                 handle.publish_feedback(fb)
-                lost = self._work(0.4 * self.speed)
-                if lost:
-                    self.event(f'{lost} -> 정지', 'ERROR', 'STOP')
-                    error = (ErrorCode.CONTROL_LOST, lost)
+                error = self._work(0.4 * self.speed)
+                if error:
+                    self.event(f'{error[1]} -> 정지', 'ERROR', 'STOP')
                     break
                 with self.lock:
                     error = on_stage(stage, res)
@@ -245,15 +339,24 @@ class FakeWorld(WorkNode):
         handle.canceled() if code == ErrorCode.CANCELLED else handle.succeed()
         return res
 
+    def _halted(self):
+        """(에러 코드, 이유) 또는 None. 실제 로봇 노드와 같은 규칙: 관제 끊김 먼저, 그다음 안전 정지."""
+        lost = self.watch.problem()
+        if lost:
+            return ErrorCode.CONTROL_LOST, lost
+        if self.safety in SAFETY_HALT:
+            return ErrorCode.ROBOT_SAFETY_STOP, f'로봇 {self.safety.value}'
+        return None
+
     def _work(self, seconds):
-        """동작하는 시간. 그 사이 관제를 잃으면 바로 이유를 돌려준다 (실제 로봇 노드와 같은 규칙)."""
+        """동작하는 시간. 그 사이 관제를 잃거나 안전 정지하면 바로 (코드, 이유)를 돌려준다."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
-            lost = self.watch.problem()
-            if lost:
-                return lost
+            halted = self._halted()
+            if halted:
+                return halted
             time.sleep(0.05)
-        return self.watch.problem()
+        return self._halted()
 
     def move_to(self, handle):
         def on_stage(_stage, res):
@@ -279,16 +382,23 @@ class FakeWorld(WorkNode):
                 else:
                     return ErrorCode.GRASP_FAILED, f'{g.tool_id} not found at {g.pick_hook_id or g.pick_from}'
                 self.held, res.grip_width_mm = g.tool_id, 25.0
+            if stage == 'TRANSFER' and self.estop_once:      # 공구를 든 채 펜던트 비상정지
+                self.estop_once, self.safety = False, RobotSafety.EMERGENCY_STOP
+                self.event('fake: 펜던트 비상정지 버튼 누름 (3초 뒤 풂)', 'WARN', 'SAFETY')
+                threading.Timer(3.0, self._release_estop).start()
+                return ErrorCode.ROBOT_SAFETY_STOP, '로봇 EMERGENCY_STOP'
             if stage == 'TRANSFER' and self.hold_once:
                 self.hold_once = False
                 return ErrorCode.MOTION_FAILED, 'fake: failed while holding the tool'
             if stage == 'HANG' and self.hooks.get(g.place_id):
                 return ErrorCode.HANG_FAILED, f'{g.place_id} occupied'
+            if stage == 'PLACE' and (g.place_id not in self.tray or self.tray[g.place_id]):
+                return ErrorCode.MOTION_FAILED, f'fake: 트레이 칸 {g.place_id} 가 없거나 차 있음 (겹쳐 놓음)'
             if stage == 'RELEASE':
                 if g.place_to == 'HOOK':
                     self.hooks[g.place_id] = 'wrench' if self.scenario == 'wrong_tool_hung' else g.tool_id
                 else:
-                    self.tray.append(g.tool_id)
+                    self.tray[g.place_id] = g.tool_id
                 self.held = ''
             return None
         return self._run(handle, PickPlace, stages, on_stage)
