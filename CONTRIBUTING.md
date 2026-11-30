@@ -25,10 +25,17 @@ git clone https://github.com/CHOI-510/rokey10_b1_2nd_project.git work_project
 cd work_project
 cp .env.example .env && chmod 600 .env   # API 키는 각자 입력하고 커밋하지 않는다
 ```
-공개 커밋에는 이메일이 보인다. 숨기려면 GitHub **Settings → Emails** 의 noreply 주소를 이 저장소에 설정한다.
-```bash
-git config user.email "<내 noreply 주소>"
-```
+공개 커밋에는 이메일이 보인다. 숨기려면 **커밋하거나 PR 을 만들기 전에 두 가지를 모두** 한다.
+1. GitHub **Settings → Emails** 에서 **Keep my email addresses private** 와
+   **Block command line pushes that expose my email** 을 켠다.
+   Squash and merge 는 GitHub 가 커밋을 새로 만들기 때문에, **PC 의 Git 설정만 바꾸면 이메일이 공개될 수 있다.**
+2. 같은 화면에 나오는 noreply 주소를 이 저장소에 설정한다.
+   ```bash
+   git config user.email "<내 noreply 주소>"
+   git config user.email               # noreply 주소가 나오는지 확인
+   ```
+이 설정은 앞으로 만드는 커밋에만 적용된다. 이미 올라간 커밋은 바뀌지 않는다.
+
 빌드와 실행은 [README](README.md) 를 따른다.
 
 ## 작업 순서
@@ -86,5 +93,6 @@ git branch -D feat/vision-grasp   # Squash 로 합치면 -d 로는 안 지워질
 ## 관제 담당이 합칠 때
 1. **Files changed** 에서 다른 파트·공통 파일이 바뀌지 않았는지, 키·IP·사진이 없는지 본다.
 2. 브랜치를 받아 빌드하고 테스트한다: `git fetch origin && git switch <브랜치> && git pull`
-3. **Squash and merge** → **Delete branch** → 팀에 알린다.
+3. PR 을 만든 사람과 합치는 사람이 이메일을 숨기려면 위의 GitHub 이메일 설정을 켰는지 확인한다.
+   **Squash and merge** → **Delete branch** → 팀에 알린다.
 4. 합친 뒤 문제가 생기면 `main` 에서 직접 고치지 않고, PR 의 **Revert** 나 새 `fix/` 브랜치로 고친다.
