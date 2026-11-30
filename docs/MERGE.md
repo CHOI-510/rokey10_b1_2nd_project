@@ -1,5 +1,29 @@
 # 팀원 코드 합치기
 
+브랜치와 PR 규칙은 **[CONTRIBUTING.md](../CONTRIBUTING.md)**, 메시지 설명은 [INTERFACES.md](INTERFACES.md) 에 있다.
+
+## 시작하기: 이 순서로 파일을 본다
+1. **template**: 만들 함수의 이름·입력·결과를 본다. 새 파일을 만들 때 이것을 본뜬다.
+2. **연결 노드**: 내 함수가 언제 불리고 결과가 어떻게 쓰이는지 본다. **표시된 import 한 줄만** 바꾼다.
+3. **인터페이스**: 노드가 관제와 주고받는 메시지다. 변환은 연결 노드가 하므로 팀원 코드에서 직접 보내지 않아도 된다.
+4. **fake**: 관제가 기대하는 응답과 실패 상황의 예시다. **실제 알고리즘이나 장비 제어를 대신하는 참고 코드는 아니다.**
+5. **테스트**: 지켜야 할 조건이 코드로 적혀 있다. import 를 바꾼 뒤 그대로 돌린다.
+
+| 파트 | 1. template | 2. 연결 노드와 형식 | 3. 인터페이스 (`work_interfaces/`) | 4. fake (`fake_world.py` 의 함수) | 5. 테스트 |
+|---|---|---|---|---|---|
+| 비전 | [detector_template.py](../work_vision/work_vision/detector_template.py), [pca_template.py](../work_vision/work_vision/pca_template.py) | [vision_node.py](../work_vision/work_vision/vision_node.py), [data.py](../work_vision/work_vision/data.py) | [LocateTools](../work_interfaces/srv/LocateTools.srv), [InspectBoard](../work_interfaces/srv/InspectBoard.srv), [CaptureImage](../work_interfaces/srv/CaptureImage.srv), [GraspTarget](../work_interfaces/msg/GraspTarget.msg), [HookState](../work_interfaces/msg/HookState.msg) | `locate`, `inspect_board`, `capture_image` | [work_vision/test](../work_vision/test) |
+| 로봇 | [dsr_motion_template.py](../work_robot/work_robot/dsr_motion_template.py) | [robot_node.py](../work_robot/work_robot/robot_node.py), [motion.py](../work_robot/work_robot/motion.py) | [MoveTo](../work_interfaces/action/MoveTo.action), [PickPlace](../work_interfaces/action/PickPlace.action), [RobotState](../work_interfaces/msg/RobotState.msg) | `move_to`, `pick_place`, `publish_state` | [work_robot/test](../work_robot/test) |
+| 조립 판단 | [judge_template.py](../work_assembly/work_assembly/judge_template.py) | [assembly_node.py](../work_assembly/work_assembly/assembly_node.py), [judgement.py](../work_assembly/work_assembly/judgement.py) | [JudgeAssembly](../work_interfaces/srv/JudgeAssembly.srv) | `judge` | [work_assembly/test](../work_assembly/test) |
+| 음성 | [mic_template.py](../work_voice/work_voice/mic_template.py), [tts_template.py](../work_voice/work_voice/tts_template.py) | [voice_node.py](../work_voice/work_voice/voice_node.py), [tts_node.py](../work_voice/work_voice/tts_node.py) | [JobCommand](../work_interfaces/srv/JobCommand.srv)(`TEXT`), [ParseCommand](../work_interfaces/srv/ParseCommand.srv), [ControlStatus](../work_interfaces/msg/ControlStatus.msg), `/work/announce` | 없음 | [work_voice/test](../work_voice/test) |
+| DB | [storage_template.py](../work_database/work_database/storage_template.py) | [db_node.py](../work_database/work_database/db_node.py) | [TaskResult](../work_interfaces/msg/TaskResult.msg), [LogEvent](../work_interfaces/msg/LogEvent.msg) | 없음 | [work_database/test](../work_database/test) |
+| UI | [screen_template.py](../work_ui/work_ui/screen_template.py) | [status_view.py](../work_ui/work_ui/status_view.py) | [ControlStatus](../work_interfaces/msg/ControlStatus.msg), [JobCommand](../work_interfaces/srv/JobCommand.srv), [EmergencyStop](../work_interfaces/srv/EmergencyStop.srv) | 없음 | [work_ui/test](../work_ui/test) |
+
+fake 는 모두 [fake_world.py](../work_fake/work_fake/fake_world.py) 에 있고, 시나리오 목록은 파일 맨 위에 있다.
+- **비전·로봇·조립 판단**은 실제 노드와 fake 가 **같은 이름과 타입**의 서비스·Action·토픽을 쓴다. 그래서 launch 인자로 바꿔도 관제는 그대로다.
+  fake 는 카메라 영상·이동 경로·힘·실제 사진을 확인하지 않고, 로봇 노드의 설정값·작업영역 검사도 하지 않는다. **fake 통과가 실제 장비 통과를 뜻하지 않는다.**
+- **음성·DB·UI 는 fake 가 따로 없다.** fake 모드에서도 실제 노드가 실행되고, 실제 관제가 만든 상태·안내·결과로 시험한다.
+  마이크 없이 문장 명령을 시험하려면 `ros2 run work_control cli say 망치 줘` 를 쓴다.
+
 ## 규칙
 - **`*_template.py` 만 교체한다.** 나머지 파일은 통신·안전 검사라 그대로 둔다.
 - 팀원 코드는 내용을 알 수 있는 새 파일로 넣고(예: `dsr_motion.py`), 노드에서 `# <- 팀원 코드로 교체할 곳` 이라고 적힌 import 를 바꾼다.
@@ -7,7 +31,7 @@
 - 노드·실행 파일·토픽 이름은 바꾸지 않는다. `work_interfaces`, `work_common`, `work_bringup/config` 의 키는 관제와 상의해서 바꾸고, 메시지가 바뀌면 모두 다시 빌드한다.
 - 파일 첫 줄에 `# STATUS: TEMPLATE | DONE | COMMON` 을 적는다 (만드는 중이면 PARTIAL).
 - `rclpy.init` / `spin` 은 노드에 이미 있으니 팀원 코드에 넣지 않는다. 새 의존성은 `package.xml` 이나 `requirements.txt` 에 적는다.
-- `.env`(API 키)는 주고받지 않는다.
+- `.env`(API 키)는 주고받거나 커밋하지 않는다.
 
 ## 교체할 파일
 | 파트 | 교체할 파일 | 지킬 것 | 채울 설정 |
@@ -45,7 +69,7 @@
   "직접 확인 후 통과"(`CONFIRM_STEP`)는 관제 모니터에만 둔다.
 
 ## 순서
-1. 지금 상태를 저장(커밋 또는 복사)한다.
+1. 최신 `main` 에서 새 브랜치를 만든다 ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 2. **한 파트씩** 합치고, 매번 빌드 → 테스트 → fake `normal` 실행까지 확인한다.
 3. 비전: `tray_areas_mm` 와 후크 ROI 를 먼저 정하고 단독으로 확인한다 (로봇은 움직이지 않음).
 4. 조립 판단: 시험용 사진으로 단계별 정확도를 확인한다.
