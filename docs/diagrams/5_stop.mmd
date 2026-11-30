@@ -1,0 +1,30 @@
+sequenceDiagram
+  autonumber
+  actor W as 작업자
+  participant C as 관제
+  participant R as 로봇
+
+  rect rgb(230,241,251)
+  Note over C,R: state=BUSY · current_job=FETCH hammer
+  C->>R: PickPlace(hammer ...)
+  R-->>C: feedback GRASP
+  end
+
+  rect rgb(252,235,235)
+  W->>C: STOP (음성 "멈춰" / GUI STOP / EmergencyStop)
+  Note over C,R: state=STOPPED · resume_ready=false
+  C->>R: cancel goal
+  R-->>C: canceled · failed_stage=LIFT
+  C->>W: /announce "정지를 요청했어요. 로봇이 멈췄는지 확인한 뒤 재개라고 말해 주세요"
+  Note over C,R: task_result=HOLD (stopped) · 큐는 보존, 실행 안 함
+  W->>C: "드라이버 줘"
+  C-->>W: rejected (stopped)
+  end
+
+  rect rgb(234,243,222)
+  R-->>C: RobotState STOPPED · HOLDING → RESUME 거절
+  W->>R: 안전 절차에 따라 공구를 빼냄
+  R-->>C: RobotState STOPPED · EMPTY → resume_ready=true
+  W->>C: RESUME
+  Note over C,R: state=READY → 남은 큐 다시 실행 (BUSY)
+  end

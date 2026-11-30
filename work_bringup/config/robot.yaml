@@ -1,0 +1,15 @@
+robot:
+  namespace: dsr01
+  model: m0609
+  vel: 60
+  acc: 60
+  vel_slow: 20
+gripper:
+  model: OnRobot RG2
+  host: null
+  port: 502
+  max_width_mm: 110
+  grip_ok_tolerance_mm: 6     # 닫힌 폭이 tools.yaml grip_width_mm +-이 값이면 파지 성공
+control_timeout_s: 1.0        # 동작 중 관제 신호(0.1초마다)가 이만큼 끊기면 스스로 정지
+workspace_mm: null            # 티칭값·목표점 허용 범위 (base, mm). 없으면 움직이지 않음. 경로는 검사하지 않음
+                              # 예) {x: [200, 700], y: [-400, 400], z: [20, 700]}

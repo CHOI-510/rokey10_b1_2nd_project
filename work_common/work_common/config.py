@@ -1,0 +1,103 @@
+# STATUS: COMMON | 관제 | yaml 로더
+"""config yaml 로더. 기본 위치는 work_bringup/share/config, 노드 파라미터 config_dir 로 덮어쓴다."""
+import os
+import re
+
+import yaml
+
+FILES = ('tools', 'board', 'poses', 'cameras', 'recipe', 'control', 'voice', 'llm', 'robot')
+
+
+def compact(text):
+    """비교용: 띄어쓰기·문장부호를 뺀 소문자."""
+    return re.sub(r'\W', '', text or '').lower()
+
+
+def default_config_dir():
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        return os.path.join(get_package_share_directory('work_bringup'), 'config')
+    except Exception:  # 빌드 전 단독 테스트
+        here = os.path.dirname(os.path.abspath(__file__))
+        return os.path.normpath(os.path.join(here, '..', '..', 'work_bringup', 'config'))
+
+
+def load_env(config_dir=''):
+    """.env 를 찾아 환경변수로 등록 (이미 있는 값은 덮어쓰지 않음). 찾은 경로 반환.
+    찾는 순서: $WORK_ENV_FILE -> repo 루트(config 폴더 기준 ../../.env) -> ~/cobot2_ws/src/work_project/.env"""
+    cdir = os.path.realpath(config_dir or default_config_dir())   # symlink-install 이면 src 로 풀림
+    candidates = [os.environ.get('WORK_ENV_FILE', ''),
+                  os.path.join(cdir, '..', '..', '.env'),
+                  os.path.expanduser('~/cobot2_ws/src/work_project/.env')]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            with open(path, encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip().replace('\r', '')
+                    if not line or line.startswith('#') or '=' not in line:
+                        continue
+                    key, val = line.split('=', 1)
+                    key = key.replace('export ', '').strip()
+                    os.environ.setdefault(key, val.strip().strip('"').strip("'"))
+            return os.path.normpath(path)
+    return ''
+
+
+class Config:
+    def __init__(self, config_dir=''):
+        self.dir = config_dir if config_dir not in ('', 'default', None) else default_config_dir()
+        self._cache = {}
+
+    def load(self, name):
+        if name not in self._cache:
+            path = os.path.join(self.dir, f'{name}.yaml')
+            with open(path, encoding='utf-8') as f:
+                self._cache[name] = yaml.safe_load(f) or {}
+        return self._cache[name]
+
+    # 자주 쓰는 단축
+    @property
+    def tools(self):
+        return self.load('tools')['tools']
+
+    @property
+    def hooks(self):
+        return self.load('board')['hooks']
+
+    @property
+    def poses(self):
+        return self.load('poses')['poses']
+
+    @property
+    def cameras(self):
+        return self.load('cameras')['cameras']
+
+    @property
+    def recipe(self):
+        return self.load('recipe')
+
+    @property
+    def control(self):
+        return self.load('control')
+
+    def is_wrist(self, view):
+        """손목 카메라는 좌표 계산에 촬영 자세가 필요하다."""
+        return self.cameras[view].get('mount') == 'wrist'
+
+    def is_stop(self, text):
+        """정지 말은 해석(LLM)을 기다리지 않고 바로 처리한다. 헷갈리면 멈추는 쪽이 안전하다."""
+        t = compact(text)
+        return any(compact(k) in t for k in self.load('voice')['keywords']['STOP'])
+
+    def tool_name(self, tool_id):
+        t = self.tools.get(tool_id, {})
+        names = t.get('names_ko') or [tool_id]
+        return names[0]
+
+    def tool_by_word(self, word):
+        """'드라이버' -> 'screwdriver'. 음성/LLM 결과 정규화용."""
+        word = (word or '').strip().lower()
+        for tid, t in self.tools.items():
+            if word == tid or word in [n.lower() for n in t.get('names_ko', [])]:
+                return tid
+        return ''

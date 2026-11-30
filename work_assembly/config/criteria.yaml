@@ -1,0 +1,17 @@
+# 조립 판단 기준 (판단 담당). id 는 recipe.yaml 과 같아야 하고, 빠진 단계가 있으면 노드가 시작되지 않는다
+# 아래 내용은 예시. 실제 제품의 기준과 사진으로 바꿀 것
+product: demo_toy
+min_confidence: 0.7         # PASS 인데 이보다 낮으면 UNSURE. 시험 사진으로 정할 것
+steps:
+  start:
+    criteria: 베이스만 있고 다른 부품은 끼워져 있지 않다.
+    references: []          # 예) [{file: start_ok.jpg, label: 정답}, {file: start_bad.jpg, label: 잘못된 예}]
+  step1:
+    criteria: 빨간 부품이 베이스에 빈틈없이 끼워져 있다. 파란·노란 부품은 없다.
+    references: []
+  step2:
+    criteria: 파란 부품이 빨간 부품 위에 빈틈없이 올려져 있다. 노란 부품은 없다.
+    references: []
+  step3:
+    criteria: 노란 부품까지 모두 빈틈없이 끼워져 있다.
+    references: []

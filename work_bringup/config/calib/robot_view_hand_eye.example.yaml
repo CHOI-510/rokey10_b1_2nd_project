@@ -1,0 +1,8 @@
+# 파일명을 robot_view_hand_eye.yaml 로 바꿔서 사용. TCP -> 카메라 광학 프레임 4x4 (mm)
+# 로봇이 돌려주는 posx 와 같은 TCP 설정 기준이어야 한다. 플랜지 기준 결과(T_flange_cam)는 T_tcp_cam = inv(T_flange_tcp) @ T_flange_cam 으로 바꾼다
+# cv2.calibrateHandEye 결과. 회전 행렬 + 평행이동(mm)
+T_tcp_cam:
+  - [1.0, 0.0, 0.0, 0.0]
+  - [0.0, 1.0, 0.0, 0.0]
+  - [0.0, 0.0, 1.0, 0.0]
+  - [0.0, 0.0, 0.0, 1.0]

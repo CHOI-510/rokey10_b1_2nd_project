@@ -1,0 +1,10 @@
+# 사진 1장 (요청 이후에 찍힌 것). cameras.yaml 의 어떤 카메라든 가능
+string job_id
+string view_id
+---
+bool   success
+int32  error_code
+string reason
+string origin                # FAKE / REAL
+builtin_interfaces/Time stamp
+sensor_msgs/CompressedImage image   # jpeg. header.stamp = 촬영 시각

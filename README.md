@@ -1,0 +1,112 @@
+# work_project
+
+협동-2 B조1팀: 음성 명령으로 공구를 건네고, 조립 단계를 확인·안내하고, 공구를 타공판에 정리하는 협동로봇.
+Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목) + 웹캠 2대.
+
+**모든 공정은 관제(`work_control`)를 거친다.** 파트끼리는 직접 부르지 않는다.
+구조·메시지·좌표: [docs/INTERFACES.md](docs/INTERFACES.md) · 팀원 코드 합치기: [docs/MERGE.md](docs/MERGE.md)
+
+| 패키지 | 역할 |
+|---|---|
+| `work_interfaces` / `work_common` / `work_bringup` | 메시지 / 공통 코드 / launch·설정 |
+| `work_control` | 관제: 명령 입구, 큐, 정지·재개, 작업 순서, **조립 단계 진행**, 관제 모니터 GUI |
+| `work_vision` | 후크 상태, 공구 위치, 사진 촬영 (카메라 3대) |
+| `work_assembly` | 사진으로 조립 완료 판단 (GPT-4o). 단계는 넘기지 않음 |
+| `work_robot` | MoveTo, PickPlace, 로봇 상태 |
+| `work_voice` | 마이크 문장을 관제로 전달, 문장 해석, TTS |
+| `work_database` / `work_ui` | 결과·로그 저장 / 작업자 화면 |
+| `work_fake` | 장비·API 없이 시험하는 가상 비전 + 로봇 + 조립 판단 |
+
+`*_template.py` 는 팀원 코드로 교체할 파일이고, 나머지는 통신·안전 검사라 그대로 쓴다.
+
+## 빌드
+```bash
+cd ~/cobot2_ws
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install --base-paths src/work_project
+source install/setup.bash
+```
+OpenAI 와 비전 모델에는 `requirements.txt` 의 패키지도 필요하다. API 키는 `.env` 에 넣는다 (`.env.example` 참고).
+
+## 실행
+```bash
+ros2 launch work_bringup system.launch.py mode:=fake                        # 전부 fake
+ros2 launch work_bringup system.launch.py mode:=real camera_mode:=real \
+  tool_model:=/path/tool.pt                                                 # 전부 실제, 카메라가 이 PC 에 연결됨
+ros2 launch work_bringup system.launch.py --show-args                       # 인자 전체 보기
+```
+| 인자 | 값 (기본값) | 뜻 |
+|---|---|---|
+| `mode` | **`fake`** / `real` | 실제로 켜지 않은 파트를 fake 로 대신할지 |
+| `vision` `robot` `assembly` | `true` / `false` (안 쓰면 mode 에 따름) | `true`: 실제 노드 실행. `false`: fake 모드는 fake 로 대신, real 모드는 실행하지 않음(다른 PC 등에서 따로 실행) |
+| `voice` | **`true`** / `false` | 음성 (문장 해석 + TTS). 끄면 문장 명령을 쓸 수 없고 버튼·CLI 는 된다 |
+| `camera_mode` | `real` / `udp` / **`topic`** | 아래 표 |
+| `topic_format` | **`raw`** / `compressed` | `topic` 에서 받을 형식 |
+| `udp_port` | **`5000`** | `udp` 시작 포트 (top, side, robot 순서로 +0, +1, +2) |
+| 그 밖 | | `voice_input:=mic`, `use_llm`, `gui`, `db`, `status_view`, `scenario`, `tool_model`, `camera_config`, `config_dir` |
+
+모르는 인자나 잘못된 값이 있으면 **아무것도 실행하지 않고** 이유를 알려 준다.
+
+한 파트만 실제로 시험할 때:
+```bash
+ros2 launch work_bringup system.launch.py vision:=true camera_mode:=udp tool_model:=/path/best.pt   # 실제 비전 (UDP 영상)
+ros2 launch work_bringup system.launch.py vision:=true assembly:=true camera_mode:=topic            # 실제 사진 + GPT-4o (API 비용)
+ros2 launch work_bringup system.launch.py robot:=true                                               # 실제 로봇
+ros2 launch work_bringup system.launch.py mode:=real robot:=false camera_mode:=topic                # 로봇 노드는 다른 PC 에서
+```
+- fake 비전의 사진은 회색 그림이다. GPT-4o 판단은 실제 비전과 같이 시험한다.
+- fake 로봇은 실제로 움직이지 않으니, 실제 손목 카메라는 미리 촬영 위치에 둔다.
+- 실제 로봇 + fake 비전에서는 PickPlace 를 보내지 않는다. MoveTo 는 **실제로 로봇을 움직인다**.
+- 실제 비전 + fake 로봇에서는 손목 카메라의 공구 좌표를 쓰지 않는다.
+- 같은 파트를 두 PC 에서 동시에 켜지 않는다. 여러 PC 를 쓰면 `ROS_DOMAIN_ID` 와 시계를 맞춘다.
+
+### 명령 보내기
+```bash
+ros2 run work_control cli resume                                # 관제는 STOPPED 로 시작한다. 로봇을 확인하고 재개
+ros2 run work_control cli request 드라이버
+ros2 run work_control cli start | done | guide | tidy | stop | resume | cancel [공구]   # 하나씩 골라서 실행
+ros2 run work_control cli say 망치 줘                           # 음성처럼 문장으로. 되물으면 cli yes / no
+ros2 run work_voice voice_node --ros-args -p input_mode:=keyboard   # launch 에 voice:=false 를 주고 실행 (TTS 도 꺼짐)
+```
+fake scenario 목록과 설명은 `work_fake/work_fake/fake_world.py` 맨 위에 있다 (판단 실패·정지 상황 포함).
+
+## 카메라
+### 영상 받는 방법 (`camera_mode`)
+| | `real` | `topic` | `udp` |
+|---|---|---|---|
+| 상황 | 카메라가 이 PC 에 연결됨 | `cobot_camera` 가 다른 PC 나 다른 터미널에서 실행 중 | 다른 PC 가 H.264 UDP 로 보냄 |
+| launch 가 실행하는 것 | `cobot_camera` | 없음 | `udp_camera` (수신) |
+| 컬러 3대 · 조립 사진 · 후크 확인 · 고정 카메라 좌표 | ✅ | ✅ | ✅ |
+| **손목 카메라 공구 좌표 (Depth)** | ✅ | ✅ | ❌ `NO_DEPTH` |
+| 요청 뒤 쓰는 영상 | 0.2초 이후 | 0.2초 이후 | **2.5초 이후** (촬영 시각이 없어서 더 기다림) |
+
+고정 카메라 좌표에는 보정값, 후크 확인에는 ROI 가 필요하다.
+
+- **real:** 이미 다른 터미널에서 `cobot_camera` 가 실행 중이면 같은 장치를 두 번 열게 되므로 `topic` 을 쓴다.
+  웹캠 이름(`/dev/top_view`, `/dev/side_view`)은 `work_bringup/udev` 규칙으로 정한다. 다른 설정은 `camera_config:=<파일>`.
+- **topic:** 손목 좌표를 쓰려면 보내는 쪽이 `align_depth: true` 여야 한다. 무선이면 `topic_format:=compressed` 를 쓰고,
+  보내는 쪽은 `enable_compressed_color:=true` 로 실행한다 (컬러는 JPEG, Depth 는 거리값이 그대로인 PNG). 이 PC 와 시계를 맞춘다.
+- **udp:** 보내는 쪽 설정은 `udp.layout: rgb`, `udp.targets: ["이 PC 의 IP:5000"]`, `enable_udp:=true` 다.
+  방화벽에서 UDP 5000~5002 를 열고, 같은 포트를 쓰는 다른 수신 프로그램은 끈다. 검은 NO SIGNAL 화면과 깨진 프레임은 쓰지 않는다.
+  화면 왼쪽 위에 카메라 이름이 찍히고 압축으로 화질이 떨어진다. **조립 정답 사진도 실제로 쓸 방식으로 찍는다.**
+  받는 PC 에 필요한 패키지:
+  ```bash
+  sudo apt install python3-gi gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base \
+    gstreamer1.0-plugins-good gstreamer1.0-libav
+  ```
+
+카메라가 달린 PC 에서는 `cobot_camera` 를 따로 실행하고(ROS 토픽과 UDP 를 같이 보낼 수 있음) 그 PC 의 launch 는 `camera_mode:=topic` 으로 한다.
+
+### 과정별 카메라
+과정마다 쓸 카메라와 촬영 전 이동 자세를 `work_bringup/config/control.yaml` 의 `views` 에서 정한다.
+어떤 과정이든 3대 중 아무거나 쓸 수 있다. 잘못된 설정은 관제가 시작할 때 알려 준다.
+
+## 실물에서 꼭 지킬 것
+캘리브레이션 파일이나 정답 사진을 추가하면 다시 빌드한다. **소프트웨어 STOP 은 물리 비상정지를 대신하지 않는다.**
+**끄기 전에 STOP 을 누르고 로봇이 멈춘 것을 확인한다.** launch 를 Ctrl-C 로 끄면 로봇 노드도 같이 꺼져서 스스로 멈추지 못할 수 있다.
+
+## 테스트
+```bash
+cd ~/cobot2_ws/src/work_project     # install/setup.bash 를 source 한 셸 (아니면 ROS 테스트는 건너뜀)
+PYTHONPATH=work_common:work_control:work_vision:work_assembly:work_voice:work_robot:work_database:work_ui:work_fake:$PYTHONPATH python3 -m pytest -q */test
+```

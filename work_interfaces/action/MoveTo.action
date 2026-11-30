@@ -1,0 +1,11 @@
+# 이름 붙인 자세로 이동 (주로 손목 카메라 촬영 자세)
+string job_id
+string pose_name                # poses.yaml 키
+---
+bool       success
+int32      error_code
+string     message
+float64[6] reached_posx         # -> 손목 카메라로 LocateTools 를 부를 때의 capture_posx
+---
+string stage
+uint8  progress

@@ -1,0 +1,251 @@
+import threading
+import time
+from types import SimpleNamespace as NS
+
+import numpy as np
+import pytest
+
+pytest.importorskip('rclpy')
+from rclpy.serialization import deserialize_message, serialize_message  # noqa: E402
+from sensor_msgs.msg import Image  # noqa: E402
+from work_common.errors import ErrorCode  # noqa: E402
+from work_interfaces.msg import HookState  # noqa: E402
+from work_vision.board import hook_state  # noqa: E402
+from work_vision.cameras import CameraHub, FrameError  # noqa: E402
+from work_vision.data import AxisResult, Detection  # noqa: E402
+from work_vision.geometry import DepthGeometry, HomographyGeometry, to_target  # noqa: E402
+from work_vision.vision_node import Detector, VisionNode, analyze  # noqa: E402
+from work_interfaces.srv import CaptureImage, InspectBoard, LocateTools  # noqa: E402
+from work_common.config import Config  # noqa: E402
+
+ROI = [100, 100, 200, 200]
+
+
+def det(name, y0, y1, x0, x1):
+    m = np.zeros((480, 640), bool)
+    m[y0:y1, x0:x1] = True
+    return Detection(name, 0.9, m)
+
+
+# ---------------- 후크
+SMALL, BIG = det('cutter', 110, 150, 110, 130), det('hammer', 100, 300, 180, 260)
+
+
+@pytest.mark.parametrize('dets, expected', [
+    ([], (False, '')),
+    ([SMALL], (True, 'cutter')),
+    ([SMALL, BIG], (True, 'cutter')),                                  # 옆 공구가 더 많이 겹쳐도
+    ([BIG], (True, '')),                                               # 옆 공구가 가리면 빈 후크가 아님
+    ([SMALL, det('wrench', 150, 190, 110, 130)], (True, '')),          # 두 종류면 모름
+    ([det('loop', 110, 120, 110, 120)], (True, ''))])                  # 고리만 보여도 빈 후크가 아님
+def test_hook_state_and_serialization(dets, expected):
+    occupied, class_id, conf = hook_state(ROI, dets, 'loop')
+    assert (occupied, class_id) == expected
+    msg = HookState(hook_id='H01', occupied=occupied, class_id=class_id, confidence=conf)
+    assert deserialize_message(serialize_message(msg), HookState).occupied == occupied
+
+
+# ---------------- 좌표
+def _tool():
+    d = det('hammer', 200, 220, 200, 400)
+    d.mask[190:230, 200:250] = True
+    return d, analyze(d.mask, 'wide', None)
+
+
+def _locate(geo, d, ax, frame, tool):
+    return to_target(d, ax, geo.projector(d, frame, tool), tool.get('grasp_offset_mm'))
+
+
+def _frame(depth):
+    return NS(capture_posx=[400, 0, 500, 0, 180, 0], K=[600, 0, 320, 0, 600, 240, 0, 0, 1],
+              depth=np.full((480, 640), depth, np.uint16), depth_scale_m=0.001)
+
+
+def test_no_depth_is_error_not_nan():
+    d, ax = _tool()
+    with pytest.raises(ValueError):
+        _locate(DepthGeometry(np.eye(4)), d, ax, _frame(0), {})
+    assert np.all(np.isfinite(_locate(DepthGeometry(np.eye(4)), d, ax, _frame(500), {}).point_mm))
+
+
+def test_grasp_offset_from_handle_end():
+    d, ax = _tool()
+    geo = HomographyGeometry(np.eye(3), 10.0)                          # 1px = 1mm
+    t = _locate(geo, d, ax, None, {'grasp_offset_mm': 30, 'thickness_mm': 20})
+    assert abs(np.linalg.norm(np.array(t.point_mm[:2]) - ax.handle_end) - 30) < 1e-6
+    assert t.point_mm[2] == 30.0                                       # z 는 공구 윗면 (작업대 + 두께)
+    with pytest.raises(ValueError):
+        _locate(geo, d, ax, None, {'grasp_offset_mm': 9999, 'thickness_mm': 20})
+    with pytest.raises(ValueError):
+        _locate(geo, d, ax, None, {})                                  # 두께를 모르면 z 도 모른다
+
+
+# ---------------- 프레임
+def image(ns, depth=False, frame_id='cam'):
+    msg = Image(height=2, width=2, encoding='16UC1' if depth else 'bgr8', data=bytes(8 if depth else 12))
+    msg.header.frame_id, msg.header.stamp.nanosec = frame_id, ns
+    return msg
+
+
+@pytest.fixture
+def hub():
+    cbs = {}
+    node = NS(create_subscription=lambda typ, topic, cb, qos: cbs.__setitem__(topic, cb))
+    h = CameraHub(node, {'v': {'color': 'c', 'depth': 'd', 'camera_info': 'k'}})
+    h.put = lambda topic, msg: cbs[topic](msg)
+    h.put('k', NS(k=[1.0] * 9))
+    return h
+
+
+def error(h, after, depth=True):
+    with pytest.raises(FrameError) as e:
+        h.wait('v', after, 0.02, depth)
+    return e.value.code
+
+
+def test_frame_must_be_new_and_paired(hub):
+    assert error(hub, 0) == ErrorCode.NO_FRAME
+    hub.put('c', image(10))
+    hub.put('d', image(10, True))
+    assert error(hub, 20) == ErrorCode.STALE_FRAME
+    hub.put('c', image(30))
+    assert error(hub, 20) == ErrorCode.NO_DEPTH                        # 시각이 다른 depth 는 쓰지 않음
+    assert hub.wait('v', 20, 0.02).depth is None
+    hub.put('d', image(30, True))
+    assert hub.wait('v', 20, 0.02, True).depth is not None
+    hub.put('c', image(40))
+    hub.put('d', image(40, True, 'depth_cam'))                         # align_depth: false
+    assert error(hub, 35) == ErrorCode.NO_DEPTH
+
+
+def test_wait_returns_when_frame_arrives(hub):
+    threading.Timer(0.05, lambda: hub.put('c', image(50))).start()
+    t0 = time.monotonic()
+    assert hub.wait('v', 40, 2.0).color.shape == (2, 2, 3) and time.monotonic() - t0 < 1.0
+
+
+# ---------------- 서비스: 카메라 3대 모두
+@pytest.fixture
+def vision():
+    n = VisionNode.__new__(VisionNode)                                 # ROS 통신 없이 로직만
+    n.cfg = Config()
+    for tool in n.cfg.tools.values():
+        tool['thickness_mm'] = 20
+    n.cfg.load('board')['tray_areas_mm'] = []
+    n.cfg.hooks['H01']['rois'] = {v: ROI for v in n.cfg.cameras}
+    n.dets = [det('hammer', 110, 130, 110, 190)]
+    n.tool_det = NS(ready=True, run=lambda bgr: [Detection(d.class_id, d.confidence, d.mask.copy()) for d in n.dets])
+    flat = HomographyGeometry(np.eye(3), 10.0)
+    n.geometry = {'top_view': flat, 'side_view': flat, 'robot_view': DepthGeometry(np.eye(4))}
+    n.depth_asked = []
+
+    def frame(view, depth=False):
+        n.depth_asked.append(depth)
+        f = _frame(500)
+        f.color, f.header = np.zeros((480, 640, 3), np.uint8), image(7).header
+        return f
+    n._frame, n.event, n.now_msg = frame, (lambda *a, **k: None), (lambda: image(1).header.stamp)
+    return n
+
+
+def find(n, view='top_view', **kw):
+    return n.locate(LocateTools.Request(view_id=view, **kw), LocateTools.Response())
+
+
+@pytest.mark.parametrize('view', ['top_view', 'side_view', 'robot_view'])
+def test_all_services_work_with_every_camera(vision, view):
+    wrist = view == 'robot_view'
+    r = find(vision, view, has_capture_posx=wrist, capture_posx=[400.0, 0.0, 500.0, 0.0, 180.0, 0.0])
+    assert r.success and [t.class_id for t in r.targets] == ['hammer'] and vision.depth_asked == [wrist]
+    board = vision.inspect_board(InspectBoard.Request(view_id=view), InspectBoard.Response())
+    assert [(h.hook_id, h.class_id) for h in board.hooks] == [('H01', 'hammer')]
+    photo = vision.capture_image(CaptureImage.Request(view_id=view), CaptureImage.Response())
+    assert photo.success and bytes(photo.image.data[:2]) == b'\xff\xd8' and photo.image.header.stamp.nanosec == 7
+    deserialize_message(serialize_message(photo), CaptureImage.Response)
+
+
+def test_missing_calibration_or_pose_is_reported(vision):
+    assert find(vision, 'robot_view').error_code == ErrorCode.INVALID_REQUEST      # 촬영 자세 없음
+    assert find(vision, 'no_view').error_code == ErrorCode.VIEW_NOT_SUPPORTED
+    vision.cfg.load('board')['tray_areas_mm'] = None
+    assert find(vision).error_code == ErrorCode.NO_CALIBRATION
+    del vision.geometry['side_view']
+    assert find(vision, 'side_view').error_code == ErrorCode.NO_CALIBRATION
+    vision.cfg.hooks['H01']['rois'] = {}
+    r = vision.inspect_board(InspectBoard.Request(view_id='top_view'), InspectBoard.Response())
+    assert r.error_code == ErrorCode.NO_CALIBRATION
+
+
+@pytest.mark.parametrize('tray, seen', [
+    ([], True),
+    ([{'x': [100, 200], 'y': [100, 200]}], False),                     # 트레이 안
+    ([{'x': [140, 160], 'y': [100, 200]}], False),                     # 경계에 걸침: 중심이 안
+    ([{'x': [500, 600], 'y': [100, 200]}], True)])
+def test_tools_in_tray_are_not_picked(vision, tray, seen):
+    vision.cfg.load('board')['tray_areas_mm'] = tray
+    r = find(vision)
+    assert r.success and bool(r.targets) is seen
+
+
+# ---------------- 연결된 detector / pca (template 또는 팀원 코드)
+def test_connected_code_follows_contract():
+    d = Detector('none', 0.5)
+    assert d.ready is False and list(d.run(np.zeros((480, 640, 3), np.uint8))) == []
+    ax = analyze(_tool()[0].mask, 'wide', None)
+    assert isinstance(ax, AxisResult) and np.shape(ax.grasp) == np.shape(ax.handle_end) == np.shape(ax.head_point) == (2,)
+
+
+# ---------------- 압축 토픽 · UDP
+def packed(ns, img, depth=False, fmt=None, data=None):
+    import cv2
+    from sensor_msgs.msg import CompressedImage
+    raw = cv2.imencode('.png', img)[1].tobytes()
+    msg = CompressedImage(format=fmt or ('16UC1; compressedDepth png' if depth else 'bgr8; jpeg compressed bgr8'))
+    msg.header.frame_id, msg.header.stamp.nanosec = 'cam', ns
+    msg.data = data if data is not None else (b'\0' * 12 + raw if depth else raw)
+    return msg
+
+
+@pytest.fixture
+def packed_hub():
+    cbs = {}
+    node = NS(create_subscription=lambda typ, topic, cb, qos: cbs.__setitem__(topic, (typ.__name__, cb)))
+    h = CameraHub(node, {'v': {'color': 'c', 'depth': 'd', 'camera_info': 'k', 'transport': 'compressed'}})
+    assert cbs['c'][0] == cbs['d'][0] == 'CompressedImage'
+    h.put = lambda topic, msg: cbs[topic][1](msg)
+    h.put('k', NS(k=[1.0] * 9))
+    return h
+
+
+def test_compressed_color_and_depth_are_paired(packed_hub):
+    depth = np.array([[0, 500], [1234, 65535]], np.uint16)
+    packed_hub.put('c', packed(10, np.full((2, 2, 3), 200, np.uint8)))
+    packed_hub.put('d', packed(10, depth, True))
+    f = packed_hub.wait('v', 5, 0.02, True)
+    assert f.color.shape == (2, 2, 3) and np.array_equal(f.depth, depth)         # 거리값이 그대로
+
+
+@pytest.mark.parametrize('kw', [
+    {'data': b'broken'}, {'data': b''}, {'fmt': '32FC1; compressedDepth png'}, {'fmt': '16UC1; compressedDepth rvl'}])
+def test_bad_compressed_depth_is_an_error(packed_hub, kw):
+    packed_hub.put('c', packed(10, np.full((2, 2, 3), 200, np.uint8)))
+    packed_hub.put('d', packed(10, np.ones((2, 2), np.uint16), True, **kw))
+    assert error(packed_hub, 5) == ErrorCode.NO_FRAME
+
+
+def test_udp_depth_request_fails_at_once():
+    h = CameraHub(NS(create_subscription=lambda *a: None), {'v': {'color': 'c', 'depth': None}})
+    t0 = time.monotonic()
+    with pytest.raises(FrameError) as e:
+        h.wait('v', 0, 5.0, True)
+    assert e.value.code == ErrorCode.NO_DEPTH and time.monotonic() - t0 < 1.0
+
+
+def test_no_signal_screen_is_dropped():
+    import cv2
+    from work_vision.udp_camera import is_no_signal
+    for text in ('robot_view / NO SIGNAL', 'side_view / NO SIGNAL'):
+        tile = np.zeros((480, 640, 3), np.uint8)                       # cobot_camera 와 같은 방법으로 그림
+        cv2.putText(tile, text, (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1)
+        assert is_no_signal(tile)
+    assert not is_no_signal(np.full((480, 640, 3), 90, np.uint8))

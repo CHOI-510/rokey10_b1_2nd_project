@@ -1,0 +1,13 @@
+# 사진으로 조립 단계 완료 여부 판단 (work_assembly 제공, 관제만 호출). 단계를 넘기는 것은 관제가 한다
+string job_id
+string product               # recipe.yaml product
+string step_id               # recipe.yaml 의 start.id 또는 steps[].id
+sensor_msgs/CompressedImage image
+---
+bool    success              # false: 판단 자체를 못 함 (API 실패 등). 관제는 통과시키지 않는다
+int32   error_code
+string  reason
+string  origin               # FAKE / REAL
+string  verdict              # PASS / FAIL / UNSURE
+string  advice               # 작업자에게 할 말 (1~2문장)
+float32 confidence           # 기록용

@@ -1,0 +1,13 @@
+# 이름 붙인 자세 (posx: mm, deg, ZYZ). null 은 티칭 후 채움.
+poses:
+  home:          null
+  view_table:    null     # robot_view 로 작업대 정밀 확인 (정리할 때 위/아래 모르면 사용)
+  view_assembly: null     # robot_view 로 조립품 확인
+  tray:          null     # 트레이 놓는 자세
+  tray_2:        null     # 트레이 두 번째 칸
+  board_H01:     null     # 후크 정면 촬영 자세
+  board_H02:     null
+  board_H03:     null
+  board_H04:     null
+  board_H05:     null
+  board_H06:     null

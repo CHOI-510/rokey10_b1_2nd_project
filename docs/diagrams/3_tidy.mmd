@@ -1,0 +1,48 @@
+sequenceDiagram
+  autonumber
+  actor W as 작업자
+  participant C as 관제
+  participant Q as 스케줄러 큐
+  participant VI as 비전
+  participant R as 로봇
+
+  rect rgb(230,241,251)
+  Note over C,VI: state=BUSY · current_job=TIDY
+  W->>C: JobCommand(TIDY)
+  C->>VI: LocateTools (table_scan 카메라)
+  VI-->>C: GraspTarget[] (hammer, wrench)
+  C->>Q: STOW hammer, STOW wrench, TIDY(재스캔) 등록 (우선순위 3)
+  end
+
+  rect rgb(230,241,251)
+  Note over C,VI: current_job=STOW hammer · queue=[STOW wrench, TIDY]
+  C->>VI: InspectBoard (board_check 카메라)
+  VI-->>C: 빈 후크 H01
+  C->>VI: LocateTools (table_scan 카메라, [hammer]) 다시 찾기
+  VI-->>C: GraspTarget (없으면 움직이지 않고 HOLD)
+  C->>R: PickPlace(hammer, TABLE → HOOK H01, target)
+  W->>C: "드라이버 줘" → FETCH screwdriver
+  C->>Q: FETCH 등록 (우선순위 1) → 큐 맨 앞
+  Note over C,VI: 로봇 동작 중 → 끊지 않음, "하던 것 끝나고 드릴게요"
+  R-->>C: success (ORIENT → HANG → RELEASE)
+  C->>VI: InspectBoard 확인 → H01 = hammer (다르면 STOPPED)
+  end
+
+  rect rgb(250,238,218)
+  Note over C,VI: current_job=FETCH screwdriver (끼어들기) · queue=[STOW wrench, TIDY]
+  C->>R: PickPlace(screwdriver, HOOK → TRAY)
+  R-->>C: success
+  end
+
+  rect rgb(230,241,251)
+  Note over C,VI: current_job=STOW wrench → TIDY(재스캔)
+  C->>VI: InspectBoard · LocateTools 다시 확인
+  C->>R: PickPlace(wrench, TABLE → HOOK, target)
+  R-->>C: success
+  C->>VI: LocateTools (table_scan 카메라)
+  VI-->>C: 없음 → "정리 끝났어요"
+  end
+
+  rect rgb(234,243,222)
+  Note over C,VI: state=READY
+  end

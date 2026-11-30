@@ -1,0 +1,15 @@
+# 조립 순서·안내·공구 (예시. 실제 제품으로 바꿀 것)
+# 단계가 끝났는지 확인하는 기준과 정답 사진은 work_assembly/config/criteria.yaml 에 같은 id 로 적는다
+product: demo_toy
+start: {id: start, guide: 베이스만 작업대에 놓아 주세요.}     # 조립 시작 전 상태 확인
+steps:
+  - id: step1
+    guide: 빨간 부품을 베이스에 끼워 주세요.
+    tools: [screwdriver]
+  - id: step2
+    guide: 파란 부품을 빨간 부품 위에 올려 주세요.
+    tools: [wrench]
+  - id: step3
+    guide: 노란 부품을 끼우고 망치로 가볍게 두드려 주세요.
+    tools: [hammer]
+# 선택: actor: robot 을 넣으면 FASTEN 작업을 등록한다 (아직 미구현)

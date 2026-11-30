@@ -1,0 +1,48 @@
+# 공구 정의. 키(tool_id)는 비전 모델 클래스명, recipe, LLM, DB, UI 에서 모두 똑같이 쓴다.
+# 값이 null 인 항목은 실측 후 채운다.
+tools:
+  screwdriver:
+    names_ko: [드라이버, 스크류드라이버, 십자드라이버]
+    hook_size: S              # 걸 수 있는 후크 크기 (board.yaml hooks.*.size 와 비교)
+    grip_command_mm: null     # 그리퍼에 보내는 폭 (보통 공구보다 좁게). 없으면 집지 않음
+    grip_width_mm: null       # 공구를 잡았을 때 실제로 측정되는 폭 (파지 확인용). 없으면 집지 않음
+    grip_force_n: 20
+    grasp_offset_mm: null     # 손잡이 끝에서 몇 mm 를 잡을지 (없으면 마스크 길이의 25% 지점)
+    thickness_mm: null        # 고정 카메라의 z(공구 윗면) 계산용. 없으면 고정 카메라로 좌표를 구하지 않음
+    handle_end: wide          # PCA 폭 비교 보조 규칙 (wide | narrow)
+  hammer:
+    names_ko: [망치, 해머]
+    hook_size: L
+    grip_command_mm: null
+    grip_width_mm: null
+    grip_force_n: 30
+    grasp_offset_mm: null
+    thickness_mm: null
+    handle_end: narrow
+  wrench:
+    names_ko: [몽키, 몽키스패너, 렌치]
+    hook_size: M
+    grip_command_mm: null
+    grip_width_mm: null
+    grip_force_n: 25
+    grasp_offset_mm: null
+    thickness_mm: null
+    handle_end: narrow
+  spanner:
+    names_ko: [스패너, 링스패너]
+    hook_size: M
+    grip_command_mm: null
+    grip_width_mm: null
+    grip_force_n: 25
+    grasp_offset_mm: null
+    thickness_mm: null
+    handle_end: narrow
+  cutter:
+    names_ko: [커터, 커터칼, 칼]
+    hook_size: S
+    grip_command_mm: null
+    grip_width_mm: null
+    grip_force_n: 20
+    grasp_offset_mm: null
+    thickness_mm: null
+    handle_end: wide

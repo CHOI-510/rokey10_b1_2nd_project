@@ -1,0 +1,201 @@
+# STATUS: DONE | 관제 (작업영역 검사는 로봇 노드가 한다)
+"""task 공통: 비전·로봇·판단 호출을 한 줄로 쓰게 해주는 TaskContext.
+task 코드는 '순서'와 과정 이름만 쓴다. 과정마다 쓸 카메라·촬영 자세는 control.yaml views 에서 정한다."""
+import math
+import time
+from contextlib import contextmanager
+
+from work_common import names
+from work_common.errors import ErrorCode
+from work_common.types import Origin, Outcome, ToolLocation, Verdict
+from work_interfaces.action import MoveTo, PickPlace
+from work_interfaces.msg import GraspTarget
+from work_interfaces.srv import CaptureImage, InspectBoard, JudgeAssembly, LocateTools
+
+from ..clients import CallError
+from ..startup import HOOK_POSE
+
+ROBOT_WAIT_S = 2.0
+
+
+class TaskEnd(Exception):
+    """pause=True: 로봇·공구 상태가 불확실 -> 관제가 큐를 멈추고 사람의 확인(RESUME)을 기다린다."""
+
+    def __init__(self, outcome, reason, pause=False):
+        super().__init__(reason)
+        self.outcome, self.reason, self.pause = Outcome(outcome), reason, pause
+
+
+def hold(reason, pause=False):
+    raise TaskEnd(Outcome.HOLD, reason, pause)
+
+
+class TaskContext:
+    def __init__(self, node, job, aborted=lambda: False):
+        self.node, self.job = node, job
+        self.aborted = aborted             # 이 작업이 시작된 뒤 STOP 이 있었는지 (바로 RESUME 해도 True)
+        self.said = False                  # 작업자에게 이유를 이미 말했는지
+        self.origins = set()               # 이 작업에서 쓴 공구·후크 정보의 출처
+        self.cfg, self.world, self.sched = node.cfg, node.world, node.sched
+        self.io = node.io
+        self.t = node.cfg.control['timeouts_s']
+        self.min_conf = node.cfg.control['vision']['min_confidence']
+
+    # ---------- 공통 ----------
+    def check_stop(self):
+        if self.aborted():
+            raise CallError(ErrorCode.STOPPED, 'stop requested')
+
+    @contextmanager
+    def commit(self):
+        """STOP 확인과 상태 변경·작업 등록을 한 번에. 안에서 오래 걸리는 호출(LLM 등) 금지."""
+        with self.node.lock:
+            self.check_stop()
+            yield
+
+    def announce(self, text):
+        self.said = True
+        self.node.announce(text, job_id=self.job.job_id)
+
+    def event(self, msg, level='INFO', stage=''):
+        self.node.event(msg, level=level, stage=stage or self.job.kind.value, job_id=self.job.job_id)
+
+    def tool_name(self, tool):
+        return self.cfg.tool_name(tool)
+
+    # ---------- vision ----------
+    def look(self, process, hook_pose=''):
+        """과정에 정해진 카메라를 준비한다. 반환: (카메라, 손목 카메라면 촬영 자세 아니면 None)"""
+        v = self.cfg.control['views'][process]
+        view, pose = v['view'], v.get('pose')
+        posx = self.move_to(hook_pose if pose == HOOK_POSE else pose) if pose else None
+        return view, posx if self.cfg.is_wrist(view) else None
+
+    def capture(self, process):
+        """-> 사진 (sensor_msgs/CompressedImage)"""
+        view, _ = self.look(process)
+        res = self._call(names.CAPTURE_IMAGE, CaptureImage.Request(job_id=self.job.job_id, view_id=view))
+        self._need_real(res.origin, '사진')
+        if not res.image.data:
+            hold(f'{view}: 빈 사진')
+        return res.image
+
+    def _need_real(self, origin, what):
+        if self.node.mode == 'real' and origin != Origin.REAL.value:
+            hold(f'origin_mismatch: mode=real {what}={origin}')
+
+    def inspect_board(self, after_motion=False):
+        """after_motion: 로봇이 공구를 옮긴 뒤의 확인 -> 확인 자체가 실패해도 큐를 멈춘다."""
+        try:
+            view, _ = self.look('board_check')
+        except TaskEnd as e:
+            raise TaskEnd(e.outcome, e.reason, e.pause or after_motion) from e
+        req = InspectBoard.Request(job_id=self.job.job_id, view_id=view)
+        res = self._call(names.INSPECT_BOARD, req, pause=after_motion)
+        self.origins.add(res.origin)
+        self.world.update_board([(h.hook_id, h.occupied, h.class_id) for h in res.hooks])
+        return res.hooks
+
+    def locate(self, process, classes=(), hook_pose=''):
+        """-> GraspTarget[] (confidence 기준 이상만, 높은 순)"""
+        view, capture_posx = self.look(process, hook_pose)
+        req = LocateTools.Request(job_id=self.job.job_id, view_id=view, class_filter=list(classes))
+        if capture_posx is not None:
+            req.has_capture_posx, req.capture_posx = True, list(capture_posx)
+        res = self._call(names.LOCATE_TOOLS, req)
+        robot = self.node.robot.summary()[0]
+        if capture_posx is not None and robot != res.origin:
+            hold(f'origin_mismatch: robot={robot} vision={res.origin} (촬영 자세를 쓸 수 없음)')
+        self.origins.add(res.origin)
+        valid = [t for t in res.targets if _finite(t)]
+        if len(valid) != len(res.targets):
+            self.event(f'좌표가 잘못된 target {len(res.targets) - len(valid)}개 제외', 'WARN')
+        return sorted([t for t in valid if t.confidence >= self.min_conf],
+                      key=lambda t: -t.confidence)
+
+    # ---------- 조립 판단 ----------
+    def judge(self, product, step_id, image):
+        """사진 판단. 판단하지 못하면 hold (통과시키지 않는다)."""
+        req = JudgeAssembly.Request(job_id=self.job.job_id, product=product, step_id=step_id, image=image)
+        res = self._call(names.JUDGE_ASSEMBLY, req, timeout=self.t['judge'])
+        self._need_real(res.origin, '판단')
+        if res.verdict not in [v.value for v in Verdict]:
+            hold(f'알 수 없는 판단 결과: {res.verdict!r}')
+        self.event(f'{step_id} -> {res.verdict} ({res.confidence:.2f})', stage='JUDGE')
+        return res
+
+    def _call(self, name, req, pause=False, timeout=None):
+        try:
+            res = self.io.call(name, req, timeout or self.t['service'], self.aborted)
+        except CallError as e:
+            hold(f'{name}: {e}', pause)
+        if not res.success:
+            hold(f'{name}: {_code(res.error_code)} {res.reason}', pause)
+        return res
+
+    # ---------- robot ----------
+    def _wait_robot(self):
+        """로봇이 멈춰 있고 그리퍼가 빈 것을 확인한다 (앞 동작이 끝난 뒤에 받은 상태로)."""
+        end = time.monotonic() + ROBOT_WAIT_S
+        while True:
+            self.check_stop()
+            problem = self.node.robot.problem(self.io.settled_at)
+            if not problem:
+                return
+            if time.monotonic() > end:
+                hold(f'robot_not_ready: {problem}', pause=self.node.robot.unsafe())
+            time.sleep(0.05)
+
+    def move_to(self, pose_name):
+        self._wait_robot()
+        goal = MoveTo.Goal(job_id=self.job.job_id, pose_name=pose_name)
+        res = self._run(names.MOVE_TO, goal, self.t['move_to'])
+        posx = list(res.reached_posx)
+        if not all(math.isfinite(v) for v in posx):
+            hold(f'{pose_name}: 도착 자세가 유효하지 않음 {posx}', pause=True)
+        return posx
+
+    def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None):
+        """pick_from: HOOK / TABLE, place_to: TRAY / HOOK"""
+        # 실제 로봇은 실제 비전 정보로만 움직인다 (좌표뿐 아니라 후크 점유도 포함)
+        self._wait_robot()
+        robot = self.node.robot.summary()[0]
+        if robot != Origin.FAKE.value and self.origins != {Origin.REAL.value}:
+            hold(f'origin_mismatch: robot={robot} vision={sorted(self.origins)}')
+        goal = PickPlace.Goal(job_id=self.job.job_id, tool_id=tool, pick_from=pick_from,
+                              pick_hook_id=pick_hook_id, place_to=place_to, place_id=place_id)
+        if target is not None:
+            goal.has_target, goal.target = True, target
+        else:
+            goal.target = GraspTarget()
+        try:
+            return self._run(names.PICK_PLACE, goal, self.t['pick_place'])
+        except TaskEnd as e:
+            if e.pause:                    # 공구가 그리퍼에 있거나 떨어졌을 수 있음
+                self.world.set_tool(tool, ToolLocation.UNKNOWN)
+            raise
+
+    def _run(self, name, goal, timeout):
+        def feedback(msg):
+            fb = msg.feedback
+            if getattr(fb, 'log_msg', ''):
+                self.event(f'{fb.stage} {fb.progress}% {fb.log_msg}', stage=fb.stage)
+        try:
+            res = self.io.run(name, goal, timeout, feedback, self.aborted)
+        except CallError as e:
+            hold(f'{name}: {e}', e.motion)
+        if not res.success:
+            stage = getattr(res, 'failed_stage', '')
+            hold(f'{name}: {_code(res.error_code)} at {stage} {res.message}', pause=True)
+        return res
+
+
+def _code(value):
+    try:
+        return ErrorCode(value).name
+    except ValueError:
+        return f'code={value}'
+
+
+def _finite(target):
+    return all(math.isfinite(v) for v in (*target.point_mm, target.yaw_deg, target.confidence))

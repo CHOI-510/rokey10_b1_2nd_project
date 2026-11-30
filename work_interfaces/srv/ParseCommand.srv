@@ -1,0 +1,10 @@
+# 문장 -> 명령 (work_voice 제공, 관제만 호출)
+string text
+---
+bool    success
+int32   error_code
+string  command          # JobCommand.command 값 중 하나
+string  item_id
+float32 confidence
+bool    needs_confirmation
+string  method           # KEYWORD / LLM

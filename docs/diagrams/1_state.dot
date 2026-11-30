@@ -1,0 +1,22 @@
+digraph S {
+  rankdir=LR; nodesep=0.8; ranksep=1.3;
+  graph [fontname="Noto Sans CJK KR", bgcolor=white, pad=0.3];
+  node [fontname="Noto Sans CJK KR", fontsize=15, shape=box, style="rounded,filled", width=1.8, height=0.7, penwidth=1.5];
+  edge [fontname="Noto Sans CJK KR", fontsize=12, color="#5F5E5A", fontcolor="#2C2C2A", arrowsize=0.8];
+  start [shape=point, width=0.18, color="#444441"];
+  READY [fillcolor="#EAF3DE", color="#3B6D11", fontcolor="#27500A"];
+  BUSY  [label="BUSY\n(작업 실행 중)", fillcolor="#E6F1FB", color="#185FA5", fontcolor="#0C447C"];
+  WAIT  [label="WAIT_WORKER\n(작업자 조립 중)", fillcolor="#FAEEDA", color="#854F0B", fontcolor="#633806"];
+  STOP  [label="STOPPED", fillcolor="#FCEBEB", color="#A32D2D", fontcolor="#791F1F"];
+
+  start -> STOP [label="관제 시작"];
+  READY -> BUSY  [label="명령 접수\n(큐에 작업)"];
+  BUSY  -> BUSY  [label="작업 끝 → 다음 작업"];
+  BUSY  -> READY [label="큐 비었음 · 조립 중 아님\n(조립 완료 포함)"];
+  BUSY  -> WAIT  [label="큐 비었음 · 작업자 차례\n(단계 안내 · 검사 재시도)"];
+  WAIT  -> BUSY  [label="다 했어 (INSPECT)\n공구 요청 (FETCH) 등"];
+  BUSY  -> STOP  [label="STOP · 로봇 동작 실패", color="#A32D2D", fontcolor="#791F1F"];
+  STOP  -> READY [label="RESUME", color="#A32D2D", fontcolor="#791F1F"];
+  STOP  -> WAIT  [label="RESUME\n(작업자 차례였으면)", color="#A32D2D", fontcolor="#791F1F"];
+  label="STOP 은 어느 상태에서든 STOPPED (새 작업 차단 · Action 취소 요청 · 큐 보존)\nRESUME 조건: Action 종료 + 로봇 정지 + 빈 그리퍼. 남은 큐가 있으면 바로 BUSY"; labelloc=b; fontsize=13; fontcolor="#791F1F";
+}

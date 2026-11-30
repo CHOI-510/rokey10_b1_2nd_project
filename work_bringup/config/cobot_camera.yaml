@@ -1,0 +1,19 @@
+# cobot_camera 실행 설정 (work_project 용). README 의 실물 실행 명령에서 config:= 로 넘긴다
+camera_manager:
+  ros__parameters:
+    capture:
+      width: 640
+      height: 480
+      fps: 15
+      side_device: /dev/side_view      # work_bringup/udev 규칙이 만드는 이름
+      top_device: /dev/top_view
+      notebook_device: ""
+      robot_view_device: ""
+      robot_depth_device: ""
+    realsense:
+      enabled: true
+      serial: ""
+      width: 640
+      height: 480
+      fps: 15
+      align_depth: true                # 손목 좌표 계산에 필수

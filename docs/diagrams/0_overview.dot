@@ -1,0 +1,35 @@
+digraph G {
+  rankdir=LR; splines=spline; nodesep=0.5; ranksep=1.1;
+  graph [fontname="Noto Sans CJK KR", fontsize=13, bgcolor=white, pad=0.3];
+  node  [fontname="Noto Sans CJK KR", fontsize=13, shape=box, style="rounded,filled", penwidth=1.2, margin="0.2,0.12"];
+  edge  [fontname="Noto Sans CJK KR", fontsize=11, color="#5F5E5A", fontcolor="#2C2C2A", penwidth=1.1, arrowsize=0.8];
+
+  W  [label="작업자", shape=oval, fillcolor="#F1EFE8", color="#5F5E5A"];
+  VO [label="work_voice (말을 다루는 AI)\nwakeword · STT · 명령 해석 · TTS", fillcolor="#E1F5EE", color="#0F6E56"];
+  UI [label="work_ui (작업자 화면)\n관제 모니터 GUI", fillcolor="#EEEDFE", color="#534AB7"];
+  LLM[label="work_assembly (조립 판단)\nJudgeAssembly (사진 → GPT-4o)", fillcolor="#E1F5EE", color="#0F6E56"];
+  C  [label="work_control (관제)\nscheduler · world · tasks\n\nREADY / BUSY / WAIT_WORKER / STOPPED", fillcolor="#EEEDFE", color="#534AB7", penwidth=2];
+  VI [label="work_vision (카메라 3대)\nLocateTools\nInspectBoard\nCaptureImage", fillcolor="#E1F5EE", color="#0F6E56"];
+  RO [label="work_robot\nMoveTo\nPickPlace", fillcolor="#E1F5EE", color="#0F6E56"];
+  DB [label="work_database\n결과 · 로그\n(event_log 는 모든 노드가 보냄)", shape=cylinder, fillcolor="#E1F5EE", color="#0F6E56"];
+
+  W -> VO [label="음성"];
+  VO -> W [label="TTS", style=dashed];
+  VO -> C [label="JobCommand\n(TEXT: 문장)"];
+  UI -> C [label="JobCommand (버튼 · TEXT)\nEmergencyStop"];
+  C -> UI [label="/work/control_status", style=dashed];
+  C -> VO [label="ParseCommand\n/work/announce", style=dashed];
+  C -> LLM [label="JudgeAssembly\n(단계 ID, 사진)"];
+  LLM -> C [label="PASS / FAIL / UNSURE", style=dashed];
+  C -> VI [label="LocateTools · InspectBoard\nCaptureImage\n(과정별 카메라)"];
+  VI -> C [label="GraspTarget[]\nHookState[]\n사진", style=dashed];
+  C -> RO [label="MoveTo(pose_name)\nPickPlace(tool, from → to, target)\nheartbeat (끊기면 로봇이 정지)"];
+  RO -> C [label="RobotState (정지 · 파지)\nreached_posx (→ capture_posx)\nsuccess · failed_stage · grip_width", style=dashed];
+  C -> DB [label="/work/task_result", style=dashed];
+
+  {rank=same; W;}
+  {rank=same; VO; UI;}
+  {rank=same; C;}
+  {rank=same; LLM;}
+  {rank=same; VI; RO; DB;}
+}

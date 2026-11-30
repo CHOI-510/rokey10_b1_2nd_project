@@ -1,0 +1,18 @@
+wakeword: 로키              # 이름 부르면 활성화 (실제 단어는 팀에서 확정)
+mute_after_tts_s: 1.0       # TTS 직후 일반 명령을 무시하는 시간 (정지 말은 무시하지 않도록 구현)
+stt: {provider: openai, model: whisper-1}   # 팀 키에 허용됨
+tts: {provider: local}                      # 팀 키에 TTS 모델이 없음 -> gTTS / pyttsx3 / espeak-ng 등
+keywords:                   # 긴 말부터 찾는다. 두 명령 이상이 걸리면 LLM 에 묻거나 되묻는다
+  STOP: [멈춰, 멈추, 정지, 중지, 스톱, 스탑, 그만, 잠깐]   # 들리면 해석 없이 바로 정지 (관제)
+  REQUEST_TOOL: [줘, 가져, 주세요, 필요]
+  TIDY: [정리, 치워]
+  DONE: [다 했, 다 됐, 다 끝, 완료, 끝났, 끝냈]
+  START_ASSEMBLY: [조립 시작, 시작, 조립하자]
+  NEXT_GUIDE: [다음, 뭐 해, 뭐해]
+  RESUME: [재개, 다시 시작]
+  CANCEL: [취소, 필요 없]
+answers:                    # 문장 전체가 같을 때만 (따옴표 필수: YAML 은 YES / NO 를 참 / 거짓으로 읽는다)
+  'YES': [네, 예, 응, 어, 그래, 맞아, 맞아요]
+  'NO': [아니, 아니요, 아니야, 아니오]
+next_tool: [다음 거, 다음 것, 다음 공구]   # + 줘 -> 지금 단계에 필요한 공구
+hedges: [지 마, 지 말, 말고, 전에, 되면, 하면, 나면, 아직]   # 부정·조건문 -> 바로 실행하지 않음

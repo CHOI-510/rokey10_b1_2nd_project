@@ -1,0 +1,10 @@
+# 타공판 후크 상태. side_view
+string job_id
+string view_id
+---
+bool   success
+int32  error_code
+string reason
+string origin
+builtin_interfaces/Time stamp
+work_interfaces/HookState[] hooks

@@ -1,0 +1,13 @@
+# 타공판 후크. 좌표는 티칭값(base, mm/deg posx). 빈 자리 방식에서도 후크 목록은 고정.
+tray_areas_mm: null         # 트레이 영역 (base, mm). 여기 있는 공구는 집거나 정리하지 않음. 없으면 공구를 찾지 않음
+                            # 예) [{x: [300, 420], y: [-350, -200]}]   트레이가 없으면 []
+holder: null                # (옵션) 드라이버 꽂는 홀더 posx
+hooks:
+  H01: {size: L, default_tool: hammer,      rois: {side_view: null}, view_pose: board_H01, default_grasp_posx: null, approach_dir: [0, -1, 0], lift_mm: 30}
+  H02: {size: M, default_tool: wrench,      rois: {side_view: null}, view_pose: board_H02, default_grasp_posx: null, approach_dir: [0, -1, 0], lift_mm: 30}
+  H03: {size: S, default_tool: screwdriver, rois: {side_view: null}, view_pose: board_H03, default_grasp_posx: null, approach_dir: [0, -1, 0], lift_mm: 30}
+  H04: {size: M, default_tool: spanner,     rois: {side_view: null}, view_pose: board_H04, default_grasp_posx: null, approach_dir: [0, -1, 0], lift_mm: 30}
+  H05: {size: S, default_tool: cutter,      rois: {side_view: null}, view_pose: board_H05, default_grasp_posx: null, approach_dir: [0, -1, 0], lift_mm: 30}
+  H06: {size: L, default_tool: null,        rois: {side_view: null}, view_pose: board_H06, default_grasp_posx: null, approach_dir: [0, -1, 0], lift_mm: 30}
+# rois: 카메라별 후크 영역 (픽셀 [x0, y0, x1, y1]). board_check 에 쓸 카메라 것만 채우면 됨
+# size 비교: S < M < L (공구 hook_size 이상인 후크에 걸 수 있음)

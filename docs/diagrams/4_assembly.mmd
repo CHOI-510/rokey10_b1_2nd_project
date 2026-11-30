@@ -1,0 +1,32 @@
+sequenceDiagram
+  autonumber
+  actor W as 작업자
+  participant C as 관제
+  participant R as 로봇
+  participant VI as 비전
+  participant A as work_assembly (GPT-4o)
+
+  Note over C,A: 조립 시작 때도 같은 순서로 시작 상태(start)를 확인한다
+  C->>W: "N단계예요. ..." (필요한 공구는 FETCH 로 전달)
+  Note over W,C: WAIT_WORKER · 작업자 조립 중 (공구 요청 가능)
+  W->>C: "다 했어" (DONE)
+
+  rect rgb(230,241,251)
+  Note over C,A: BUSY · INSPECT
+  C->>R: MoveTo(view_assembly)
+  R-->>C: 도착
+  C->>VI: CaptureImage(robot_view)
+  VI-->>C: 사진 1장
+  C->>A: JudgeAssembly(단계 ID, 사진)
+  A-->>C: PASS / FAIL / UNSURE + 할 말
+  end
+
+  alt PASS
+    C->>W: 다음 단계 안내 (마지막이면 종료 후 정리)
+  else FAIL
+    C->>W: 고칠 점 안내, 같은 단계
+  else UNSURE · 촬영 실패 · API 실패
+    C->>W: "확인하지 못했어요. 다시 다 했어라고 말해 주세요", 같은 단계
+  end
+  Note over W,C: 3번 연속 통과하지 못하면 관제 모니터에서 사람이 확인하고 통과 (CONFIRM_STEP)
+  Note over C,A: STOP 뒤에 도착한 판단은 버린다

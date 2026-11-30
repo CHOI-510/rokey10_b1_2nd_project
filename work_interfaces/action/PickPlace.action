@@ -1,0 +1,23 @@
+# 공구를 집어서 놓기. 3가지 조합:
+#   HOOK  -> TRAY : 타공판 공구 꺼내서 건네기
+#   TABLE -> TRAY : 작업대 공구 건네기
+#   TABLE -> HOOK : 작업대 공구 정리 (target.heading_known 필수)
+string job_id
+string tool_id                  # tools.yaml 에서 그립 폭·힘·오프셋 조회
+string pick_from                # HOOK / TABLE
+string pick_hook_id             # pick_from == HOOK
+bool   has_target               # TABLE 이면 필수, HOOK 이면 robot_view 재측정했을 때만
+work_interfaces/GraspTarget target
+string place_to                 # TRAY / HOOK
+string place_id                 # tray, tray_2, H03 ...
+---
+bool    success
+int32   error_code
+string  failed_stage            # APPROACH / GRASP / LIFT / UNHOOK / TRANSFER / ORIENT / HANG / PLACE / RELEASE / RETREAT
+string  message
+float32 grip_width_mm           # 닫힌 뒤 RG2 실측 폭 (파지 확인)
+float32 duration_s
+---
+string stage
+uint8  progress
+string log_msg

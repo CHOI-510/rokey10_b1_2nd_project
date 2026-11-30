@@ -1,0 +1,5 @@
+{"theme":"base","themeVariables":{"fontFamily":"Noto Sans CJK KR, sans-serif","fontSize":"15px",
+"primaryColor":"#EEEDFE","primaryBorderColor":"#534AB7","primaryTextColor":"#26215C","lineColor":"#5F5E5A",
+"noteBkgColor":"#F1EFE8","noteBorderColor":"#888780","actorBkg":"#EEEDFE","actorBorder":"#534AB7",
+"signalColor":"#444441","signalTextColor":"#2C2C2A","labelBoxBkgColor":"#FAEEDA","labelBoxBorderColor":"#BA7517"},
+"sequence":{"mirrorActors":false,"messageMargin":28,"noteMargin":8,"actorMargin":60,"wrap":true,"width":170}}

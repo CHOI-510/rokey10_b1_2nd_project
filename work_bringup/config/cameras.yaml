@@ -1,0 +1,31 @@
+# cobot_camera 토픽 연결. 과정별로 어떤 카메라를 쓸지는 control.yaml views 에서 정한다.
+# 좌표를 구하려면 고정 카메라는 homography + table_z_mm, 손목 카메라는 hand_eye 가 필요하다. 코드에 토픽 문자열 직접 쓰지 말 것.
+cameras:
+  top_view:
+    color: /camera/top_view/image_raw
+    compressed: /camera/top_view/image_raw/compressed
+    depth: null
+    homography: calib/top_view_homography.yaml   # 픽셀 -> 작업대 XY(mm), 3x3
+    table_z_mm: null
+  side_view:
+    color: /camera/side_view/image_raw
+    compressed: /camera/side_view/image_raw/compressed
+    depth: null
+    homography: null                             # 작업대 공구를 찾는 데 쓸 때만
+    table_z_mm: null
+  robot_view:
+    mount: wrist                                  # 손목 카메라: 촬영 자세가 필요
+    color: /camera/robot_view/image_raw
+    compressed: /camera/robot_view/image_raw/compressed
+    camera_info: /camera/robot_view/camera_info
+    depth: /camera/robot_depth/image_raw          # align_depth: true 필수
+    depth_scale_m: 0.001                          # cobot_camera 실행 로그의 m/unit 값
+    hand_eye: calib/robot_view_hand_eye.yaml      # T_tcp_cam 4x4 (mm). reached_posx 와 같은 TCP 기준
+    ignore_roi: [0, 440, 640, 480]                # 그리퍼 손가락 영역 (그리퍼 최대 개방 기준)
+settle_s: 0.2                 # 요청 뒤 이만큼 지나서 찍힌 프레임부터 사용 (카메라 지연 여유)
+frame_timeout_s: 1.5          # 새 프레임을 기다리는 시간 (control.yaml timeouts_s.service 보다 충분히 짧게)
+udp:                          # camera_mode:=udp (송신 쪽 cobot_camera 는 udp.layout: rgb)
+  views: [top_view, side_view, robot_view]   # udp_port 부터 차례로 +0, +1, +2
+  # UDP 에는 촬영 시각이 없고, 송신 쪽은 카메라가 멈춰도 마지막 화면을 stale_seconds(2초)까지 다시 보낸다.
+  # 그래서 요청 뒤 stale_seconds + 전송 지연이 지나서 받은 프레임부터 쓴다. 송신 설정을 바꾸면 같이 바꿀 것
+  settle_s: 2.5

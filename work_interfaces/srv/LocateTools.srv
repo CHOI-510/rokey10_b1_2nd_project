@@ -1,0 +1,13 @@
+# 공구 위치 찾기. top_view(작업대) / robot_view(가까이 재측정)
+string     job_id
+string     view_id
+string[]   class_filter      # 비우면 전부
+bool       has_capture_posx  # robot_view 면 true
+float64[6] capture_posx      # MoveTo 결과 reached_posx 그대로
+---
+bool   success
+int32  error_code
+string reason
+string origin                # FAKE / REAL
+builtin_interfaces/Time stamp
+work_interfaces/GraspTarget[] targets
