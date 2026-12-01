@@ -2,6 +2,7 @@
 """비전 노드 (real). 카메라는 요청의 view_id 로 고른다. 세 서비스 모두 어떤 카메라든 쓸 수 있다.
   InspectBoard : 후크 ROI 별 점유·공구 종류 (board.yaml rois.<카메라> 필요)
   LocateTools  : 검출 -> 축 계산 -> base 좌표 -> 트레이 제외 -> GraspTarget[] + 공구가 든 트레이 칸 (그 카메라의 좌표 보정값 필요)
+  LocateHang   : 걸기 직전 손목 카메라. 걸기 모델(ring·pin) -> 같은 프레임의 고리·걸쇠 중심 -> base 좌표
   CaptureImage : 요청 이후에 찍힌 사진 1장
   CheckVision  : 관제 시작 점검. 카메라별 영상·depth·보정값·후크 ROI 와 모델 상태 (로봇은 움직이지 않음)"""
 
@@ -18,11 +19,11 @@ from work_common.errors import ErrorCode
 from work_common.node_base import WorkNode, run_node
 from work_common.types import Origin
 from work_interfaces.msg import HookState, ViewCheck
-from work_interfaces.srv import CaptureImage, CheckVision, InspectBoard, LocateTools
+from work_interfaces.srv import CaptureImage, CheckVision, InspectBoard, LocateHang, LocateTools
 
 from .board import hook_state
 from .cameras import CameraHub, FrameError
-from .data import LOOP_CLASS
+from .data import LOOP_CLASS, PIN_CLASS, RING_CLASS
 from .detector_template import Detector      # <- 팀원 코드로 교체할 곳
 from .geometry import DepthGeometry, HomographyGeometry, MissingCalibration, areas_at, to_target
 from .pca_grasp import analyze            # <- 팀원 코드로 교체할 곳
@@ -34,6 +35,8 @@ class VisionNode(WorkNode):
         self.declare_parameter('tool_model', '')       # 공구 seg 모델 (.pt)
         conf = self.cfg.control['vision']['min_confidence']
         self.tool_det = Detector(self.get_parameter('tool_model').value, conf)
+        self.declare_parameter('hang_model', '')       # 걸기 seg 모델 (.pt): ring, pin 두 클래스
+        self.hang_det = Detector(self.get_parameter('hang_model').value, conf)   # <- 팀원 검출기로 바꿔도 됨
         cams = self.cfg.cameras
         ccfg = self.cfg.load('cameras')
         mode = self.declare_parameter('camera_mode', 'topic').value
@@ -47,9 +50,11 @@ class VisionNode(WorkNode):
         g = ReentrantCallbackGroup()
         self.create_service(InspectBoard, names.INSPECT_BOARD, self.inspect_board, callback_group=g)
         self.create_service(LocateTools, names.LOCATE_TOOLS, self.locate, callback_group=g)
+        self.create_service(LocateHang, names.LOCATE_HANG, self.locate_hang, callback_group=g)
         self.create_service(CaptureImage, names.CAPTURE_IMAGE, self.capture_image, callback_group=g)
         self.create_service(CheckVision, names.CHECK_VISION, self.check, callback_group=g)
-        self.event(f'vision ready camera={mode} tool_model={self.tool_det.ready} geometry={list(self.geometry)}')
+        self.event(f'vision ready camera={mode} tool_model={self.tool_det.ready} '
+                   f'hang_model={self.hang_det.ready} geometry={list(self.geometry)}')
 
     def _calib(self, rel):
         path = rel if os.path.isabs(rel) else os.path.join(self.cfg.dir, rel)
@@ -174,6 +179,42 @@ class VisionNode(WorkNode):
         res.tray_occupied = sorted(i for i in occupied if i)
         return failed, calib and bool(failed)
 
+    def locate_hang(self, req, res):
+        """고리(ring)·걸쇠(pin) 중심을 같은 프레임에서 base 좌표로. 로봇이 둘의 차이로 걸기 자세를 보정한다.
+        고르는 규칙: ring = 신뢰도 최고, pin = 화면 가운데에 가장 가까운 것 (hang_view_pose 가 그 후크를 보게 티칭)."""
+        view = req.view_id
+        if req.hook_id not in self.cfg.hooks:
+            return self._fail(res, ErrorCode.INVALID_REQUEST, f'unknown hook {req.hook_id}')
+        if view not in self.cfg.cameras or not self.cfg.is_wrist(view):
+            return self._fail(res, ErrorCode.VIEW_NOT_SUPPORTED, f'{view} (손목 카메라만)')
+        if view not in self.geometry:
+            return self._fail(res, ErrorCode.NO_CALIBRATION, f'{view} 좌표 보정값')
+        if not self.hang_det.ready:
+            return self._fail(res, ErrorCode.NOT_IMPLEMENTED, 'hang_model not loaded')
+        try:
+            frame = self._frame(view, depth=True)
+        except FrameError as e:
+            return self._fail(res, e.code, e.reason)
+        frame.capture_posx = list(req.capture_posx)
+        dets = [d for d in self.hang_det.run(frame.color) if d.mask.sum() > 20]   # ignore_roi 는 쓰지 않음 (공구를 쥔 화면)
+        rings = [d for d in dets if d.class_id == RING_CLASS]
+        pins = [d for d in dets if d.class_id == PIN_CLASS]
+        if not rings or not pins:
+            return self._fail(res, ErrorCode.HANG_NOT_SEEN, f'ring {len(rings)}개, pin {len(pins)}개')
+        h, w = frame.color.shape[:2]
+        ring = max(rings, key=lambda d: d.confidence)
+        pin = min(pins, key=lambda d: float(np.hypot(*(_centroid(d.mask) - (w / 2, h / 2)))))
+        geo = self.geometry[view]
+        try:
+            res.ring_mm = [float(v) for v in geo.projector(ring, frame, {})(_centroid(ring.mask))]
+            res.pin_mm = [float(v) for v in geo.projector(pin, frame, {})(_centroid(pin.mask))]
+        except ValueError as e:
+            return self._fail(res, ErrorCode.NO_DEPTH, str(e))
+        if not np.all(np.isfinite([*res.ring_mm, *res.pin_mm])):
+            return self._fail(res, ErrorCode.NO_DEPTH, '좌표가 유효하지 않음')
+        res.confidence = float(min(ring.confidence, pin.confidence))
+        return self._ok(res)
+
     def capture_image(self, req, res):
         if req.view_id not in self.cfg.cameras:
             return self._fail(res, ErrorCode.VIEW_NOT_SUPPORTED, req.view_id)
@@ -191,6 +232,7 @@ class VisionNode(WorkNode):
     def check(self, req, res):
         """관제 시작 점검. 카메라마다 최근 영상(1초 이내)이 오는지, 손목 카메라는 depth 까지, 보정값·ROI 가 있는지."""
         res.model_ready = self.tool_det.ready
+        res.hang_model_ready = self.hang_det.ready
         res.tray_areas_set = self.cfg.load('board').get('tray_areas_mm') is not None
         recent = max(1.0, self.settle_s + 0.5)                     # udp 는 받은 시각이라 조금 더 넓게
         for view in list(req.view_ids) or list(self.cfg.cameras):
@@ -212,6 +254,11 @@ class VisionNode(WorkNode):
                 v.detail = e.reason
             res.views.append(v)
         return self._ok(res)
+
+
+def _centroid(mask):
+    ys, xs = np.nonzero(mask)
+    return np.array([xs.mean(), ys.mean()])
 
 
 def _dilate(mask, r=7):

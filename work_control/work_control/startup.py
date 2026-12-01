@@ -2,8 +2,9 @@
 """시작할 때 설정을 검사한다. 잘못된 카메라·자세·단계 설정을 시연 중이 아니라 바로 알 수 있게."""
 from work_common.recipe import step_ids
 
-PROCESSES = ('board_check', 'table_scan', 'table_refine', 'hook_refine', 'assembly')
+PROCESSES = ('board_check', 'table_scan', 'table_refine', 'hook_refine', 'hang_check', 'assembly')
 HOOK_POSE = 'hook'                 # hook_refine 전용: 후크마다 board.yaml view_pose
+HANG_POSE = 'hang'                 # hang_check 전용: 후크마다 board.yaml hang_view_pose (PickPlace 가 쥔 채 이동)
 
 
 def config_problems(cfg):
@@ -16,8 +17,12 @@ def config_problems(cfg):
             continue
         if cfg.is_wrist(view) and not pose:
             out.append(f'views.{process}: 손목 카메라({view})는 pose 가 필요함')
+        if process == 'hang_check' and not cfg.is_wrist(view):
+            out.append(f'views.hang_check: 손목 카메라여야 함 ({view})')
         if pose == HOOK_POSE and process == 'hook_refine':
             poses = [h.get('view_pose') for h in cfg.hooks.values()]
+        elif pose == HANG_POSE and process == 'hang_check':
+            poses = [h.get('hang_view_pose') for h in cfg.hooks.values()]
         else:
             poses = [pose] if pose else []
         out += [f'views.{process}: 자세 {p!r} 가 poses.yaml 에 없음' for p in poses if p not in cfg.poses]

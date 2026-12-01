@@ -4,7 +4,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-LOOP_CLASS = 'loop'           # 공구 고리 (손잡이 방향 판단용, 공구가 아님)
+LOOP_CLASS = 'loop'           # (공구 모델에는 없음) 공구 모델이 내면 공구가 아닌 것으로만 취급
+RING_CLASS = 'ring'           # 걸기 모델: 공구 고리 (손목 카메라, 공구 끝단)
+PIN_CLASS = 'pin'             # 걸기 모델: 타공판 걸쇠. 'hook' 은 후크 자리(H01..)라서 쓰지 않는다
 
 
 @dataclass

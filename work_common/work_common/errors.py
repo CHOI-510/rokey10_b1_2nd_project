@@ -16,6 +16,7 @@ class ErrorCode(IntEnum):
     NO_FRAME = 14
     NO_DEPTH = 15
     NO_CALIBRATION = 16
+    HANG_NOT_SEEN = 17     # 걸기 직전 손목 카메라에 고리(ring) 또는 걸쇠(pin)가 안 보임
 
     # robot 20~
     ROBOT_BUSY = 20

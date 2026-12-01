@@ -2,12 +2,15 @@
 """정리.
 TIDY: 작업대(table_scan) 확인 -> 공구마다 STOW 작업을 큐에 넣는다 (낮은 우선순위).
 STOW: 빈 후크 고르기(기본은 공구 자기 자리만) -> 다시 찾기 -> (위/아래 모르면 table_refine 재측정)
-      -> PickPlace(TABLE -> HOOK) -> board_check 확인.
+      -> PickPlace(TABLE -> HANG_VIEW): 집어서 쥔 채 그 후크의 hang_view_pose 로
+      -> LocateHang(hang_check 손목 카메라): 고리(ring)·걸쇠(pin) 위치
+      -> PickPlace(HAND -> HOOK, ring/pin): 로봇이 보정해서 건다 -> board_check 확인.
+      LocateHang 이 실패하면 공구를 쥔 채 멈추고(pause) 작업자에게 알린다.
 STOW 사이사이에 FETCH 가 끼어들 수 있다 (scheduler 규칙)."""
 from work_common.types import JobKind, Outcome, ToolLocation
 
 from ..scheduler import Job
-from .base import hold
+from .base import TaskEnd, hold
 
 SIZE = {'S': 0, 'M': 1, 'L': 2}
 
@@ -60,7 +63,14 @@ def run_stow(ctx):
         else:
             ctx.announce(f'{ctx.tool_name(tool)} 방향을 모르겠어요. 작업대 앞에서 봤을 때 고리가 오른쪽으로 가게 놔 주세요.')
             hold('heading_unknown')
-    ctx.pick_place(tool, 'TABLE', 'HOOK', hook, target=target)
+    held = ctx.pick_place(tool, 'TABLE', 'HANG_VIEW', hook, target=target)
+    try:
+        hang = ctx.locate_hang(hook, held.reached_posx)
+    except TaskEnd:
+        ctx.world.set_tool(tool, ToolLocation.UNKNOWN)
+        ctx.announce(f'{ctx.tool_name(tool)} 거는 위치를 못 찾았어요. 로봇이 공구를 들고 있으니 확인해 주세요.')
+        raise
+    ctx.pick_place(tool, 'HAND', 'HOOK', hook, hang=hang)
     hooks = ctx.inspect_board(after_motion=True)
     if not any(h.hook_id == hook and h.occupied and h.class_id == tool for h in hooks):
         ctx.world.set_tool(tool, ToolLocation.UNKNOWN)

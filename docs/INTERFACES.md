@@ -66,6 +66,7 @@
 | `/work/emergency_stop` | `EmergencyStop` | 관제 | STOP 과 같음 (관제 모니터·작업자 웹 화면 STOP 버튼) |
 | `/work/voice/parse_command` | `ParseCommand` | 음성 | 문장 → 명령·공구·되물을지 |
 | `/work/vision/locate_tools` | `LocateTools` | 비전 | 카메라 → `GraspTarget[]` (트레이에 있는 공구는 제외) + 차 있는 트레이 칸 `tray_occupied` |
+| `/work/vision/locate_hang` | `LocateHang` | 비전 | 걸기 직전 손목 카메라 → 공구 고리 `ring_mm` · 걸쇠 `pin_mm` (base, 같은 프레임). 관제는 그대로 로봇에 전달 |
 | `/work/vision/inspect_board` | `InspectBoard` | 비전 | 카메라 → `HookState[]` |
 | `/work/vision/capture_image` | `CaptureImage` | 비전 | 카메라 → 요청 이후에 찍힌 사진 1장 |
 | `/work/assembly/judge` | `JudgeAssembly` | 조립 판단 | 제품·단계 ID·사진 → `PASS` / `FAIL` / `UNSURE` + 할 말 |
@@ -77,17 +78,22 @@
 
 관제만 부르는 것: 비전·조립 판단·로봇·`ParseCommand`. 비전 응답에는 모두 `success · error_code · reason · origin · stamp` 가 있다.
 
-| PickPlace | pick_from | place_to | target |
+| PickPlace | pick_from | place_to | target / hang |
 |---|---|---|---|
-| 타공판 공구 건네기 | HOOK | TRAY (`place_id` = 빈 칸) | 선택 |
-| 작업대 공구 건네기 | TABLE | TRAY (`place_id` = 빈 칸) | 필수 |
-| 작업대 공구 정리 | TABLE | HOOK | 필수, `heading_known=true` |
+| 타공판 공구 건네기 | HOOK | TRAY (`place_id` = 빈 칸) | target 선택 |
+| 작업대 공구 건네기 | TABLE | TRAY (`place_id` = 빈 칸) | target 필수 |
+| 정리 1단계: 집어서 쥔 채 걸기 촬영 자세로 | TABLE | HANG_VIEW (`place_id` = 후크) | target 필수, `heading_known=true`. 결과 `reached_posx` |
+| 정리 2단계: 쥔 공구를 건다 | HAND | HOOK (`place_id` = 후크) | `has_hang` + `ring_mm`·`pin_mm` (LocateHang 그대로) |
+
+정리 순서: `PickPlace(TABLE → HANG_VIEW)` → `LocateHang(capture_posx = reached_posx)` → `PickPlace(HAND → HOOK)`.
+1·2단계 사이에는 로봇이 공구를 쥐고 있다. 관제는 2단계 전에 그리퍼가 `HOLDING` 인지 확인하고, LocateHang 이 실패하면 **공구를 쥔 채 멈추고(pause) 작업자에게 알린다.**
+걸기 보정(`pin - ring`)과 경로 계획은 로봇이 한다.
 
 트레이에서 바로 집는 동작은 없다. 작업자가 다 쓴 공구를 작업대에 놓으면 정리한다.
 - **트레이 칸:** `control.yaml fetch.trays` 순서로 비전이 비었다고 한 첫 칸에 놓는다. 칸 이름은 `poses.yaml`(놓는 자세)·`board.yaml tray_areas_mm[].id`(영역)와 같다.
   다 차 있으면 **집기 전에** 작업자에게 알리고 그 작업만 HOLD 한다 (겹쳐 놓지 않음).
 - **후크:** `tidy.any_hook: false`(기본)면 공구는 자기 후크(`board.yaml default_tool`)에만 건다. 자기 후크가 차 있으면 알리고 정리하지 않는다.
-  `true` 면 맞는 크기의 빈 후크 아무 데나 건다. 이때 로봇은 공구마다 걸기 자세를 보정해야 한다 (`Motion` 이 받는 `tool`, `tools.yaml loop_to_grasp_mm`).
+  `true` 면 맞는 크기의 빈 후크 아무 데나 건다. 걸기 자세는 LocateHang 의 `ring_mm`·`pin_mm` 으로 로봇이 보정한다.
 - **움직이기 전 실패:** `MoveTo`·`PickPlace` 결과의 `motion_started=false`(설정·좌표 검사에서 실패)는 로봇이 움직이지 않은 것이므로 관제를 멈추지 않고 그 작업만 HOLD 한다.
 
 ## 토픽
@@ -201,6 +207,7 @@
 - 구독은 `CAMERA_QOS`(BEST_EFFORT), 해상도는 학습과 같은 640×480.
 - 요청 이후에 찍힌 영상만 쓴다. depth 는 color 와 시각·`frame_id` 가 같아야 한다 (`align_depth: true`).
 - 카메라와 비전을 다른 PC 에서 실행하면 시간을 동기화한다.
-- 비전 모델의 클래스 이름은 `tools.yaml` 키와 같아야 한다 (고리는 `loop`).
+- 공구 모델(`tool_model`)의 클래스 이름은 `tools.yaml` 키와 같아야 한다. 고리는 공구 모델에 없다.
+- 걸기 모델(`hang_model`, 손목 카메라)의 클래스는 `ring`(공구 고리)·`pin`(타공판 걸쇠) 두 개. `hook` 은 후크 자리(H01~H06)를 뜻하므로 클래스 이름으로 쓰지 않는다.
 
 그림: `docs/diagrams/` (0 구성, 1 상태는 PNG / 2 건네기, 3 정리, 4 조립, 5 정지, 6 시작 점검은 Mermaid `.mmd`)

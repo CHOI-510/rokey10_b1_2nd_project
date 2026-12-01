@@ -18,7 +18,7 @@ from work_control.world import World  # noqa: E402
 from work_interfaces.msg import GraspTarget, HookState  # noqa: E402
 from work_interfaces.msg import RobotState  # noqa: E402
 from work_interfaces.srv import (CaptureImage, InspectBoard, JobCommand, JudgeAssembly,  # noqa: E402
-                                 LocateTools, ParseCommand)
+                                 LocateHang, LocateTools, ParseCommand)
 from work_control.startup import PROCESSES, config_problems  # noqa: E402
 from work_control.robot_monitor import RobotMonitor  # noqa: E402
 
@@ -58,11 +58,13 @@ class Io:
 class Robot:
     def __init__(self):
         self.origin, self.reason, self.is_unsafe, self.moved_at = 'FAKE', '', False, 0
+        self.holding_checks = []
 
     def summary(self):
         return self.origin, 'STOPPED', 'EMPTY'
 
-    def problem(self, after=0.0):
+    def problem(self, after=0.0, holding=False):
+        self.holding_checks.append(holding)
         return self.reason
 
     def unsafe(self):
@@ -214,6 +216,13 @@ def _targets(*targets, origin='FAKE'):
     return LocateTools.Response(success=True, origin=origin, targets=list(targets))
 
 
+def _hang(ok=True, origin='FAKE', confidence=0.9):
+    if not ok:
+        return LocateHang.Response(success=False, error_code=int(ErrorCode.HANG_NOT_SEEN), origin=origin)
+    return LocateHang.Response(success=True, origin=origin, ring_mm=[300.0, 448.0, 395.0],
+                               pin_mm=[302.0, 450.0, 400.0], confidence=confidence)
+
+
 def _hammer(x=400.0):
     return GraspTarget(class_id='hammer', point_mm=[x, 0.0, 15.0], heading_known=True, confidence=0.9)
 
@@ -227,7 +236,7 @@ def test_stow_does_not_use_old_coordinates(node):
 
 @pytest.mark.parametrize('hung, ok', [('hammer', True), ('wrench', False), ('', False)])
 def test_stow_checks_tool_class(node, hung, ok):
-    node.io.responses = [_board(H01=''), _targets(_hammer()), _board(H01=hung)]
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _hang(), _board(H01=hung)]
     ctx = TaskContext(node, Job(JobKind.STOW, 'hammer'))
     if ok:
         assert tidy.run_stow(ctx)[0] == Outcome.PASS
@@ -235,6 +244,27 @@ def test_stow_checks_tool_class(node, hung, ok):
         with pytest.raises(TaskEnd) as e:
             tidy.run_stow(ctx)
         assert e.value.pause and node.world.location('hammer') == ToolLocation.UNKNOWN
+
+
+def test_stow_hangs_in_two_steps_with_ring_and_pin(node):
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _hang(), _board(H01='hammer')]
+    assert tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))[0] == Outcome.PASS
+    first, second = node.io.picks
+    assert (first.pick_from, first.place_to, first.place_id) == ('TABLE', 'HANG_VIEW', 'H01')
+    assert (second.pick_from, second.place_to, second.has_hang) == ('HAND', 'HOOK', True)
+    assert list(second.ring_mm) == [300.0, 448.0, 395.0] and list(second.pin_mm) == [302.0, 450.0, 400.0]
+    hang_req = node.io.requests[2]
+    assert hang_req.hook_id == 'H01' and hang_req.view_id == node.cfg.control['views']['hang_check']['view']
+    assert node.robot.holding_checks.count(True) == 1            # 2단계만 공구를 쥔 상태를 확인
+
+
+@pytest.mark.parametrize('hang', [_hang(ok=False), _hang(confidence=0.1), _hang(origin='REAL')])
+def test_stow_hang_not_seen_pauses_holding_tool(node, hang):
+    node.io.responses = [_board(H01=''), _targets(_hammer()), hang]
+    with pytest.raises(TaskEnd) as e:
+        tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))
+    assert e.value.pause and len(node.io.picks) == 1               # 걸지 않고 쥔 채 멈춤
+    assert node.world.location('hammer') == ToolLocation.UNKNOWN and node.said
 
 
 def test_fetch_verify_error_blocks_but_keeps_handed(node):
@@ -486,7 +516,7 @@ def test_stop_and_cancel_are_not_attempts(node, monkeypatch):
 
 
 # ---------------- 과정별 카메라
-@pytest.mark.parametrize('process', PROCESSES)
+@pytest.mark.parametrize('process', [p for p in PROCESSES if p != 'hang_check'])
 @pytest.mark.parametrize('view', ['top_view', 'side_view', 'robot_view'])
 def test_any_process_can_use_any_camera(node, process, view):
     wrist = view == 'robot_view'
@@ -504,6 +534,18 @@ def test_any_process_can_use_any_camera(node, process, view):
         ctx.locate(process, ['hammer'], 'board_H01')
         assert node.io.requests[0].has_capture_posx is wrist
     assert node.io.requests[0].view_id == view and node.io.poses == (['view_table'] if wrist else [])
+
+
+@pytest.mark.parametrize('view', ['top_view', 'side_view'])
+def test_hang_check_needs_wrist_camera(node, view):
+    node.cfg.control['views']['hang_check'] = {'view': view, 'pose': 'hang'}
+    assert any('hang_check' in p for p in config_problems(node.cfg))
+
+
+def test_hang_check_needs_hang_view_pose(node):
+    assert config_problems(node.cfg) == []
+    node.cfg.hooks['H01']['hang_view_pose'] = 'no_pose'
+    assert any('no_pose' in p for p in config_problems(node.cfg))
 
 
 def test_hook_pose_and_fixed_camera_with_pose(node):
@@ -682,7 +724,8 @@ def test_config_warnings_name_what_to_fill(node):
 
 def test_used_poses_follow_views_and_trays():
     cfg = Config()
-    assert set(used_poses(cfg)) == {'home', 'tray', 'tray_2', 'view_table', 'view_assembly'}
+    hang = {f'hang_H0{i}' for i in range(1, 7)}                    # 정리(걸기)는 항상 쓴다
+    assert set(used_poses(cfg)) == {'home', 'tray', 'tray_2', 'view_table', 'view_assembly'} | hang
     cfg.control['fetch']['refine_with_wrist'] = True
     assert 'board_H01' in used_poses(cfg)
 

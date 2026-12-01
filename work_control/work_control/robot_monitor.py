@@ -53,14 +53,17 @@ class RobotMonitor:
         m, _ = self._read()
         return (m.origin, m.motion, m.grip) if m else ('', RobotMotion.UNKNOWN.value, RobotGrip.UNKNOWN.value)
 
-    def problem(self, after=0):
-        """새 동작을 시작할 수 없는 이유 ('' 이면 가능). after(ns) 이후에 측정하고 받은 상태만 믿는다."""
+    def problem(self, after=0, holding=False):
+        """새 동작을 시작할 수 없는 이유 ('' 이면 가능). after(ns) 이후에 측정하고 받은 상태만 믿는다.
+        holding=True: 공구를 쥔 채 이어서 하는 동작 (정리 2단계 HAND -> HOOK). 그리퍼가 HOLDING 이어야 한다."""
         m, problem = self._read(after)
         if problem:
             return problem
         if m.motion != RobotMotion.STOPPED.value:
             return f'로봇이 멈춘 상태가 아니에요 ({m.motion})'
-        if m.grip != RobotGrip.EMPTY.value:
+        if holding and m.grip != RobotGrip.HOLDING.value:
+            return f'그리퍼가 공구를 쥔 상태가 아니에요 ({m.grip})'
+        if not holding and m.grip != RobotGrip.EMPTY.value:
             return f'그리퍼가 빈 상태가 아니에요 ({m.grip})'
         if m.safety in SAFETY_HALT:
             return f'로봇이 {m.safety} 상태예요 ({m.safety_detail})'

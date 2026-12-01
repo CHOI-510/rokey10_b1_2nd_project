@@ -24,6 +24,7 @@ scenario 파라미터
   camera_down       : side_view 영상이 없음 (시작 점검 실패 -> STOPPED 시험)
   no_judge_key      : 조립 판단 API 키가 없음 (시작은 READY, 조립 시작만 막힘)
   trays_full        : 트레이 두 칸에 이미 공구가 있음 (FETCH 가 집기 전에 멈추는지)
+  hang_not_seen     : 정리 2단계 직전 LocateHang 이 고리·걸쇠를 못 봄 (공구를 쥔 채 멈추는지)
   pendant_estop     : 첫 PickPlace 에서 공구를 든 채 펜던트 비상정지 -> 3초 뒤 버튼을 풂(SAFE_OFF) -> 5초 뒤 공구를 빼냄
 트레이 공구는 작업자가 쓰고 나서 작업대에 내려놓는다고 가정한다: 조립 판단이 PASS 일 때, 그리고 정리 스캔 때.
 
@@ -52,7 +53,7 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 from work_interfaces.action import MoveTo, PickPlace
 from work_interfaces.msg import GraspTarget, HookState, RobotState, ViewCheck
-from work_interfaces.srv import (CaptureImage, CheckVision, InspectBoard, JudgeAssembly, LocateTools, RecoverRobot,
+from work_interfaces.srv import (CaptureImage, CheckVision, InspectBoard, JudgeAssembly, LocateHang, LocateTools, RecoverRobot,
                                  SelfCheck)
 
 
@@ -98,6 +99,7 @@ class FakeWorld(WorkNode):
         if provide_vision:
             self.create_service(InspectBoard, names.INSPECT_BOARD, self.inspect_board, callback_group=g)
             self.create_service(LocateTools, names.LOCATE_TOOLS, self.locate, callback_group=g)
+            self.create_service(LocateHang, names.LOCATE_HANG, self.locate_hang, callback_group=g)
             self.create_service(CaptureImage, names.CAPTURE_IMAGE, self.capture_image, callback_group=g)
             self.create_service(CheckVision, names.CHECK_VISION, self.check_vision, callback_group=g)
         if provide_judge:
@@ -210,6 +212,21 @@ class FakeWorld(WorkNode):
         res.success, res.error_code = True, int(ErrorCode.OK)
         return self._stamp(res)
 
+    def locate_hang(self, req, res):
+        """공구를 쥔 채 그 후크의 hang_view_pose 에 있어야 고리·걸쇠가 보인다."""
+        hook = self.cfg.hooks.get(req.hook_id)
+        with self.lock:
+            seen = bool(hook) and self.held and self.pose == hook.get('hang_view_pose')
+        if self.scenario == 'hang_not_seen' or not seen:
+            with self.lock:
+                self.free_at = time.monotonic() + 5.0          # 실패: 5초 뒤 사람이 공구를 빼 간다고 가정
+            res.success, res.error_code = False, int(ErrorCode.HANG_NOT_SEEN)
+            res.reason = 'fake: ring 0개, pin 1개' if seen else f'fake: {req.hook_id} 걸기 자세에서 쥔 공구가 없음'
+            return self._stamp(res)
+        res.ring_mm, res.pin_mm, res.confidence = [300.0, 448.0, 395.0], [302.0, 450.0, 400.0], 0.9
+        res.success, res.error_code = True, int(ErrorCode.OK)
+        return self._stamp(res)
+
     def _worker_puts_down_tray_tools(self):
         for slot, tool in self.tray.items():
             if tool:
@@ -217,7 +234,7 @@ class FakeWorld(WorkNode):
                 self.tray[slot] = ''
 
     def check_vision(self, req, res):
-        res.model_ready, res.tray_areas_set = True, True
+        res.model_ready, res.hang_model_ready, res.tray_areas_set = True, True, True
         for view in list(req.view_ids) or list(self.cfg.cameras):
             down = self.scenario == 'camera_down' and view == 'side_view'
             known = view in self.cfg.cameras
@@ -365,12 +382,20 @@ class FakeWorld(WorkNode):
 
     def pick_place(self, handle):
         g = handle.request
-        stages = ['APPROACH', 'GRASP', 'LIFT'] + (['UNHOOK'] if g.pick_from == 'HOOK' else [])
-        stages += ['TRANSFER'] + (['ORIENT', 'HANG'] if g.place_to == 'HOOK' else ['PLACE']) + ['RELEASE']
+        if g.pick_from == 'HAND':                             # 정리 2단계: 이미 쥐고 있음
+            stages = ['HANG', 'RELEASE']
+        else:
+            stages = ['APPROACH', 'GRASP', 'LIFT'] + (['UNHOOK'] if g.pick_from == 'HOOK' else [])
+            stages += ['TRANSFER'] + (['TO_VIEW'] if g.place_to == 'HANG_VIEW' else ['PLACE', 'RELEASE'])
+        combos = {('HOOK', 'TRAY'), ('TABLE', 'TRAY'), ('TABLE', 'HANG_VIEW'), ('HAND', 'HOOK')}
 
         def on_stage(stage, res):
-            if stage == 'APPROACH' and g.place_to == 'HOOK' and not (g.has_target and g.target.heading_known):
+            if (g.pick_from, g.place_to) not in combos:
+                return ErrorCode.INVALID_REQUEST, f'{g.pick_from}->{g.place_to}'
+            if stage == 'APPROACH' and g.place_to == 'HANG_VIEW' and not (g.has_target and g.target.heading_known):
                 return ErrorCode.MOTION_FAILED, 'heading unknown'
+            if stage == 'HANG' and (self.held != g.tool_id or not g.has_hang):
+                return ErrorCode.INVALID_REQUEST, f'fake: {g.tool_id} 를 쥐고 있지 않거나 ring/pin 없음'
             if stage == 'GRASP':
                 if self.grasp_fail_once:
                     self.grasp_fail_once = False
@@ -390,6 +415,9 @@ class FakeWorld(WorkNode):
             if stage == 'TRANSFER' and self.hold_once:
                 self.hold_once = False
                 return ErrorCode.MOTION_FAILED, 'fake: failed while holding the tool'
+            if stage == 'TO_VIEW':
+                self.pose = self.cfg.hooks[g.place_id]['hang_view_pose']
+                res.reached_posx = [0.0] * 6
             if stage == 'HANG' and self.hooks.get(g.place_id):
                 return ErrorCode.HANG_FAILED, f'{g.place_id} occupied'
             if stage == 'PLACE' and (g.place_id not in self.tray or self.tray[g.place_id]):
@@ -401,8 +429,10 @@ class FakeWorld(WorkNode):
                     self.tray[g.place_id] = g.tool_id
                 self.held = ''
             return None
-        return self._run(handle, PickPlace, stages, on_stage)
-
+        res = self._run(handle, PickPlace, stages, on_stage)
+        if res.success and g.place_to == 'HANG_VIEW':
+            self.free_at = float('inf')                       # 정리 2단계를 기다리는 중: 사람이 빼 가지 않음
+        return res
 
 def main():
     run_node(FakeWorld, threads=6)
