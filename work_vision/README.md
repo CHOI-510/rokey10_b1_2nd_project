@@ -26,8 +26,9 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 - 서비스가 동시에 올 수 있으니 추론은 lock 으로 하나씩 (template 참고).
 - 공용 노트북 RTX 4060 8GB 에서 돌린다. `yolo26n-seg`/`s-seg` 급이면 충분하다 (`pip install -U ultralytics`).
 
-### 2. 축 계산: `analyze(mask, handle_end, loop_mask) -> AxisResult`
-- 입력: 공구 마스크, `tools.yaml handle_end`(`wide`/`narrow`, 폭 비교 보조 규칙), 그 공구에 붙은 고리 마스크(없으면 `None`).
+### 2. 축 계산: `analyze(mask, handle_end, loop_mask, class_id) -> AxisResult`
+- 입력: 공구 마스크, `tools.yaml handle_end`(`wide`/`narrow`, 폭 비교 보조 규칙), 그 공구에 붙은 고리 마스크(없으면 `None`),
+  검출이 정한 공구 이름 `class_id`(키워드 인자). **팀원 함수도 `class_id` 인자를 받아야 한다** (안 쓰더라도). 안 받으면 TypeError 로 서비스가 실패한다.
 - 결과는 **전부 픽셀 (u, v)**: `axis`(손잡이 → 머리 단위벡터), `grasp`(잡을 점), `handle_end`(손잡이 끝), `head_point`(머리 쪽 점), `heading_known`.
 - **고리가 있는 쪽이 손잡이다.** 고리가 안 보이면 폭 비교로 정하고, 그래도 모르면 `heading_known=False`.
   `False` 인 공구는 집어서 건넬 수는 있지만 **후크에 걸 수 없다** (관제가 손목 카메라로 다시 보거나 작업자에게 알린다).
