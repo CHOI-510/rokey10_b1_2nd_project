@@ -1,0 +1,38 @@
+name: Common folder warning
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  check:
+    name: Check common folders
+    if: github.event.pull_request.user.login != 'CHOI-510'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Warn about common folder changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          folders=$(
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" |
+              jq -rs '
+                [.[][] | (.filename, .previous_filename) | strings
+                 | split("/") | select(length > 1) | .[0]
+                 | select(IN("work_interfaces", "work_common", "work_bringup", "work_control", "work_fake"))]
+                | unique | join(", ")
+              '
+          )
+
+          if [[ -n "$folders" ]]; then
+            printf '::warning title=공통 폴더 변경::변경된 폴더 %s. 머지 전에 관제 담당자에게 확인받아 주세요.\n' "$folders"
+            printf '### 공통 폴더 변경\n\n변경된 폴더 `%s`\n\n머지 전에 관제 담당자에게 확인받아 주세요.\n' "$folders" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '공통 폴더 변경 없음'
+          fi
