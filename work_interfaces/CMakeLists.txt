@@ -20,6 +20,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/JobCommand.srv"
   "srv/InspectBoard.srv"
   "srv/LocateTools.srv"
+  "srv/LocateHang.srv"
   "srv/CaptureImage.srv"
   "srv/ParseCommand.srv"
   "srv/EmergencyStop.srv"

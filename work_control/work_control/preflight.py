@@ -9,6 +9,7 @@ board_check        O     후크 확인 카메라 영상, 공구 모델, 후크 R
 table_scan         O     작업대 카메라 영상, 공구 모델, 좌표 보정값, 트레이 영역
 table_refine       -     손목 카메라 영상·depth·보정값 (없으면 방향 모르는 공구를 정리하지 못함)
 hook_refine        -     refine_with_wrist 를 켰을 때만
+hang_check         -     손목 카메라 영상·depth·보정값, 걸기 모델(ring·pin) (없으면 정리(걸기)를 못 함)
 assembly           -     조립 판단 서비스·자체 점검(API 키)·조립 사진 카메라. FAIL 이면 조립 시작을 막는다
 voice              -     문장 해석 서비스 (없으면 버튼·CLI 만)
 config             -     실제 로봇에 쓸 자세가 비어 있는지, 기본 후크가 없는 공구, 고정 카메라 좌표에 쓸 두께가 없는 공구,
@@ -20,7 +21,7 @@ from work_interfaces.msg import PreflightItem
 from work_interfaces.srv import CheckVision, SelfCheck
 
 from .clients import CallError
-from .startup import HOOK_POSE
+from .startup import HANG_POSE, HOOK_POSE
 
 REQUIRED = ('robot', 'board_check', 'table_scan')
 
@@ -49,6 +50,8 @@ def used_poses(cfg):
         if pose == HOOK_POSE:
             if cfg.control['fetch'].get('refine_with_wrist'):
                 poses.update(h.get('view_pose') for h in cfg.hooks.values())
+        elif pose == HANG_POSE:                    # 로봇이 PickPlace(HANG_VIEW) 로 쥔 채 간다
+            poses.update(h.get('hang_view_pose') for h in cfg.hooks.values())
         elif pose:
             poses.add(pose)
     return sorted(p for p in poses if p)
@@ -107,7 +110,7 @@ class Preflight:
     # ---------------------------------------------------------------- 카메라·비전
     def vision(self):
         views, fetch = self.cfg.control['views'], self.cfg.control['fetch']
-        processes = ['board_check', 'table_scan', 'table_refine'] + (['hook_refine'] if fetch.get('refine_with_wrist') else [])
+        processes = ['board_check', 'table_scan', 'table_refine', 'hang_check'] + (['hook_refine'] if fetch.get('refine_with_wrist') else [])
         cams = sorted({views[p]['view'] for p in processes} | {views['assembly']['view']})
         res, why = self._call(names.CHECK_VISION, CheckVision.Request(view_ids=cams))
         self.vision_origin = res.origin if res is not None else ''
@@ -122,7 +125,9 @@ class Preflight:
             elif v is None or not v.frame_ok:
                 problems.append(f'{view} 영상 없음 {v.detail if v else ""}'.strip())
             else:
-                if not res.model_ready:
+                if process == 'hang_check' and not res.hang_model_ready:
+                    problems.append('걸기 모델이 올라오지 않음 (hang_model)')
+                if process != 'hang_check' and not res.model_ready:
                     problems.append('공구 모델이 올라오지 않음 (tool_model)')
                 if process == 'board_check' and v.hook_rois == 0:
                     problems.append(f'board.yaml rois.{view} 가 없음')

@@ -11,3 +11,9 @@ poses:
   board_H04:     null
   board_H05:     null
   board_H06:     null
+  hang_H01:      null     # 공구를 쥔 채 고리·걸쇠를 같이 보는 자세 (board.yaml hang_view_pose)
+  hang_H02:      null
+  hang_H03:      null
+  hang_H04:      null
+  hang_H05:      null
+  hang_H06:      null

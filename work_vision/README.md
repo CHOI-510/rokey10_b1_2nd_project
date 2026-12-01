@@ -7,6 +7,7 @@
 |---|---|---|
 | `InspectBoard` → `HookState[]` | 후크에 공구가 있는지, 무슨 공구인지 (건네기 전·정리 뒤 확인) | 검출 모델, `board.yaml rois.side_view` |
 | `LocateTools` → `GraspTarget[]` + `tray_occupied` | 작업대 공구의 잡을 점·방향 (건네기, 정리) | 검출 모델, 축 계산, 보정값, `tools.yaml` 치수, 트레이 영역 |
+| `LocateHang` → `ring_mm`, `pin_mm` | 정리할 때 걸기 직전. 로봇이 공구를 쥔 채 그 후크의 `hang_view_pose` 에 와 있다 | 걸기 모델(`hang_model`: `ring`, `pin`), 손목 핸드아이 |
 | `CaptureImage` → 사진 1장 | 조립 확인 사진 (GPT-4o 는 work_assembly 담당) | 없음 (이미 됨) |
 | `CheckVision` | 관제 시작 점검 (영상·depth·보정값·ROI) | 없음 (노드가 함) |
 
@@ -21,7 +22,7 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 ### 1. 검출: `Detector(model_path, conf)` → `.ready`, `.run(bgr) -> [Detection]`
 - 노드가 켜질 때 **한 번만** 만든다. 모델은 GPU 에 계속 올려 두고 요청마다 추론만 한다. 첫 추론은 느리니 생성할 때 한 번 돌려 둔다.
 - `Detection(class_id, confidence, mask)` — `mask` 는 **입력 사진과 같은 크기(480×640)의 bool 배열.**
-- `class_id` 는 **`tools.yaml` 키**(`screwdriver`, `hammer`, `wrench`, `spanner`, `cutter`)와 같아야 한다. 고리는 **`loop`**.
+- `class_id` 는 **`tools.yaml` 키**(`screwdriver`, `hammer`, `wrench`, `spanner`, `cutter`)와 같아야 한다. 공구 모델에 고리 클래스는 없다.
   모델 클래스 이름이 다르면 `class_map` 으로 바꾼다. 모르는 클래스는 노드가 버린다.
 - 서비스가 동시에 올 수 있으니 추론은 lock 으로 하나씩 (template 참고).
 - 공용 노트북 RTX 4060 8GB 에서 돌린다. `yolo26n-seg`/`s-seg` 급이면 충분하다 (`pip install -U ultralytics`).
@@ -29,7 +30,8 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 ### 2. 축 계산: `analyze(mask, handle_end, loop_mask) -> AxisResult`
 - 입력: 공구 마스크, `tools.yaml handle_end`(`wide`/`narrow`, 폭 비교 보조 규칙), 그 공구에 붙은 고리 마스크(없으면 `None`).
 - 결과는 **전부 픽셀 (u, v)**: `axis`(손잡이 → 머리 단위벡터), `grasp`(잡을 점), `handle_end`(손잡이 끝), `head_point`(머리 쪽 점), `heading_known`.
-- **고리가 있는 쪽이 손잡이다.** 고리가 안 보이면 폭 비교로 정하고, 그래도 모르면 `heading_known=False`.
+- **손잡이 방향은 폭 비교로 정한다** (공구 모델에 고리 클래스가 없어 `loop_mask` 는 항상 `None`).
+  폭으로 모를 때 잡을 점이 방향과 상관없으면(커터처럼 가운데를 잡음) `heading_known=False` 로 넘기고, 방향에 따라 잡을 점이 달라지면 `ValueError`.
   `False` 인 공구는 집어서 건넬 수는 있지만 **후크에 걸 수 없다** (관제가 손목 카메라로 다시 보거나 작업자에게 알린다).
 - 잡을 수 없는 마스크(너무 작음, 축이 안 나옴)는 `ValueError`. 그 공구만 빠지고 나머지는 응답된다.
 - base 좌표 변환은 하지 않는다. 노드가 `geometry.py` 로 한다.
@@ -37,8 +39,14 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 노드가 내 결과를 쓰는 순서 (`vision_node._find_targets`):
 ```
 최신 프레임 (요청 이후) → ignore_roi(그리퍼) 제거 → Detector.run
- → 공구마다: 트레이 안이면 tray_occupied 로 / 근처 loop 마스크 찾기 → analyze → 픽셀 → base 좌표 → GraspTarget
+ → 공구마다: 트레이 안이면 tray_occupied 로 / analyze → 픽셀 → base 좌표 → GraspTarget
 ```
+
+### 3. 걸기 모델: `hang_model` (`ring`, `pin`)
+- 손목 카메라 전용 모델. 공구 끝단의 고리(`ring`)와 타공판 걸쇠(`pin`)만 학습한다. 노드 파라미터 `hang_model:=<.pt>`.
+- 검출기는 공구 모델과 같은 `Detector` 를 쓴다. 다른 검출기를 쓰려면 `vision_node.py` 의 `self.hang_det` 한 줄을 바꾼다.
+- 노드(`locate_hang`)가 고르는 규칙: `ring` 은 신뢰도 최고, `pin` 은 화면 가운데에 가장 가까운 것. 둘 다 **같은 프레임**에서 마스크 중심 → depth → base.
+  `ignore_roi` 는 쓰지 않는다 (공구를 쥔 화면). 하나라도 안 보이면 `HANG_NOT_SEEN`.
 
 ## 좌표 약속 (로봇 담당과 같이 지킨다)
 - **base 기준, mm, deg.** `GraspTarget.point_mm` = 잡을 점, **z 는 공구 윗면.**

@@ -20,11 +20,15 @@ sequenceDiagram
   VI-->>C: 망치 자리 H01 비어 있음 (차 있으면 알리고 HOLD. tidy.any_hook: true 면 맞는 크기 빈 후크)
   C->>VI: LocateTools (table_scan 카메라, [hammer]) 다시 찾기
   VI-->>C: GraspTarget (없으면 움직이지 않고 HOLD)
-  C->>R: PickPlace(hammer, TABLE → HOOK H01, target)
+  C->>R: PickPlace(hammer, TABLE → HANG_VIEW H01, target)
+  R-->>C: success (공구를 쥔 채 hang_H01 자세, reached_posx)
+  C->>VI: LocateHang (hang_check 손목 카메라, H01, capture_posx)
+  VI-->>C: ring_mm · pin_mm (실패면 쥔 채 멈추고 작업자에게 알림)
   W->>C: "드라이버 줘" → FETCH screwdriver
   C->>Q: FETCH 등록 (우선순위 1) → 큐 맨 앞
-  Note over C,VI: 로봇 동작 중 → 끊지 않음, "하던 것 끝나고 드릴게요"
-  R-->>C: success (ORIENT → HANG → RELEASE)
+  Note over C,VI: 정리 중 → 끊지 않음, "하던 것 끝나고 드릴게요"
+  C->>R: PickPlace(hammer, HAND → HOOK H01, ring/pin)
+  R-->>C: success (pin - ring 보정 → HANG → RELEASE)
   C->>VI: InspectBoard 확인 → H01 = hammer (다르면 STOPPED)
   end
 
@@ -37,7 +41,7 @@ sequenceDiagram
   rect rgb(230,241,251)
   Note over C,VI: current_job=STOW wrench → TIDY(재스캔)
   C->>VI: InspectBoard · LocateTools 다시 확인
-  C->>R: PickPlace(wrench, TABLE → HOOK, target)
+  C->>R: PickPlace(wrench, TABLE → HANG_VIEW) → LocateHang → PickPlace(HAND → HOOK)
   R-->>C: success
   C->>VI: LocateTools (table_scan 카메라)
   VI-->>C: 없음 → "정리 끝났어요"

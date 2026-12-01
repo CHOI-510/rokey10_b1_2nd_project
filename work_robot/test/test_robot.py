@@ -26,7 +26,7 @@ class FakeMotion(Motion):
 
     def __getattribute__(self, name):
         if name in ('move_to', 'grip', 'approach_hook', 'leave_hook', 'approach_table', 'lift',
-                    'place_tray', 'hang', 'release', 'retreat', 'stop'):
+                    'place_tray', 'to_hang_view', 'hang', 'release', 'retreat', 'stop'):
             def call(*args):
                 self.calls.append(name)
                 self.args.append((name, args))
@@ -77,6 +77,7 @@ def node():
     n.cfg.tools['hammer'].update(grip_width_mm=25.0, grip_command_mm=20.0)
     n.cfg.hooks['H01']['default_grasp_posx'] = POSE
     n.cfg.poses['tray'] = POSE
+    n.cfg.poses['hang_H01'] = POSE
     n.workspace, n.grip_tol, n.max_width = {'x': [200, 700], 'y': [-400, 400], 'z': [20, 700]}, 6, 110
     n.watch, n.lost, n.stop_at, n.goal_seq = ControlWatch(1.0), '', 0.0, 0
     n.lost_code, n.safety, n.safety_detail = ErrorCode.CONTROL_LOST, RobotSafety.NORMAL, 'STANDBY'
@@ -91,6 +92,14 @@ def pick(**kw):
     return Handle(PickPlace.Goal(**{**args, **kw}))
 
 
+RING, PIN = [400.0, 0.0, 300.0], [402.0, 2.0, 305.0]
+
+
+def hang_goal(**kw):
+    return dict(dict(pick_from='HAND', pick_hook_id='', place_to='HOOK', place_id='H01',
+                     has_hang=True, ring_mm=RING, pin_mm=PIN), **kw)
+
+
 def target(x=400.0, yaw=0.0):
     return dict(pick_from='TABLE', has_target=True,
                 target=GraspTarget(point_mm=[x, 0.0, 50.0], yaw_deg=yaw, heading_known=True))
@@ -100,14 +109,20 @@ def test_full_sequences(node):
     assert node.do_pick_place(pick()).success
     assert node.motion.calls == ['approach_hook', 'grip', 'leave_hook', 'place_tray', 'release', 'retreat']
     node.motion.calls.clear()
-    assert node.do_pick_place(pick(place_to='HOOK', place_id='H01', **target())).success
-    assert node.motion.calls == ['approach_table', 'grip', 'lift', 'hang', 'release', 'retreat']
+    view = node.do_pick_place(pick(place_to='HANG_VIEW', place_id='H01', **target()))
+    assert view.success and list(view.reached_posx) == POSE
+    assert node.motion.calls == ['approach_table', 'grip', 'lift', 'to_hang_view']
+    node.motion.calls.clear()
+    assert node.do_pick_place(pick(**hang_goal())).success
+    assert node.motion.calls == ['hang', 'release', 'retreat']
 
 
 @pytest.mark.parametrize('goal', [
     target(float('nan')), target(9999.0), target(yaw=float('nan')), dict(pick_from='TABLE'),
     dict(tool_id='cutter'), dict(tool_id='없음'), dict(pick_hook_id='H02'), dict(place_id='tray_2'),
-    dict(place_to='HOOK', place_id='H01')])
+    dict(place_to='HOOK', place_id='H01'), dict(place_to='HOOK', place_id='H01', **target()),
+    dict(place_to='HANG_VIEW', place_id='H01'), hang_goal(has_hang=False), hang_goal(ring_mm=[float('nan')] * 3),
+    hang_goal(pin_mm=[9999.0, 0.0, 0.0]), hang_goal(place_to='TRAY', place_id='tray')])
 def test_bad_goal_never_moves(node, goal):
     res = node.do_pick_place(pick(**goal))
     assert not res.success and res.failed_stage == 'CHECK' and node.motion.calls == []
@@ -313,12 +328,13 @@ def test_motion_started_tells_control_if_robot_moved(node):
 
 def test_tool_is_given_to_motion(node):
     assert node.do_pick_place(pick()).success
-    assert node.do_pick_place(pick(place_to='HOOK', place_id='H01', **target())).success
+    assert node.do_pick_place(pick(place_to='HANG_VIEW', place_id='H01', **target())).success
+    assert node.do_pick_place(pick(**hang_goal())).success
     args = dict(node.motion.args)                                   # 동작 이름 -> 받은 인자
     assert args['approach_hook'][1]['id'] == 'hammer' and args['approach_hook'][2] is None
     assert args['leave_hook'][1]['id'] == args['place_tray'][1]['id'] == args['approach_table'][1]['id'] == 'hammer'
-    assert args['hang'][1]['id'] == 'hammer' and args['hang'][2].heading_known
-    assert 'loop_to_grasp_mm' in args['hang'][1]
+    assert args['to_hang_view'][1]['id'] == 'hammer' and args['to_hang_view'][2] == POSE
+    assert args['hang'][1]['id'] == 'hammer' and args['hang'][2:] == (RING, PIN)
 
 
 def test_state_echoes_heard_control_id(node):

@@ -7,7 +7,7 @@
 - state() 는 5Hz 로 불린다 -> 막히지 않아야 하고, 실제 상태를 읽어야 한다. 모르면 UNKNOWN
   세 번째 값은 장비에서 상태를 읽은 순간의 time.monotonic(). 저장해 둔 값을 주면 저장할 때의 시각을 준다
 - 실패는 MotionError(단계, 설명, 에러코드) 로 알린다
-- tool 은 tools.yaml 의 공구 항목(dict) + 'id'. 공구마다 다른 높이·고리 위치(loop_to_grasp_mm)는 여기서 보정한다
+- tool 은 tools.yaml 의 공구 항목(dict) + 'id'. 걸 때 고리 위치는 LocateHang 의 ring_mm 으로 받는다
 - 후크 자세(board.yaml default_grasp_posx)는 그 후크의 기본 공구 기준이다. 다른 공구를 걸거나 꺼낼 때는 tool 로 보정한다
 - safety() 는 5Hz 로 불린다 (state() 처럼 막히지 않게). 펜던트 비상정지를 관제가 알아차리는 유일한 길이다"""
 import threading
@@ -70,7 +70,11 @@ class Motion:
     def approach_table(self, target, tool): raise NotImplementedError('approach_table')
     def lift(self): raise NotImplementedError('lift')
     def place_tray(self, posx, tool): raise NotImplementedError('place_tray')
-    def hang(self, hook, tool, target): raise NotImplementedError('hang')
+    # 정리 2단계 (공구를 쥔 채). ring_mm/pin_mm: LocateHang 이 같은 프레임에서 잰 고리·걸쇠 중심 (base, mm)
+    # to_hang_view: 들어 올린 뒤 그 후크의 hang_view_pose(posx) 로. 쥔 공구가 부딪히지 않게 경로를 잡는다
+    # hang: (pin - ring) 만큼 보정한 자세로 고리를 걸쇠에 건다. 계산·MoveIt 계획은 여기서 한다
+    def to_hang_view(self, hook, tool, posx): raise NotImplementedError('to_hang_view')
+    def hang(self, hook, tool, ring_mm, pin_mm): raise NotImplementedError('hang')
     def release(self): raise NotImplementedError('release')
     def retreat(self): raise NotImplementedError('retreat')
 

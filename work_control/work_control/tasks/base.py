@@ -10,7 +10,7 @@ from work_common.errors import ErrorCode
 from work_common.types import Origin, Outcome, ToolLocation, Verdict
 from work_interfaces.action import MoveTo, PickPlace
 from work_interfaces.msg import GraspTarget
-from work_interfaces.srv import CaptureImage, InspectBoard, JudgeAssembly, LocateTools
+from work_interfaces.srv import CaptureImage, InspectBoard, JudgeAssembly, LocateHang, LocateTools
 
 from ..clients import CallError
 from ..startup import HOOK_POSE
@@ -115,6 +115,25 @@ class TaskContext:
         return sorted([t for t in valid if t.confidence >= self.min_conf],
                       key=lambda t: -t.confidence)
 
+    def locate_hang(self, hook, capture_posx):
+        """정리 2단계 직전. 공구를 쥔 채 hang_view_pose 에 있을 때 손목 카메라로 고리·걸쇠를 잰다.
+        -> LocateHang 응답 (ring_mm, pin_mm). 실패하면 공구를 쥔 채이므로 pause hold."""
+        view = self.cfg.control['views']['hang_check']['view']
+        req = LocateHang.Request(job_id=self.job.job_id, hook_id=hook, view_id=view,
+                                 capture_posx=list(capture_posx))
+        res = self._call(names.LOCATE_HANG, req, pause=True)
+        robot = self.node.robot.summary()[0]
+        if robot != res.origin:
+            hold(f'origin_mismatch: robot={robot} vision={res.origin} (촬영 자세를 쓸 수 없음)', pause=True)
+        self.origins.add(res.origin)
+        if not all(math.isfinite(v) for v in [*res.ring_mm, *res.pin_mm]):
+            hold('locate_hang: 좌표가 유효하지 않음', pause=True)
+        if res.confidence < self.min_conf:
+            hold(f'locate_hang: 신뢰도 낮음 {res.confidence:.2f}', pause=True)
+        self.event(f'{hook} ring={[round(v) for v in res.ring_mm]} pin={[round(v) for v in res.pin_mm]}',
+                   stage='HANG_CHECK')
+        return res
+
     def free_tray(self, tool):
         """공구를 놓을 빈 트레이 칸 (control.yaml fetch.trays 순서). 칸은 비전(table_scan)으로 확인한다.
         모두 차 있으면 작업자에게 알리고 hold (겹쳐 놓지 않는다)."""
@@ -147,12 +166,13 @@ class TaskContext:
         return res
 
     # ---------- robot ----------
-    def _wait_robot(self):
-        """로봇이 멈춰 있고 그리퍼가 빈 것을 확인한다 (앞 동작이 끝난 뒤에 받은 상태로)."""
+    def _wait_robot(self, holding=False):
+        """로봇이 멈춰 있고 그리퍼가 빈 것을 확인한다 (앞 동작이 끝난 뒤에 받은 상태로).
+        holding=True: 공구를 쥔 채 이어서 하는 동작 -> 그리퍼가 HOLDING 이어야 한다."""
         end = time.monotonic() + ROBOT_WAIT_S
         while True:
             self.check_stop()
-            problem = self.node.robot.problem(self.io.settled_at)
+            problem = self.node.robot.problem(self.io.settled_at, holding=holding)
             if not problem:
                 return
             if time.monotonic() > end:
@@ -175,11 +195,12 @@ class TaskContext:
         self.node.at_pose = (pose_name, posx, self.io.settled_at)
         return posx
 
-    def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None):
-        """pick_from: HOOK / TABLE, place_to: TRAY / HOOK"""
+    def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None, hang=None):
+        """pick_from: HOOK / TABLE / HAND, place_to: TRAY / HOOK / HANG_VIEW
+        hang: LocateHang 응답 (HAND -> HOOK 일 때). 반환: PickPlace 결과 (HANG_VIEW 면 reached_posx 를 씀)"""
         # 실제 로봇은 실제 비전 정보로만 움직인다 (좌표뿐 아니라 후크 점유도 포함)
         self.node.at_pose = None
-        self._wait_robot()
+        self._wait_robot(holding=pick_from == 'HAND')
         robot = self.node.robot.summary()[0]
         if robot != Origin.FAKE.value and self.origins != {Origin.REAL.value}:
             hold(f'origin_mismatch: robot={robot} vision={sorted(self.origins)}')
@@ -189,6 +210,8 @@ class TaskContext:
             goal.has_target, goal.target = True, target
         else:
             goal.target = GraspTarget()
+        if hang is not None:
+            goal.has_hang, goal.ring_mm, goal.pin_mm = True, list(hang.ring_mm), list(hang.pin_mm)
         try:
             return self._run(names.PICK_PLACE, goal, self.t['pick_place'])
         except TaskEnd as e:

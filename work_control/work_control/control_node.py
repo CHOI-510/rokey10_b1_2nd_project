@@ -33,7 +33,7 @@ from work_common.types import (SAFETY_HALT, VERDICT_MANUAL, Command, ControlStat
 from work_interfaces.action import MoveTo, PickPlace
 from work_interfaces.msg import ControlStatus, HookState, JobInfo, RobotState, TaskResult, ToolState
 from work_interfaces.srv import (CaptureImage, CheckVision, EmergencyStop, InspectBoard, JobCommand,
-                                 JudgeAssembly, LocateTools, ParseCommand, RecoverRobot, SelfCheck)
+                                 JudgeAssembly, LocateHang, LocateTools, ParseCommand, RecoverRobot, SelfCheck)
 
 from .clients import CallError, Clients
 from .preflight import Preflight, failed, passed
@@ -122,6 +122,7 @@ class ControlNode(WorkNode):
         self.io = Clients(self, io_group, ctl['timeouts_s']['service_discovery'],
                           gate=self.lock, clock=clock)
         for srv, name in [(InspectBoard, names.INSPECT_BOARD), (LocateTools, names.LOCATE_TOOLS),
+                          (LocateHang, names.LOCATE_HANG),
                           (CaptureImage, names.CAPTURE_IMAGE),
                           (JudgeAssembly, names.JUDGE_ASSEMBLY), (ParseCommand, names.PARSE_COMMAND),
                           (CheckVision, names.CHECK_VISION), (SelfCheck, names.CHECK_ROBOT),

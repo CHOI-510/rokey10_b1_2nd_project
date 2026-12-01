@@ -1,7 +1,7 @@
 # STATUS: DONE | 관제 | 통신·실행 순서·안전 검사 (교체하지 않음). 실제 제어는 dsr_motion_template.py
 """로봇 노드 (real). 로봇을 독점하고 한 번에 goal 하나만 실행한다.
   MoveTo(pose_name) -> reached_posx (손목 카메라 촬영 자세로 쓰임)
-  PickPlace(tool, pick_from=HOOK|TABLE, place_to=TRAY|HOOK, target) -> 집어서 놓기
+  PickPlace(tool, pick_from=HOOK|TABLE|HAND, place_to=TRAY|HANG_VIEW|HOOK, target, ring/pin) -> 집어서 놓기
   RobotState 를 5Hz 로 발행 -> 관제가 시작·재개를 결정
 잡는 방향 규칙: TCP +X = 공구 손잡이 -> 머리 (GraspTarget.yaw_deg). 그래서 걸 때 고리는 항상 같은 쪽.
 움직이기 전에 설정값·좌표·작업영역을 검사한다. 취소하면 motion.stop() 을 바로 부르고, 멈춘 뒤에 goal 을 끝낸다.
@@ -346,12 +346,14 @@ class RobotNode(WorkNode):
             res.reached_posx = self._numbers('current_posx', self.motion.current_posx(), 6)
         return self._execute(handle, MoveTo, body)
 
+    COMBOS = {('HOOK', 'TRAY'), ('TABLE', 'TRAY'), ('TABLE', 'HANG_VIEW'), ('HAND', 'HOOK')}
+
     def do_pick_place(self, handle):
         def body(goal, res, stage):
             m, target = self.motion, goal.target if goal.has_target else None
             # 1) 검사: 여기서 실패하면 로봇은 움직이지 않는다
             tool = self.cfg.tools.get(goal.tool_id)
-            if tool is None or goal.pick_from not in ('HOOK', 'TABLE') or goal.place_to not in ('TRAY', 'HOOK'):
+            if tool is None or (goal.pick_from, goal.place_to) not in self.COMBOS:
                 raise MotionError('CHECK', f'{goal.tool_id} {goal.pick_from}->{goal.place_to}',
                                   ErrorCode.INVALID_REQUEST)
             command, width, force = self._numbers(
@@ -361,28 +363,44 @@ class RobotNode(WorkNode):
                 raise MotionError('CHECK', f'{goal.tool_id} 그리퍼 값이 범위를 벗어남', ErrorCode.INVALID_REQUEST)
             if goal.pick_from == 'TABLE' and target is None:
                 raise MotionError('CHECK', 'TABLE 집기에는 target 필요', ErrorCode.INVALID_REQUEST)
-            if goal.place_to == 'HOOK' and not (target and target.heading_known):
+            if goal.place_to == 'HANG_VIEW' and not (target and target.heading_known):
                 raise MotionError('CHECK', '걸기에는 heading 이 확정된 target 필요', ErrorCode.INVALID_REQUEST)
             if target is not None:
                 self._check_point('target', target.point_mm, 3)
                 if not math.isfinite(target.yaw_deg):
                     raise MotionError('CHECK', 'target.yaw_deg 가 숫자가 아님', ErrorCode.INVALID_REQUEST)
+            ring = pin = None
+            if goal.pick_from == 'HAND':
+                if not goal.has_hang:
+                    raise MotionError('CHECK', 'HAND -> HOOK 에는 ring_mm/pin_mm 필요', ErrorCode.INVALID_REQUEST)
+                ring = self._check_point('ring_mm', goal.ring_mm, 3)
+                pin = self._check_point('pin_mm', goal.pin_mm, 3)
             tool = dict(tool, id=goal.tool_id)        # 공구별 보정용으로 Motion 에 넘긴다
             pick_hook = self._hook(goal.pick_hook_id, target is None) if goal.pick_from == 'HOOK' else None
-            place_hook = self._hook(goal.place_id, True) if goal.place_to == 'HOOK' else None
+            place_hook = self._hook(goal.place_id, True) if goal.place_to in ('HOOK', 'HANG_VIEW') else None
             tray = self._pose(goal.place_id) if goal.place_to == 'TRAY' else None
+            view = self._pose(place_hook.get('hang_view_pose')) if goal.place_to == 'HANG_VIEW' else None
 
-            # 2) 집기
-            stage('APPROACH', 10, goal.pick_hook_id or 'table')
-            m.approach_hook(pick_hook, tool, target) if pick_hook else m.approach_table(target, tool)
-            stage('GRASP', 25)
-            m.grip(command, force)
-            res.grip_width_mm = self._check_grip(width)
-            stage('LIFT', 40)
-            m.leave_hook(pick_hook, tool) if pick_hook else m.lift()
-            # 3) 놓기
+            # 2) 집기 (HAND 는 이미 쥐고 있음 -> 그대로 쥐고 있는지만 확인)
+            if goal.pick_from == 'HAND':
+                res.grip_width_mm = self._check_grip(width)
+            else:
+                stage('APPROACH', 10, goal.pick_hook_id or 'table')
+                m.approach_hook(pick_hook, tool, target) if pick_hook else m.approach_table(target, tool)
+                stage('GRASP', 25)
+                m.grip(command, force)
+                res.grip_width_mm = self._check_grip(width)
+                stage('LIFT', 40)
+                m.leave_hook(pick_hook, tool) if pick_hook else m.lift()
+            # 3) 정리 1단계: 쥔 채 촬영 자세에서 멈춘다 (관제가 LocateHang 을 부른다)
+            if goal.place_to == 'HANG_VIEW':
+                stage('TO_VIEW', 70, goal.place_id)
+                m.to_hang_view(place_hook, tool, view)
+                res.reached_posx = self._numbers('current_posx', m.current_posx(), 6)
+                return
+            # 4) 놓기
             stage('HANG' if place_hook else 'PLACE', 65, goal.place_id)
-            m.hang(place_hook, tool, target) if place_hook else m.place_tray(tray, tool)
+            m.hang(place_hook, tool, ring, pin) if place_hook else m.place_tray(tray, tool)
             stage('RELEASE', 90)
             m.release()
             stage('RETREAT', 95)

@@ -15,6 +15,7 @@ JOB_COMMAND = '/work/job_command'
 EMERGENCY_STOP = '/work/emergency_stop'
 INSPECT_BOARD = '/work/vision/inspect_board'
 LOCATE_TOOLS = '/work/vision/locate_tools'
+LOCATE_HANG = '/work/vision/locate_hang'      # 걸기 직전 손목 카메라: 고리(ring)·걸쇠(pin)
 CAPTURE_IMAGE = '/work/vision/capture_image'
 PARSE_COMMAND = '/work/voice/parse_command'
 JUDGE_ASSEMBLY = '/work/assembly/judge'

@@ -15,7 +15,7 @@ from work_vision.cameras import CameraHub, FrameError  # noqa: E402
 from work_vision.data import AxisResult, Detection  # noqa: E402
 from work_vision.geometry import DepthGeometry, HomographyGeometry, to_target  # noqa: E402
 from work_vision.vision_node import Detector, VisionNode, analyze  # noqa: E402
-from work_interfaces.srv import CaptureImage, InspectBoard, LocateTools  # noqa: E402
+from work_interfaces.srv import CaptureImage, InspectBoard, LocateHang, LocateTools  # noqa: E402
 from work_common.config import Config  # noqa: E402
 
 ROI = [100, 100, 200, 200]
@@ -135,6 +135,9 @@ def vision():
     n.cfg.hooks['H01']['rois'] = {v: ROI for v in n.cfg.cameras}
     n.dets = [det('hammer', 110, 130, 110, 190)]
     n.tool_det = NS(ready=True, run=lambda bgr: [Detection(d.class_id, d.confidence, d.mask.copy()) for d in n.dets])
+    n.hang_dets = [det('ring', 300, 330, 300, 330), det('pin', 200, 215, 315, 325), det('pin', 200, 215, 40, 50)]
+    n.hang_det = NS(ready=True, run=lambda bgr: [Detection(d.class_id, d.confidence, d.mask.copy())
+                                                 for d in n.hang_dets])
     flat = HomographyGeometry(np.eye(3), 10.0)
     n.geometry = {'top_view': flat, 'side_view': flat, 'robot_view': DepthGeometry(np.eye(4))}
     n.depth_asked = []
@@ -174,6 +177,34 @@ def test_missing_calibration_or_pose_is_reported(vision):
     vision.cfg.hooks['H01']['rois'] = {}
     r = vision.inspect_board(InspectBoard.Request(view_id='top_view'), InspectBoard.Response())
     assert r.error_code == ErrorCode.NO_CALIBRATION
+
+
+def hang(n, view='robot_view', hook='H01'):
+    return n.locate_hang(LocateHang.Request(hook_id=hook, view_id=view, capture_posx=[400.0, 0.0, 500.0, 0.0, 180.0, 0.0]),
+                         LocateHang.Response())
+
+
+def test_locate_hang_returns_ring_and_center_pin_from_one_frame(vision):
+    r = hang(vision)
+    assert r.success and vision.depth_asked == [True]
+    assert all(np.isfinite([*r.ring_mm, *r.pin_mm])) and r.confidence == pytest.approx(0.9)
+    # 화면 가운데에 가까운 pin(u=320 근처, base x≈400)을 고른다. 가장자리 pin 은 base x≈630
+    assert r.pin_mm[0] == pytest.approx(400.4, abs=1) and r.ring_mm[1] - r.pin_mm[1] == pytest.approx(89.6, abs=1)
+
+
+@pytest.mark.parametrize('change, code', [
+    (lambda n: setattr(n, 'hang_dets', n.hang_dets[1:]), ErrorCode.HANG_NOT_SEEN),          # ring 없음
+    (lambda n: setattr(n, 'hang_dets', n.hang_dets[:1]), ErrorCode.HANG_NOT_SEEN),          # pin 없음
+    (lambda n: setattr(n, 'hang_det', NS(ready=False)), ErrorCode.NOT_IMPLEMENTED),
+    (lambda n: n.geometry.pop('robot_view'), ErrorCode.NO_CALIBRATION)])
+def test_locate_hang_failures(vision, change, code):
+    change(vision)
+    assert hang(vision).error_code == code
+
+
+def test_locate_hang_needs_wrist_camera_and_known_hook(vision):
+    assert hang(vision, 'top_view').error_code == ErrorCode.VIEW_NOT_SUPPORTED
+    assert hang(vision, hook='H99').error_code == ErrorCode.INVALID_REQUEST
 
 
 @pytest.mark.parametrize('tray, seen', [
