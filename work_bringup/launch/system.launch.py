@@ -38,6 +38,9 @@ ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설�
 # 이름은 work_common/names.py 와 같아야 한다 (test_launch 가 확인)
 WEB_TOPICS = ['/work/control_status', '/work/announce', '/work/event_log']
 WEB_SERVICES = ['/work/job_command', '/work/emergency_stop']
+# 웹 작업자 화면 카메라 (구독만). 압축 컬러 영상만 연다: raw 는 WebSocket 으로 보내기엔 너무 크고, depth 는 화면에 필요 없다.
+# 패턴으로 열어서 cameras.yaml 에 카메라를 더해도 고칠 필요가 없다 (cobot_camera 의 /camera/<view>/image_raw/compressed).
+WEB_CAMERA_TOPICS = ['/camera/*/image_raw/compressed']
 
 
 def read_args(given):
@@ -87,7 +90,7 @@ def rosbridge_globs():
     """rosbridge·rosapi 의 허용 목록. 값은 "['/a', '/b']" 모양의 문자열이어야 한다 (rosbridge 가 직접 나눈다)."""
     def glob(names):
         return '[' + ', '.join(f"'{n}'" for n in names) + ']'
-    return {'topics_glob': glob(WEB_TOPICS), 'services_glob': glob(WEB_SERVICES),
+    return {'topics_glob': glob(WEB_TOPICS + WEB_CAMERA_TOPICS), 'services_glob': glob(WEB_SERVICES),
             'params_glob': glob(['__none__'])}            # 비우면 "전부 허용": 노드 파라미터는 못 바꾸게
 
 
