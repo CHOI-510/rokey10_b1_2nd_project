@@ -2,12 +2,14 @@
 
 ## 구조
 ```
-음성 · UI · CLI ──JobCommand──▶ 관제 ──서비스·Action──▶ 비전 · 로봇 · 조립 판단 · 음성(문장 해석)
-음성 · UI ◀─control_status · announce─ 관제 ◀─응답 · RobotState─ 각 파트
+음성 · 웹 UI · CLI ──JobCommand──▶ 관제 ──서비스·Action──▶ 비전 · 로봇 · 조립 판단 · 음성(문장 해석)
+음성 · 웹 UI ◀─control_status · announce─ 관제 ◀─응답 · RobotState─ 각 파트
+                                     관제 ──task_result · event_log──▶ DB(MongoDB) ──웹 서버 API──▶ 웹 UI (기록)
+웹 UI 는 rosbridge(9090)로 붙고, 허용된 토픽·서비스만 쓴다 (work_ui/README.md)
                                      관제 ──task_result──▶ DB
 ```
 - 파트끼리 직접 부르지 않는다. 다른 파트 패키지도 import 하지 않는다 (`work_interfaces`, `work_common` 만).
-- 예외: 카메라 영상 구독과 `/work/event_log`(기록용, 공정 판단에 쓰지 않음).
+- 예외: 카메라 영상 구독과 `/work/event_log`(기록용, 공정 판단에 쓰지 않음), 웹 UI 가 DB 에서 기록을 읽는 것.
 - 이름은 `names.py`, 값은 `types.py`, 오류는 `errors.py`, 설정은 `work_bringup/config` 에만 둔다.
 - 노드는 `WorkNode` 를 상속하고 `run_node()` 로 실행한다. `/work/*` 서비스에서 예외가 나면 자동으로 실패 응답을 보낸다.
 
@@ -61,7 +63,7 @@
 | 이름 | 타입 | 제공 | 내용 |
 |---|---|---|---|
 | `/work/job_command` | `JobCommand` | 관제 | 모든 명령의 입구 |
-| `/work/emergency_stop` | `EmergencyStop` | 관제 | STOP 과 같음 (관제 모니터·작업자 화면 STOP 버튼) |
+| `/work/emergency_stop` | `EmergencyStop` | 관제 | STOP 과 같음 (관제 모니터·작업자 웹 화면 STOP 버튼) |
 | `/work/voice/parse_command` | `ParseCommand` | 음성 | 문장 → 명령·공구·되물을지 |
 | `/work/vision/locate_tools` | `LocateTools` | 비전 | 카메라 → `GraspTarget[]` (트레이에 있는 공구는 제외) + 차 있는 트레이 칸 `tray_occupied` |
 | `/work/vision/inspect_board` | `InspectBoard` | 비전 | 카메라 → `HookState[]` |
@@ -91,7 +93,7 @@
 ## 토픽
 | 이름 | 타입 | 발행 → 구독 |
 |---|---|---|
-| `/work/control_status` | `ControlStatus` | 관제 → UI, 음성 |
+| `/work/control_status` | `ControlStatus` | 관제 → 관제 모니터, 웹 UI(rosbridge), 음성 |
 | `/work/announce` | `String` | 관제 → TTS |
 | `/work/robot/state` | `RobotState` | 로봇 → 관제 (5Hz). 정지·파지·안전 상태(펜던트 비상정지)·들은 관제 ID |
 | `/work/control/heartbeat` | `String` (관제 ID) | 관제 → 로봇 (10Hz) |
@@ -134,7 +136,7 @@
 | 어디서 | 어떻게 관제에 오나 | 관제가 하는 일 |
 |---|---|---|
 | 관제 모니터 STOP 버튼 | `EmergencyStop` (`source=admin`) | 아래 STOP |
-| 작업자 화면 STOP 버튼 (음성 "멈춰", `cli stop` 도 같음) | `EmergencyStop` / `JobCommand STOP` | 아래 STOP |
+| 작업자 웹 화면 STOP 버튼 (rosbridge 경유. 음성 "멈춰", `cli stop` 도 같음) | `EmergencyStop` / `JobCommand STOP` | 아래 STOP |
 | **티치 펜던트 비상정지 버튼** | 로봇 컨트롤러가 바로 멈추고, 로봇 노드가 `RobotState.safety=EMERGENCY_STOP` 로 알림 (0.2초 주기) | 바로 `STOPPED` + 안내. 하던 goal 은 `ROBOT_SAFETY_STOP` 으로 끝남 |
 
 - 펜던트 쪽 순서: 버튼 누름(`EMERGENCY_STOP`, 재개 안 받음) → 버튼 풂(`SAFE_OFF`, "재개라고 말하면 서보를 켜고 다시 점검할게요")

@@ -324,7 +324,7 @@ def test_tool_is_given_to_motion(node):
 def test_state_echoes_heard_control_id(node):
     sent = []
     node.state_pub = NS(publish=sent.append)
-    node.get_clock = lambda: NS(now=lambda: __import__('rclpy.time', fromlist=['Time']).Time(10**18))
+    node.get_clock = lambda: NS(now=lambda: __import__('rclpy.time', fromlist=['Time']).Time(nanoseconds=10**18))
     RobotNode.publish_state(node)
     assert sent[-1].control_id == 'control'
     node.watch = ControlWatch(1.0)                                  # 신호를 못 들음
@@ -355,7 +355,7 @@ def test_doosan_state_map(state, code):
 def test_state_reports_safety(node):
     sent = []
     node.state_pub = NS(publish=sent.append)
-    node.get_clock = lambda: NS(now=lambda: __import__('rclpy.time', fromlist=['Time']).Time(10**18))
+    node.get_clock = lambda: NS(now=lambda: __import__('rclpy.time', fromlist=['Time']).Time(nanoseconds=10**18))
     node.motion.dsr_state = 6
     RobotNode.publish_state(node)
     assert (sent[-1].safety, sent[-1].safety_detail) == ('EMERGENCY_STOP', 'EMERGENCY_STOP')

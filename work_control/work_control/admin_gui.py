@@ -1,4 +1,4 @@
-# STATUS: DONE | 관제 | 관제 모니터 (관리자·디버그용, 사용자 UI 는 work_ui)
+# STATUS: DONE | 관제 | 관제 모니터 (관리자·디버그용, 작업자 화면은 work_ui 웹)
 """관리자·디버그용 GUI. 카메라 3개(top/robot/side) 미리보기 + 상태/큐/공구 위치/로그 + 명령 버튼.
 규칙: 카메라·/work/control_status·/work/event_log 구독 + JobCommand · EmergencyStop 호출만 (문장도 JobCommand TEXT 로).
 실행: ros2 run work_control admin_gui   (launch 에서 gui:=true, 카메라 끄기: -p preview:=false)"""

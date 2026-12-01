@@ -15,7 +15,8 @@ Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목
 | `work_assembly` | 사진으로 조립 완료 판단 (GPT-4o). 단계는 넘기지 않음 |
 | `work_robot` | MoveTo, PickPlace, 로봇 상태 (펜던트 비상정지 등 안전 상태 포함) |
 | `work_voice` | 마이크 문장을 관제로 전달, 문장 해석, TTS |
-| `work_database` / `work_ui` | 결과·로그 저장 / 작업자 화면 |
+| `work_database` | 결과·로그 저장 (MongoDB 로 바꿀 예정) |
+| `work_ui` | 작업자 웹 화면 (**ROS 패키지 아님**, `COLCON_IGNORE`). rosbridge 로 관제에 붙는다. [work_ui/README.md](work_ui/README.md) |
 | `work_fake` | 장비·API 없이 시험하는 가상 비전 + 로봇 + 조립 판단 |
 
 `*_template.py` 는 팀원 코드로 교체할 파일이고, 나머지는 통신·안전 검사라 그대로 쓴다.
@@ -45,7 +46,8 @@ ros2 launch work_bringup system.launch.py --show-args                       # �
 | `camera_mode` | `real` / `udp` / **`topic`** | 아래 표 |
 | `topic_format` | **`raw`** / `compressed` | `topic` 에서 받을 형식 |
 | `udp_port` | **`5000`** | `udp` 시작 포트 (top, side, robot 순서로 +0, +1, +2) |
-| 그 밖 | | `voice_input:=mic`, `use_llm`, `gui`, `db`, `status_view`, `scenario`, `tool_model`, `camera_config`, `config_dir` |
+| `rosbridge` · `rosbridge_port` | **`true`** · **`9090`** | 작업자 웹 화면용 WebSocket. `rosbridge_server` 가 없으면 알리고 건너뜀 (`sudo apt install ros-jazzy-rosbridge-suite`) |
+| 그 밖 | | `voice_input:=mic`, `use_llm`, `gui`, `db`, `scenario`, `tool_model`, `camera_config`, `config_dir` |
 
 모르는 인자나 잘못된 값이 있으면 **아무것도 실행하지 않고** 이유를 알려 준다.
 
@@ -121,12 +123,12 @@ ros2 run work_control cli resume                                   # 다시 점�
 
 ## 실물에서 꼭 지킬 것
 캘리브레이션 파일이나 정답 사진을 추가하면 다시 빌드한다. **소프트웨어 STOP 은 물리 비상정지를 대신하지 않는다.**
-비상정지는 관제 모니터·작업자 화면의 STOP(음성 "멈춰", `cli stop`)과 **티치 펜던트 버튼** 세 곳에서 된다.
+비상정지는 관제 모니터·작업자 웹 화면의 STOP(음성 "멈춰", `cli stop`)과 **티치 펜던트 버튼** 세 곳에서 된다.
 펜던트를 누르면 관제도 바로 멈추고, 풀고 나서 재개하면 서보만 다시 켜고 점검한 뒤 이어서 한다 ([INTERFACES.md](docs/INTERFACES.md#정지와-재개)).
 **끄기 전에 STOP 을 누르고 로봇이 멈춘 것을 확인한다.** launch 를 Ctrl-C 로 끄면 로봇 노드도 같이 꺼져서 스스로 멈추지 못할 수 있다.
 
 ## 테스트
 ```bash
 cd ~/cobot2_ws/src/work_project     # install/setup.bash 를 source 한 셸 (아니면 ROS 테스트는 건너뜀)
-PYTHONPATH=work_common:work_control:work_vision:work_assembly:work_voice:work_robot:work_database:work_ui:work_fake:$PYTHONPATH python3 -m pytest -q */test
+PYTHONPATH=work_common:work_control:work_vision:work_assembly:work_voice:work_robot:work_database:work_fake:$PYTHONPATH python3 -m pytest -q */test
 ```

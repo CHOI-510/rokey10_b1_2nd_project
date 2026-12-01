@@ -30,7 +30,7 @@ def nodes(m, **given):
             made.append(self)
     original, m.Node = m.Node, Node
     try:
-        m.build(m.read_args({'gui': 'false', 'db': 'false', **given}))
+        m.build(m.read_args({'gui': 'false', 'db': 'false', 'rosbridge': 'false', **given}))
     finally:
         m.Node = original
     return {n.executable: n.params for n in made}
@@ -75,8 +75,34 @@ def test_camera_mode_reaches_vision_and_gui(launch_file):
 
 @pytest.mark.parametrize('given', [
     {'asembly': 'true'}, {'fake_robot': 'false'}, {'mode': 'Real2'}, {'vision': 'yes'}, {'camera_mode': 'usb'},
-    {'topic_format': 'jpeg'}, {'udp_port': 'abc'}, {'udp_port': '65534'}, {'voice': 'auto'}])
+    {'topic_format': 'jpeg'}, {'udp_port': 'abc'}, {'udp_port': '65534'}, {'voice': 'auto'},
+    {'status_view': 'true'}, {'rosbridge_port': '0'}])
 def test_wrong_arguments_are_reported(launch_file, given):
     with pytest.raises(ValueError) as e:
         launch_file.read_args(given)
     assert list(given)[0] in str(e.value)
+
+
+def test_rosbridge_opens_only_web_names(launch_file):
+    from work_common import names
+    assert launch_file.WEB_TOPICS == [names.CONTROL_STATUS, names.ANNOUNCE, names.EVENT_LOG]
+    assert launch_file.WEB_SERVICES == [names.JOB_COMMAND, names.EMERGENCY_STOP]
+    g = launch_file.rosbridge_globs()
+    assert all(isinstance(v, str) and v.startswith('[') for v in g.values())    # 문자열이어야 rosbridge 가 받는다
+    assert "'/work/job_command'" in g['services_glob'] and '/work/robot' not in g['services_glob'] + g['topics_glob']
+    assert g['params_glob'] not in ('', '[]')                                    # 비우면 전부 허용
+
+
+def test_rosbridge_nodes_and_port(launch_file, monkeypatch):
+    monkeypatch.setattr(launch_file, 'get_package_share_directory', lambda pkg: '/opt/ros/jazzy/share/' + pkg)
+    n = nodes(launch_file, rosbridge='true', rosbridge_port='9191')
+    assert n['rosbridge_websocket']['port'] == 9191 and 'topics_glob' in n['rosapi_node']
+    assert launch_file.rosbridge_actions(launch_file.read_args({'rosbridge': 'false'})) == []
+
+
+def test_missing_rosbridge_does_not_stop_launch(launch_file, monkeypatch):
+    def missing(pkg):
+        raise launch_file.PackageNotFoundError(pkg)
+    monkeypatch.setattr(launch_file, 'get_package_share_directory', missing)
+    [info] = launch_file.rosbridge_actions(launch_file.read_args({}))
+    assert isinstance(info, launch_file.LogInfo)

@@ -61,7 +61,7 @@ git switch -c feat/vision-grasp
 | 조립 판단 | `vision:=true assembly:=true` + 맞는 `camera_mode` (API 비용 발생) |
 | 로봇 | `robot:=true` (**실제로 움직일 수 있다.** [MERGE.md](docs/MERGE.md) 의 안전 순서대로) |
 | 음성 | TTS 는 기본으로 켜짐, 마이크는 `voice_input:=mic` |
-| DB · UI | DB 는 기본으로 켜짐, 화면은 `status_view:=true` |
+| DB · UI | DB 는 기본으로 켜짐. 웹 화면은 rosbridge(기본 켜짐, 9090)에 붙고 웹 서버는 따로 실행 ([work_ui/README.md](work_ui/README.md)) |
 
 ### 3. 올리고 PR 만들기
 ```bash
