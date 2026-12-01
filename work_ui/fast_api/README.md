@@ -1,11 +1,11 @@
 # FastAPI 카메라 공유
 
-UDP를 직접 열지 않고 기존 `work_vision/udp_camera`가 발행하는 JPEG ROS 토픽을
+UDP를 직접 열지 않고 기존 관제 시스템의 카메라 노드가 발행하는 JPEG ROS 토픽을
 rosbridge WebSocket으로 구독한다. FastAPI 프로세스마다 연결 하나와 카메라별 최신 프레임
 하나를 유지하므로 여러 브라우저가 같은 UDP 포트를 차지하지 않는다.
 
 ```text
-영상: 카메라 UDP → work_vision/udp_camera → ROS CompressedImage
+영상: 기존 카메라 수신 노드 → ROS CompressedImage
      → rosbridge WebSocket → FastAPI → HTTP JPEG → Next.js UI
 명령 설계: UI → FastAPI → rosbridge → work_control → work_robot / work_vision
 ```
@@ -19,33 +19,25 @@ rosbridge WebSocket으로 구독한다. FastAPI 프로세스마다 연결 하나
 아래 명령의 기준 디렉토리는 저장소 루트다. 각 서버는 별도 터미널에서 실행한다.
 ROS 터미널에서는 먼저 ROS 환경과 현재 워크스페이스 `install/setup.bash`를 source 한다.
 
-1. `06_grasp_realtime.py` 등 UDP 5000~5002를 직접 사용하는 뷰어를 종료한다.
-   이 프로그램은 ROS 발행 기능이 없어 실행 중인 창을 그대로 공유할 수 없다.
-   대신 기존 프로젝트 UDP 수신 노드를 한 번만 실행해 비전·관제·웹이 함께 구독한다.
-   송신 카메라의 대상 IP는 이 수신 노드를 실행하는 PC여야 한다.
+1. 기존 관제 launch와 카메라 수신 노드를 사용한다. 기본값 `CAMERA_MODE=topic`은
+   `/camera/{view}/image_raw/compressed`를 구독한다. 기존 관제가 켜져 있으면 중복 실행하지 않는다.
+   바탕화면 테스트 프로그램의 OpenCV 창을 공유하는 방식이 아니라, 이미 발행 중인 ROS 영상을 공유한다.
 
-2. 기존 시스템을 UDP 모드로 실행한다. 아래는 로봇을 움직이지 않는 fake 모드 예시다.
-   기존 운영 인자는 유지하되 `camera_mode:=udp rosbridge:=true`를 적용한다.
+2. 관제가 꺼져 있는 경우 기존 실행 인자를 유지하고 rosbridge를 함께 실행한다.
+   아래는 fake 모드 예시이며, 카메라 ROS 토픽은 기존 카메라 노드에서 제공해야 한다.
 
    ```bash
-   ros2 launch work_bringup system.launch.py camera_mode:=udp rosbridge:=true voice:=false gui:=false db:=false
+   ros2 launch work_bringup system.launch.py camera_mode:=topic topic_format:=compressed rosbridge:=true voice:=false gui:=false db:=false
    ```
 
-3. 관제의 기존 `work_bringup/launch/system.launch.py`에서 실행되는 rosbridge를 사용한다.
-   **현재 저장소의 `WEB_TOPICS`는 상태·안내·로그만 허용하므로, 아래 카메라 JPEG 토픽 3개를
-   관제 담당자가 허용 목록에 반영한 뒤 기존 launch를 다시 실행해야 실제 영상이 전달된다.**
-   이 변경은 `work_ui` 밖이므로 이번 작업에서 적용하지 않았다. 새 launch 파일도 추가하지 않는다.
+3. 기존 `work_bringup/launch/system.launch.py`의 rosbridge 허용 목록을 따른다.
+   현재 관제는 `/camera/*/image_raw/compressed`를 허용하므로 기본 `topic` 모드로 연결된다.
+   새 launch 파일은 필요하지 않다.
 
-   ```text
-   /camera_udp/top_view/image_raw/compressed
-   /camera_udp/side_view/image_raw/compressed
-   /camera_udp/robot_view/image_raw/compressed
-   ```
-
-   기존 `WEB_TOPICS` 3개는 유지하고 위 토픽만 추가하면 된다. `topic`/`real` 모드에서는
-   `/camera_udp` 대신 `/camera`를 사용한다. 사용자 지정 토픽은 그 이름을 허용해야 한다.
-   현재 설치된 rosbridge의 허용 목록 파라미터는 읽기 전용이므로 실행 중 `ros2 param set`으로
-   바꾸는 방법은 사용할 수 없다. 허용 전에도 API/UI는 실행되지만 카메라는 `신호 없음`으로 표시된다.
+   UDP 수신 노드의 `/camera_udp/...`를 공유해야 하는 별도 환경에서는 FastAPI에
+   `CAMERA_MODE=udp`를 설정하고 기존 관제도 `camera_mode:=udp`로 실행한다.
+   이때 관제 rosbridge에서 `/camera_udp/*/image_raw/compressed`도 허용되어야 한다.
+   같은 UDP 포트를 사용하는 `06_grasp_realtime.py` 등 직접 수신 뷰어와 수신 노드를 중복 실행하지 않는다.
 
 4. FastAPI를 실행한다. `--workers 1`로 공유 연결을 하나만 유지한다.
 
@@ -71,7 +63,7 @@ Next.js는 `.env.local`의 `FASTAPI_URL`로 FastAPI 서버 주소를 설정한�
 | 변수 | 기본값 | 의미 |
 |---|---|---|
 | `ROSBRIDGE_URL` | `ws://127.0.0.1:9090` | ROS 서버가 다른 PC이면 그 PC 주소 |
-| `CAMERA_MODE` | `udp` | `udp`, `topic`, `real`; 기존 관제 launch의 `camera_mode`와 일치 |
+| `CAMERA_MODE` | `topic` | `udp`, `topic`, `real`; 기존 관제 launch의 `camera_mode`와 일치 |
 | `CAMERA_TOP_TOPIC` | 아래 표 | 작업대 JPEG 토픽을 직접 지정 |
 | `CAMERA_SIDE_TOPIC` | 아래 표 | 타공판 JPEG 토픽을 직접 지정 |
 | `CAMERA_ROBOT_TOPIC` | 아래 표 | 그리퍼 JPEG 토픽을 직접 지정 |
@@ -80,7 +72,7 @@ Next.js는 `.env.local`의 `FASTAPI_URL`로 FastAPI 서버 주소를 설정한�
 | `FASTAPI_URL` (Next.js) | `http://127.0.0.1:8000` | Next.js 서버에서 접근할 FastAPI 주소 |
 
 커스텀 토픽 변수는 FastAPI에서 설정하고 관제 rosbridge 허용 목록에도 같은 토픽을 반영한다.
-`topic`/`real` 모드에서는 `/camera_udp` 대신 `/camera`를 사용하며
+기본 `topic` 및 `real` 모드에서는 아래 표의 `/camera_udp` 대신 `/camera`를 사용하며
 외부 카메라 노드가 `sensor_msgs/msg/CompressedImage` JPEG 토픽을 발행해야 한다.
 
 | UI | UDP 포트 | UDP 모드 공유 토픽 |
