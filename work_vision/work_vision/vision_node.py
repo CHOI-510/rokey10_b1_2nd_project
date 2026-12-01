@@ -161,7 +161,8 @@ class VisionNode(WorkNode):
             loop = next((lp.mask for lp in loops if (lp.mask & near).any()), None)
             try:
                 project = geo.projector(d, frame, tool)
-                ax = analyze(d.mask, tool.get('handle_end', 'wide'), loop)
+                # ax = analyze(d.mask, tool.get('handle_end', 'wide'), loop)    # detector -> pca class_id 인가
+                ax = analyze(d.mask, tool.get('handle_end', 'wide'), loop, class_id=d.class_id)
                 target = to_target(d, ax, project, tool.get('grasp_offset_mm'))
                 if areas_at(target.point_mm, tray):                      # 잡을 점이 트레이 안
                     occupied.update(areas_at(target.point_mm, tray))

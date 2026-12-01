@@ -1,13 +1,14 @@
 # STATUS: TEMPLATE | 비전 | 팀원 코드로 교체할 파일
 """마스크 -> 축·잡을 점 (픽셀). base 좌표 변환은 geometry.py 가 한다.
 교체할 때는 vision_node.py 의 import 한 줄만 바꾼다.
-지킬 것: analyze(mask, handle_end, loop_mask) -> AxisResult. 잡을 수 없는 공구는 ValueError."""
+지킬 것: analyze(mask, handle_end, loop_mask, class_id) -> AxisResult. 잡을 수 없는 공구는 ValueError.
+class_id 는 검출이 정한 공구 이름 (tools.yaml 키). 공구별 규칙이 필요할 때 쓴다 (template 은 쓰지 않음)."""
 import numpy as np
 
 from .data import AxisResult
 
 
-def analyze(mask, handle_end='wide', loop_mask=None, grasp_ratio=0.25, min_ratio=1.15):
+def analyze(mask, handle_end='wide', loop_mask=None, class_id='', grasp_ratio=0.25, min_ratio=1.15):
     ys, xs = np.nonzero(mask)
     pts = np.stack([xs, ys], 1).astype(float)
     center = pts.mean(0)
