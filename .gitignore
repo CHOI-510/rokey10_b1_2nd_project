@@ -10,3 +10,8 @@ data/
 .env
 .env.*
 !.env.example
+# 웹 작업자 화면 (work_ui)
+node_modules/
+.next/
+out/
+dist/

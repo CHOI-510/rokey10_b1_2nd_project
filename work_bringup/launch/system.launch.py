@@ -10,6 +10,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogInfo, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 BOOL, AUTO = ('true', 'false'), ('auto', 'true', 'false')
 ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설명)
@@ -29,8 +30,14 @@ ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설�
     'config_dir': ('default', None, '설정 폴더'),
     'db': ('true', BOOL, '결과 저장'),
     'gui': ('true', BOOL, '관제 모니터'),
-    'status_view': ('false', BOOL, '작업자 화면'),
+    'rosbridge': ('true', BOOL, '웹 작업자 화면용 rosbridge WebSocket (rosbridge_server 필요, 없으면 건너뜀)'),
+    'rosbridge_port': ('9090', None, 'rosbridge WebSocket 포트'),
 }
+
+# 웹 작업자 화면이 rosbridge 로 쓸 수 있는 것만 연다. rosbridge 에는 인증이 없으므로 로봇 Action·heartbeat·비전 등은 막는다.
+# 이름은 work_common/names.py 와 같아야 한다 (test_launch 가 확인)
+WEB_TOPICS = ['/work/control_status', '/work/announce', '/work/event_log']
+WEB_SERVICES = ['/work/job_command', '/work/emergency_stop']
 
 
 def read_args(given):
@@ -45,6 +52,8 @@ def read_args(given):
             problems.append(f'{name}:={value} 는 쓸 수 없음 (가능: {", ".join(choices)})')
     if not a['udp_port'].isdigit() or not 1 <= int(a['udp_port']) <= 65533:
         problems.append(f'udp_port:={a["udp_port"]} 는 1~65533 이어야 함')
+    if not a['rosbridge_port'].isdigit() or not 1 <= int(a['rosbridge_port']) <= 65535:
+        problems.append(f'rosbridge_port:={a["rosbridge_port"]} 는 1~65535 이어야 함')
     if problems:
         raise ValueError('실행 인자 오류\n- ' + '\n- '.join(problems))
     for name in ('vision', 'robot', 'assembly'):
@@ -74,6 +83,31 @@ def camera_actions(a):
                           'enable_compressed': 'true', 'enable_compressed_color': 'true'}.items())]
 
 
+def rosbridge_globs():
+    """rosbridge·rosapi 의 허용 목록. 값은 "['/a', '/b']" 모양의 문자열이어야 한다 (rosbridge 가 직접 나눈다)."""
+    def glob(names):
+        return '[' + ', '.join(f"'{n}'" for n in names) + ']'
+    return {'topics_glob': glob(WEB_TOPICS), 'services_glob': glob(WEB_SERVICES),
+            'params_glob': glob(['__none__'])}            # 비우면 "전부 허용": 노드 파라미터는 못 바꾸게
+
+
+def rosbridge_actions(a):
+    """웹 작업자 화면(work_ui)용. 없어도 관제·로봇은 돌아가야 하므로 패키지가 없으면 알리고 건너뛴다.
+    rosbridge 의 XML launch 를 쓰면 목록 문자열이 YAML 배열로 바뀌어 노드가 죽으므로, 노드를 직접 띄우고 문자열로 못 박는다."""
+    if not a['rosbridge']:
+        return []
+    try:
+        get_package_share_directory('rosbridge_server')
+        get_package_share_directory('rosapi')
+    except PackageNotFoundError:
+        return [LogInfo(msg='[work] rosbridge_server 가 없어 웹 작업자 화면을 쓸 수 없음 '
+                            '(sudo apt install ros-jazzy-rosbridge-suite). 나머지는 그대로 실행')]
+    globs = {k: ParameterValue(v, value_type=str) for k, v in rosbridge_globs().items()}
+    return [Node(package='rosbridge_server', executable='rosbridge_websocket', name='rosbridge_websocket',
+                 output='screen', parameters=[{'port': int(a['rosbridge_port']), **globs}]),
+            Node(package='rosapi', executable='rosapi_node', name='rosapi', output='screen', parameters=[globs])]    # 비우면 "전부 허용": 노드 파라미터는 못 바꾸게
+
+
 def build(a):
     base = {'mode': a['mode'], 'config_dir': a['config_dir']}
     real = {'mode': 'real', 'config_dir': a['config_dir']}
@@ -83,7 +117,7 @@ def build(a):
         merged = {k: v for p in params for k, v in p.items()}
         return Node(package=package, executable=executable, output='screen', parameters=[merged])
 
-    out = camera_actions(a) + [node('work_control', 'control_node', base)]
+    out = camera_actions(a) + rosbridge_actions(a) + [node('work_control', 'control_node', base)]
     if a['vision']:
         out.append(node('work_vision', 'vision_node', real, camera, {'tool_model': a['tool_model']}))
     if a['robot']:
@@ -100,8 +134,6 @@ def build(a):
                 node('work_voice', 'tts_node', base)]
     if a['db']:
         out.append(node('work_database', 'db_node', base))
-    if a['status_view']:
-        out.append(node('work_ui', 'status_view', base))
     if a['gui']:
         out.append(node('work_control', 'admin_gui', base, camera))
     return out

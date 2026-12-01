@@ -16,7 +16,7 @@
 | 조립 판단 | [judge_template.py](../work_assembly/work_assembly/judge_template.py) | [assembly_node.py](../work_assembly/work_assembly/assembly_node.py), [judgement.py](../work_assembly/work_assembly/judgement.py) | [JudgeAssembly](../work_interfaces/srv/JudgeAssembly.srv) | `judge` | [work_assembly/test](../work_assembly/test) |
 | 음성 | [mic_template.py](../work_voice/work_voice/mic_template.py), [tts_template.py](../work_voice/work_voice/tts_template.py) | [voice_node.py](../work_voice/work_voice/voice_node.py), [tts_node.py](../work_voice/work_voice/tts_node.py) | [JobCommand](../work_interfaces/srv/JobCommand.srv)(`TEXT`), [ParseCommand](../work_interfaces/srv/ParseCommand.srv), [ControlStatus](../work_interfaces/msg/ControlStatus.msg), `/work/announce` | 없음 | [work_voice/test](../work_voice/test) |
 | DB | [storage_template.py](../work_database/work_database/storage_template.py) | [db_node.py](../work_database/work_database/db_node.py) | [TaskResult](../work_interfaces/msg/TaskResult.msg), [LogEvent](../work_interfaces/msg/LogEvent.msg) | 없음 | [work_database/test](../work_database/test) |
-| UI | [screen_template.py](../work_ui/work_ui/screen_template.py) | [status_view.py](../work_ui/work_ui/status_view.py) | [ControlStatus](../work_interfaces/msg/ControlStatus.msg), [JobCommand](../work_interfaces/srv/JobCommand.srv), [EmergencyStop](../work_interfaces/srv/EmergencyStop.srv) | 없음 | [work_ui/test](../work_ui/test) |
+| UI (웹) | `work_ui/` 전체 (웹 프로젝트, ROS 패키지 아님) | `work_bringup` launch 의 rosbridge 허용 목록 | [ControlStatus](../work_interfaces/msg/ControlStatus.msg), [JobCommand](../work_interfaces/srv/JobCommand.srv), [EmergencyStop](../work_interfaces/srv/EmergencyStop.srv), `/work/announce` | 없음 | [work_ui/README.md](../work_ui/README.md) 의 확인 목록 |
 
 fake 는 모두 [fake_world.py](../work_fake/work_fake/fake_world.py) 에 있고, 시나리오 목록은 파일 맨 위에 있다.
 - **비전·로봇·조립 판단**은 실제 노드와 fake 가 **같은 이름과 타입**의 서비스·Action·토픽을 쓴다. 그래서 launch 인자로 바꿔도 관제는 그대로다.
@@ -42,8 +42,8 @@ fake 는 모두 [fake_world.py](../work_fake/work_fake/fake_world.py) 에 있고
 | 조립 판단 | `judge_template.py` | `Judge(llm, criteria, ref_dir)`, `judge(step_id, jpeg) -> Judgement` | `work_assembly/config/criteria.yaml`, `references/` |
 | 음성 | `mic_template.py` | `listen(node)` 에서 `node.send_text(문장)` 반복 | `voice.yaml` |
 | | `tts_template.py` | `Speaker(node)`, `say(text)` | |
-| DB | `storage_template.py` | `Storage(data_dir)`, `save(table, row)` | 노드 파라미터 `data_dir` |
-| UI | `screen_template.py` | `Screen(node)`, `show(status)`(끊기면 `None`), `notice(text)`, `run(running)` | - |
+| DB | `storage_template.py` | `Storage(data_dir)`, `save(table, row)` (MongoDB: `db[table].insert_one(row)`) | 노드 파라미터 `data_dir`, `.env` 의 `MONGO_URI` |
+| UI | `work_ui/` 에 웹 프로젝트 | rosbridge 로 상태 구독·명령·정지, 안전 규칙 두 개 ([work_ui/README.md](../work_ui/README.md)) | 웹 서버 환경변수 (`MONGO_URI` 등, 저장소에 올리지 않음) |
 | 관제 | - | - | `recipe.yaml`, `control.yaml` views |
 
 각 패키지 `test/` 의 `connected ...` 테스트는 **지금 연결된 코드**를 검사한다. import 를 바꾼 뒤 그대로 돌리면 된다.
@@ -75,8 +75,8 @@ fake 는 모두 [fake_world.py](../work_fake/work_fake/fake_world.py) 에 있고
 - **UI:** `allowed_commands` 로 버튼을 켜고 끈다. `confirm_question` 이 있으면 네·아니요를 보여준다. STOP 은 항상 누를 수 있게 한다.
   `state` 에 `CHECKING`(시작 점검 중)이 있고, `STOPPED` 면 `hold_reason`(점검 실패 이유 포함)을 크게 보여준다.
   `robot_safety` 가 `NORMAL` 이 아니면(펜던트 비상정지 등) 빨갛게 크게 보여준다.
-  `show(None)` 이면 "연결 끊김"을 크게 보여주고, `notice()` 는 눈에 띄게 띄운다 (STOP 이 전달되지 않았을 때 불린다).
-  "직접 확인 후 통과"(`CONFIRM_STEP`)는 관제 모니터에만 둔다.
+  상태가 2초 끊기면 "연결 끊김"을 크게 보여주고, STOP 응답이 2초 안에 없으면 물리 비상정지를 누르라고 띄운다 (`ui_contract.py` 와 같은 값).
+  "직접 확인 후 통과"(`CONFIRM_STEP`)는 관제 모니터에만 둔다. 웹은 rosbridge 로 허용된 토픽·서비스만 쓸 수 있다.
 
 ## 붙였는지 확인: 시작 점검 항목
 파트를 붙이고 launch 한 뒤 `ros2 run work_control cli status`(또는 관제 모니터 "시작 점검")에서 그 파트 항목을 본다.
@@ -90,7 +90,7 @@ FAIL 이면 아래 "채울 것"부터 본다. WARN 은 그 기능만 못 쓰는 
 | | `table_refine` | 손목 영상 + depth(`align_depth: true`), `hand_eye` |
 | 조립 판단 (LLM) | `assembly` | `.env OPENAI_API_KEY`, 조립 사진 카메라 영상. WARN: 정답 사진 없는 단계. FAIL 이면 조립 시작만 막힘 |
 | 음성 | `voice` | `voice_node` 실행 (없으면 WARN, 버튼·CLI 는 됨) |
-| UI · DB | (항목 없음) | 관제 모니터에 상태가 오는지, `~/work_data` 에 `task_results` 가 쌓이는지 |
+| UI · DB | (항목 없음) | 웹 화면에 상태가 오는지(rosbridge 9090), DB 에 `task_results`·`event_logs` 가 쌓이는지 |
 
 메시지 정의(`work_interfaces`)가 PC 마다 다르면 같은 이름이라도 연결되지 않거나 값이 깨질 수 있다. **PC 마다 같은 커밋으로 다시 빌드한다** (연결이 안 되면 점검에서 "응답 없음").
 
@@ -100,7 +100,7 @@ FAIL 이면 아래 "채울 것"부터 본다. WARN 은 그 기능만 못 쓰는 
    (fake 로 점검 실패를 보려면 `camera_down`, `no_judge_key`, 트레이가 찬 경우는 `trays_full`).
 3. 비전: `tray_areas_mm` 와 후크 ROI 를 먼저 정하고 단독으로 확인한다 (로봇은 움직이지 않음).
 4. 조립 판단: 시험용 사진으로 단계별 정확도를 확인한다.
-5. 로봇: 저속·빈 그리퍼로 **동작 중 STOP**(관제 모니터·작업자 화면), **동작 중 펜던트 비상정지**(관제가 STOPPED 가 되는지, 풀고 재개하면 서보가 켜지는지),
+5. 로봇: 저속·빈 그리퍼로 **동작 중 STOP**(관제 모니터·작업자 웹 화면), **동작 중 펜던트 비상정지**(관제가 STOPPED 가 되는지, 풀고 재개하면 서보가 켜지는지),
    **동작 중 관제 강제 종료**(로봇이 스스로 멈추는지), RobotState 부터 확인하고, 티칭한 위치에서 공구 하나로 시험한다.
 6. 실제 비전 + 로봇은 공구 1개·후크 1개로 시작한다: 후크 → 트레이 → 작업자가 작업대에 놓음 → 같은 후크.
 7. 음성 → DB·UI → 공구 추가 → 조립 전체 순으로 넓힌다.
