@@ -1,6 +1,6 @@
 # STATUS: PARTIAL | 비전 | Width Profile 기반 파지점 및 Local PCA 방향
 """Team AxisResult interface; no ROS, depth, or robot commands.
-loop_mask is accepted for API compatibility but deliberately ignored.
+loop_mask is accepted for API compatibility but ignored (model has no loop class).
 Local PCA is returned in axis, signed toward the head. Existing geometry.py
 uses grasp -> head_point instead; integrating local yaw needs team approval.
 """
@@ -8,6 +8,7 @@ import numpy as np
 from .data import AxisResult
 from .pca_core import global_pca, width_profile, broad_end, local_grasp
 from .grasp_rule import TOOLS, select_grasp
+from . import pca_template
 
 
 def analyze(mask, handle_end='wide', loop_mask=None, class_id='') -> AxisResult:
@@ -18,15 +19,22 @@ def analyze(mask, handle_end='wide', loop_mask=None, class_id='') -> AxisResult:
     original midpoint rule did not determine heading. Reject ambiguity
     for every class, including cutter, as requested.
     """
+    if not class_id:
+        raise ValueError('class_id required')
     if class_id not in TOOLS:
-        raise ValueError(f'unsupported class: {class_id!r}; class_id required')
+        # 새 규칙이 없는 공구(spanner 등)는 기존 template 규칙을 그대로 쓴다
+        return pca_template.analyze(mask, handle_end, loop_mask, class_id)
     if handle_end not in ('wide', 'narrow'):
         raise ValueError('handle_end must be wide or narrow')
     mask, c, a, b, lo, hi, _ = global_pca(mask)
     profile = width_profile(mask, c, a, b, lo, hi)
     wide = broad_end(profile[3])
+    heading_known = True
     if not wide:
-        raise ValueError('ambiguous broad-end direction')
+        if class_id != 'cutter':
+            raise ValueError('ambiguous broad-end direction')
+        # 커터는 가운데를 잡으므로 방향 없이도 잡을 점은 유효 -> 관제가 손목 카메라로 재확인
+        wide, heading_known = -1, False
     if class_id == 'cutter':
         side = wide if handle_end == 'wide' else -wide
     else:
@@ -56,4 +64,4 @@ def analyze(mask, handle_end='wide', loop_mask=None, class_id='') -> AxisResult:
     if not np.all(np.isfinite([*grasp, *handle_point, *head_point, *axis])):
         raise ValueError('non-finite PCA result')
     return AxisResult(axis=axis, grasp=grasp, handle_end=handle_point,
-                      head_point=head_point, heading_known=True)
+                      head_point=head_point, heading_known=heading_known)

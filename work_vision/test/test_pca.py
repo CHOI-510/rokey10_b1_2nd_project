@@ -88,13 +88,36 @@ def test_loop_does_not_override_width():
     np.testing.assert_allclose(a.axis, b.axis)
 
 
-# 기존 template 정책(heading_known=False로 파지 허용)은 적용하지 않음.
-@pytest.mark.parametrize('class_id,handle_end,_range', TOOLS)
-def test_ambiguous_heading_is_rejected(class_id, handle_end, _range):
+def _even():
     mask = np.zeros((100, 240), bool)
     mask[45:55, 20:220] = True                  # 양 끝 폭이 동일
+    return mask
+
+
+# 방향에 따라 잡을 점이 달라지는 공구는 폭·고리 모두 없으면 거부
+@pytest.mark.parametrize('class_id,handle_end', [('hammer', 'narrow'), ('wrench', 'narrow'),
+                                                 ('screwdriver', 'wide')])
+def test_ambiguous_heading_is_rejected(class_id, handle_end):
     with pytest.raises(ValueError, match='ambiguous broad-end direction'):
-        analyze(mask, handle_end, None, class_id=class_id)
+        analyze(_even(), handle_end, None, class_id=class_id)
+
+
+# 커터는 가운데를 잡으므로 잡을 점은 내보내고 heading_known=False (관제가 손목 카메라로 재확인)
+def test_ambiguous_cutter_returns_grasp_without_heading():
+    mask = _even()
+    ax = analyze(mask, 'wide', None, class_id='cutter')
+    assert not ax.heading_known
+    x, y = np.rint(ax.grasp).astype(int)
+    assert mask[y, x] and 110 <= ax.grasp[0] <= 130
+
+
+# 새 규칙이 없는 공구(spanner)는 기존 template 규칙으로 좌표를 낸다
+def test_spanner_falls_back_to_template():
+    mask = _even()
+    mask[38:62, 20:50] = True
+    mask[38:62, 190:220] = True                    # 양쪽 링
+    ax = analyze(mask, 'narrow', None, class_id='spanner')
+    assert np.all(np.isfinite([*ax.axis, *ax.grasp, *ax.handle_end, *ax.head_point]))
 
 
 def test_missing_class_id_is_rejected():
