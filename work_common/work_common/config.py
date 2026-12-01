@@ -88,9 +88,12 @@ class Config:
         return self.cameras[view].get('mount') == 'wrist'
 
     def is_stop(self, text):
-        """정지 말은 해석(LLM)을 기다리지 않고 바로 처리한다. 헷갈리면 멈추는 쪽이 안전하다."""
-        t = compact(text)
-        return any(compact(k) in t for k in self.load('voice')['keywords']['STOP'])
+        """정지 말은 해석(LLM)을 기다리지 않고 바로 처리한다. 헷갈리면 멈추는 쪽이 안전하다.
+        '조립 그만' 처럼 조립 종료 말 안의 '그만' 은 빼고 본다. 다른 정지 말이 같이 있으면 정지다 ("잠깐, 조립 그만")."""
+        keywords, t = self.load('voice')['keywords'], compact(text)
+        for k in keywords.get('END_ASSEMBLY') or []:
+            t = t.replace(compact(k), '|')
+        return any(compact(k) in t for k in keywords['STOP'])
 
     def tool_name(self, tool_id):
         t = self.tools.get(tool_id, {})

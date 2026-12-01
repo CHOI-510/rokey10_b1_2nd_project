@@ -7,6 +7,8 @@ Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목
 
 **팀원은 이 순서로 읽는다:** README → [CONTRIBUTING.md](CONTRIBUTING.md)(브랜치·PR 규칙) → [docs/MERGE.md](docs/MERGE.md)(파트별로 볼 파일과 코드 넣는 법) → [docs/INTERFACES.md](docs/INTERFACES.md)(구조·메시지·좌표)
 
+**파트 담당은 내 패키지 README 부터:** [비전](work_vision/README.md) · [로봇](work_robot/README.md) · [조립 판단](work_assembly/README.md) · [작업자 웹 화면](work_ui/README.md)
+
 | 패키지 | 역할 |
 |---|---|
 | `work_interfaces` / `work_common` / `work_bringup` | 메시지 / 공통 코드 / launch·설정 |

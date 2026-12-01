@@ -101,6 +101,7 @@ rosbridge 에는 로그인이 없다. 그래서 launch 가 **웹 화면에 필�
 | 버튼 | `command` | `item_id` / `text` | 비고 |
 |---|---|---|---|
 | 조립 시작 | `START_ASSEMBLY` | | 조립 중이면 처음부터 다시 |
+| 조립 그만 | `END_ASSEMBLY` | | 관제가 "조립을 그만하시겠어요?" 하고 되묻는다 → 네 / 아니요 버튼 (`confirm_question`). 네면 조립을 끝내고 정리 |
 | 다 했어 | `DONE` | | 관제가 사진을 찍어 판단한다 |
 | 다음 안내 | `NEXT_GUIDE` | | 지금 단계 안내를 다시 |
 | 공구 요청 | `REQUEST_TOOL` | `item_id: 'hammer'` | **`tools.yaml` 의 키**(`tools[].tool_id`). 화면에 보일 이름은 `tools.yaml` 의 `names_ko[0]` |

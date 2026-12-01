@@ -21,6 +21,7 @@ views:                         # 과정별 카메라와 촬영 전에 이동할 
 assembly:
   auto_fetch_tools: true       # 다음 단계 공구를 자동으로 가져다 줌
   auto_tidy_after: true        # 조립 완료 후 자동 정리
+  stay_in_view: true           # 조립 중에는 조립 촬영 자세에서 지켜본다. 공구 건네기·정리를 마치면 그 자세로 돌아감
   max_attempts: 3              # 연속으로 이만큼 통과 못 하면 관제 화면에서 사람이 확인하고 넘길 수 있음
 vision:
   min_confidence: 0.5

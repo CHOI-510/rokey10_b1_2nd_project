@@ -23,6 +23,7 @@ class Session(StrEnum):
 
 class Command(StrEnum):
     START_ASSEMBLY = 'START_ASSEMBLY'
+    END_ASSEMBLY = 'END_ASSEMBLY'    # 조립 그만하기 (항상 되묻고, 네면 정리 시작)
     DONE = 'DONE'
     REQUEST_TOOL = 'REQUEST_TOOL'
     NEXT_GUIDE = 'NEXT_GUIDE'
