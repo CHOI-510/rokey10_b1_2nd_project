@@ -12,7 +12,7 @@
    └──── 카메라 영상 (HTTP JPEG) ──▶ Next.js 프록시 ──▶ FastAPI ──▶ rosbridge ──▶ 기존 ROS 카메라 토픽
 ```
 
-- 카메라 공유 구현과 실행 절차: [fast_api/README.md](fast_api/README.md). 기존 관제 launch를 사용하며 카메라 토픽 허용은 관제 측 반영이 필요하다.
+- 카메라 공유 구현과 실행 절차: [fast_api/README.md](fast_api/README.md). 기존 관제 launch를 사용하며 기본 `topic` 모드는 관제가 허용하는 `/camera/.../compressed` 영상을 공유한다.
 - **브라우저는 API 서버하고만 이야기한다.** ROS(rosbridge)와 MongoDB 에 직접 붙지 않는다. API 서버가 rosbridge 로 관제와 이야기하고, DB 를 읽어 준다.
 - **API 서버는 관제하고만 이야기한다.** 로봇·비전·음성을 부르지 않는다 (rosbridge 에서도 막혀 있다, 아래 "rosbridge 에 열려 있는 것").
 - **API 서버는 관제 상태를 그대로 전달만 한다.** 상태를 고치거나 스스로 판단하지 않는다. 명령의 `source` 는 서버가 `'ui'` 로 고정한다.

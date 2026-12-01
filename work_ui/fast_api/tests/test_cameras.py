@@ -26,7 +26,10 @@ def publication(camera="ROBOT", data=JPEG):
 
 class CameraTests(unittest.TestCase):
     def test_topic_modes_and_overrides(self):
-        self.assertEqual(settings().topics["ROBOT"], "/camera_udp/robot_view/image_raw/compressed")
+        self.assertEqual(settings().topics["ROBOT"], "/camera/robot_view/image_raw/compressed")
+        with patch.dict(os.environ, {"CAMERA_MODE": "udp"}, clear=True):
+            self.assertEqual(CameraSettings.from_env().topics["ROBOT"],
+                             "/camera_udp/robot_view/image_raw/compressed")
         with patch.dict(os.environ, {"CAMERA_MODE": "topic", "CAMERA_TOP_TOPIC": "/custom/jpeg"}, clear=True):
             topics = CameraSettings.from_env().topics
         self.assertEqual(topics["TOP"], "/custom/jpeg")

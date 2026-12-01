@@ -24,7 +24,7 @@ class CameraSettings:
 
     @classmethod
     def from_env(cls):
-        mode = os.getenv("CAMERA_MODE", "udp")
+        mode = os.getenv("CAMERA_MODE", "topic")
         if mode not in ("udp", "topic", "real"):
             raise ValueError("CAMERA_MODE must be udp, topic, or real")
         prefix = "/camera_udp" if mode == "udp" else "/camera"
