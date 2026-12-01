@@ -3,6 +3,7 @@
 브랜치와 PR 규칙은 **[CONTRIBUTING.md](../CONTRIBUTING.md)**, 메시지 설명은 [INTERFACES.md](INTERFACES.md) 에 있다.
 
 ## 시작하기: 이 순서로 파일을 본다
+0. **내 패키지 README**: 맡은 일, 교체할 파일, 혼자 시험하는 법, PR 확인 목록이 한 장에 있다 ([비전](../work_vision/README.md) · [로봇](../work_robot/README.md) · [조립 판단](../work_assembly/README.md) · [웹 화면](../work_ui/README.md)).
 1. **template**: 만들 함수의 이름·입력·결과를 본다. 새 파일을 만들 때 이것을 본뜬다.
 2. **연결 노드**: 내 함수가 언제 불리고 결과가 어떻게 쓰이는지 본다. **표시된 import 한 줄만** 바꾼다.
 3. **인터페이스**: 노드가 관제와 주고받는 메시지다. 변환은 연결 노드가 하므로 팀원 코드에서 직접 보내지 않아도 된다.
@@ -50,25 +51,7 @@ fake 는 모두 [fake_world.py](../work_fake/work_fake/fake_world.py) 에 있고
 (모든 동작을 확인하지는 못한다. 장비 시험은 따로 한다)
 
 ## 파트별 확인
-- **비전:** 응답이 8초 안에 와야 한다 (`control.yaml` service. UDP 는 영상을 기다리는 데만 최대 4초). 마스크는 입력 사진과 같은 크기의 bool 배열이다.
-  `grasp_offset_mm` 을 넣으면 pca 의 `grasp` 대신 **`handle_end` 에서 잰 거리**로 잡는다. 고정 동작으로 걸려면 어느 끝에서 재는지 로봇 담당과 맞춘다.
-  `heading_known=False` 인 공구는 집을 수는 있지만 걸 수 없다 (커터처럼 구분이 어려운 공구는 다른 방법 필요).
-- **로봇:** `stop()` 은 동작 중에 다른 스레드에서 불려도 바로 멈춰야 한다. 각 동작은 먼저 `check_abort()` 를 부른다.
-  `state()` 는 실제 정지·파지 상태와 **장비에서 읽은 순간의** `time.monotonic()` 을 준다. 저장해 둔 값이면 저장할 때의 시각을 준다. 모르면 `UNKNOWN`.
-  관제 연결이 끊기면 감시 스레드가 `stop()` 을 부른다. 실패하면 예외를 내야 다시 시도하고, 여러 번 불려도 괜찮아야 한다.
-  노드가 꺼질 때도 동작 중이면 `stop()` 을 부르지만 이때는 ROS 통신이 이미 끊겼을 수 있다. 이것만 믿지 않는다.
-  로봇만 시험할 때도 관제를 켜 둔다 (관제 신호가 없으면 goal 을 받지 않는다).
-  z 는 공구 윗면, posx 는 모두 같은 TCP 기준이다.
-  **후크·작업대·트레이 동작은 `tool` 을 받는다** (`tools.yaml` 의 그 공구 값 + `id`). 공구마다 고리와 잡는 점의 거리가 다르면 여기서 보정한다 (`loop_to_grasp_mm`).
-  `self_check()` 는 **움직이지 않고** 장비 연결·모드·에러 상태를 보고 `(problems, warnings)` 를 돌려준다. 시작 점검에서 불린다.
-  **`safety()` 는 펜던트 비상정지를 관제에 알리는 유일한 길이다.** `return dsr_safety(get_robot_state())` 처럼 `motion.py` 의 표를 쓴다 (5Hz, 막히지 않게).
-  `recover_safe_off()` 는 `SAFE_OFF` 일 때 `set_robot_control(3)`(CONTROL_RESET_SAFET_OFF)만 한다. 상태 확인은 노드가 한다 (1차 프로젝트 `safe_off_recovery.py` 와 같은 기준).
-  설정·좌표 검사에서 실패하면 움직이지 않은 것으로 알린다 (`motion_started=false`, 노드가 처리). 움직인 뒤의 실패는 관제가 멈춘다.
-- **조립 판단:** 사진은 실제 시연과 같은 손목 카메라·`view_assembly` 자세·해상도·조명으로 모은다 ([references/README.md](../work_assembly/references/README.md)).
-  알 수 없으면 추측하지 말고 `UNSURE`. API 오류(`LlmUnavailable`)는 잡지 말고 그대로 올린다.
-  프롬프트용 사진과 시험용 사진을 나누고, **미완성을 PASS 로 판단한 횟수**를 단계별로 센다. GPT 의 confidence 는 정확한 확률이 아니다.
-  사진 수를 정하면 걸리는 시간을 재서 `llm.yaml judge_timeout_s` 와 `control.yaml timeouts_s.judge` 를 맞춘다.
-  시연 중 판단한 사진은 `~/work_data/judge/` 에 쌓인다. `judgements.jsonl` 의 `truth` 를 채우면 실제 정확도와 새 시험 사진이 된다.
+- **비전·로봇·조립 판단:** 지킬 것·좌표 약속·혼자 시험하는 법·확인 목록은 각 패키지 README 에 있다 ([비전](../work_vision/README.md) · [로봇](../work_robot/README.md) · [조립 판단](../work_assembly/README.md)). 여기에 다시 적지 않는다 (두 곳에 적으면 한쪽만 고쳐져서 어긋난다).
 - **음성:** 해석·실행·되묻기는 관제가 한다. TTS 중에도 정지 말은 보내야 한다. `node.question` 이 있으면 wakeword 없이 답을 받는다.
   시작 점검 중(`CHECKING`)에도 정지 말은 바로 듣는다. 다른 명령은 관제가 "점검 중이에요" 하고 거절한다.
 - **DB:** `task_result` 에 `kind=PREFLIGHT`(시작 점검) 줄이 추가된다. 작업 통계를 낼 때는 이 줄을 빼고 센다.

@@ -1,0 +1,125 @@
+# work_vision — 비전
+
+카메라 3대(`top_view`, `side_view`, `robot_view`)로 **후크 상태, 공구 위치, 사진**을 관제에 준다.
+관제가 서비스로 부를 때만 일한다. 로봇을 움직이거나 다른 파트를 부르지 않는다 (손목 카메라 촬영 자세는 관제가 먼저 로봇을 보낸다).
+
+| 서비스 | 쓰는 곳 | 내가 채울 것 |
+|---|---|---|
+| `InspectBoard` → `HookState[]` | 후크에 공구가 있는지, 무슨 공구인지 (건네기 전·정리 뒤 확인) | 검출 모델, `board.yaml rois.side_view` |
+| `LocateTools` → `GraspTarget[]` + `tray_occupied` | 작업대 공구의 잡을 점·방향 (건네기, 정리) | 검출 모델, 축 계산, 보정값, `tools.yaml` 치수, 트레이 영역 |
+| `CaptureImage` → 사진 1장 | 조립 확인 사진 (GPT-4o 는 work_assembly 담당) | 없음 (이미 됨) |
+| `CheckVision` | 관제 시작 점검 (영상·depth·보정값·ROI) | 없음 (노드가 함) |
+
+## 내가 교체하는 파일 두 개
+`vision_node.py`(통신·프레임·좌표 변환·트레이 제외), `geometry.py`, `board.py`, `cameras.py`, `data.py` 는 그대로 두고, 아래 두 파일만 바꾼다.
+새 파일(예: `detector_yolo.py`, `pca_loop.py`)을 만들고 `vision_node.py` 의 표시된 import 두 줄을 바꾼다.
+```python
+from .detector_template import Detector      # <- 팀원 코드로 교체할 곳
+from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
+```
+
+### 1. 검출: `Detector(model_path, conf)` → `.ready`, `.run(bgr) -> [Detection]`
+- 노드가 켜질 때 **한 번만** 만든다. 모델은 GPU 에 계속 올려 두고 요청마다 추론만 한다. 첫 추론은 느리니 생성할 때 한 번 돌려 둔다.
+- `Detection(class_id, confidence, mask)` — `mask` 는 **입력 사진과 같은 크기(480×640)의 bool 배열.**
+- `class_id` 는 **`tools.yaml` 키**(`screwdriver`, `hammer`, `wrench`, `spanner`, `cutter`)와 같아야 한다. 고리는 **`loop`**.
+  모델 클래스 이름이 다르면 `class_map` 으로 바꾼다. 모르는 클래스는 노드가 버린다.
+- 서비스가 동시에 올 수 있으니 추론은 lock 으로 하나씩 (template 참고).
+- 공용 노트북 RTX 4060 8GB 에서 돌린다. `yolo26n-seg`/`s-seg` 급이면 충분하다 (`pip install -U ultralytics`).
+
+### 2. 축 계산: `analyze(mask, handle_end, loop_mask) -> AxisResult`
+- 입력: 공구 마스크, `tools.yaml handle_end`(`wide`/`narrow`, 폭 비교 보조 규칙), 그 공구에 붙은 고리 마스크(없으면 `None`).
+- 결과는 **전부 픽셀 (u, v)**: `axis`(손잡이 → 머리 단위벡터), `grasp`(잡을 점), `handle_end`(손잡이 끝), `head_point`(머리 쪽 점), `heading_known`.
+- **고리가 있는 쪽이 손잡이다.** 고리가 안 보이면 폭 비교로 정하고, 그래도 모르면 `heading_known=False`.
+  `False` 인 공구는 집어서 건넬 수는 있지만 **후크에 걸 수 없다** (관제가 손목 카메라로 다시 보거나 작업자에게 알린다).
+- 잡을 수 없는 마스크(너무 작음, 축이 안 나옴)는 `ValueError`. 그 공구만 빠지고 나머지는 응답된다.
+- base 좌표 변환은 하지 않는다. 노드가 `geometry.py` 로 한다.
+
+노드가 내 결과를 쓰는 순서 (`vision_node._find_targets`):
+```
+최신 프레임 (요청 이후) → ignore_roi(그리퍼) 제거 → Detector.run
+ → 공구마다: 트레이 안이면 tray_occupied 로 / 근처 loop 마스크 찾기 → analyze → 픽셀 → base 좌표 → GraspTarget
+```
+
+## 좌표 약속 (로봇 담당과 같이 지킨다)
+- **base 기준, mm, deg.** `GraspTarget.point_mm` = 잡을 점, **z 는 공구 윗면.**
+- `yaw_deg` = 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. 로봇은 **TCP +X 를 이 방향에 맞춰** 잡는다. 그래서 걸 때 고리가 항상 같은 쪽에 온다.
+- `tools.yaml grasp_offset_mm` 을 넣으면 `grasp` 대신 **손잡이 끝에서 그 거리**를 잡는다. **정리(걸기)를 하려면 꼭 채운다.**
+  비워 두면 마스크 길이의 비율로 잡아서 고리와 잡는 점의 거리가 매번 달라지고, 고정 동작으로 건 공구가 후크에서 어긋난다 (시작 점검이 WARN 으로 알려 준다). 값은 로봇 담당과 맞춘다.
+- 고정 카메라(`top_view`): 호모그래피(픽셀 → 작업대 XY) + `table_z_mm` + 공구 `thickness_mm`.
+- 손목 카메라(`robot_view`): 정렬된 depth(`align_depth: true`) + camera_info + 촬영 자세(`capture_posx` = MoveTo 의 `reached_posx`) + 핸드아이 `T_tcp_cam`.
+  핸드아이는 **로봇에 설정한 TCP 기준**이다. 플랜지 기준 결과는 `T_tcp_cam = inv(T_flange_tcp) @ T_flange_cam` 으로 바꿔 넣는다.
+- 좌표가 NaN 이거나 믿을 수 없으면 내보내지 않는다 (노드가 막는다).
+
+## 채울 설정
+| 파일 | 항목 | 내용 |
+|---|---|---|
+| `work_bringup/config/calib/top_view_homography.yaml` | `H` | 작업대 마커 4개 이상의 픽셀 ↔ 로봇으로 찍은 base XY, `cv2.findHomography` (`*.example.yaml` 참고) |
+| `work_bringup/config/calib/robot_view_hand_eye.yaml` | `T_tcp_cam` | `cv2.calibrateHandEye`, mm |
+| `cameras.yaml` | `top_view.table_z_mm`, `robot_view.depth_scale_m`, `ignore_roi` | 작업대 높이, cobot_camera 로그의 m/unit, 그리퍼 손가락 영역 |
+| `board.yaml` | `hooks.*.rois.side_view` | 후크별 픽셀 영역 `[x0, y0, x1, y1]` |
+| `board.yaml` | `tray_areas_mm` | 트레이 칸 base 영역, 칸마다 `id`(`tray`, `tray_2`). 트레이가 없으면 `[]`. **비어 있으면(null) 공구를 찾지 않는다** |
+| `tools.yaml` | `thickness_mm`, `grasp_offset_mm`, `handle_end` | 공구별 실측 (`tools.yaml` 은 로봇과 같이 쓴다. 맡은 값만 바꾼다) |
+
+캘리브레이션 파일을 추가하면 다시 빌드한다. 실제 IP 가 들어간 설정은 커밋하지 않는다.
+
+## 혼자 시험하기 (로봇 없이)
+**1. 사진으로 바로.** 저장한 사진에 내 코드만 돌려 본다 (ROS 없이).
+```python
+import cv2
+from work_vision.detector_yolo import Detector       # 내 파일
+from work_vision.pca_loop import analyze
+det = Detector('/path/best.pt', 0.5)
+img = cv2.imread('table.jpg')
+ds = det.run(img)
+loops = [d for d in ds if d.class_id == 'loop']
+for d in ds:
+    if d.class_id != 'loop':
+        print(d.class_id, d.confidence, analyze(d.mask, 'wide', loops[0].mask if loops else None))
+```
+
+**2. 실제 카메라로.** 비전만 실제, 로봇·조립 판단은 fake.
+```bash
+ros2 launch work_bringup system.launch.py vision:=true camera_mode:=topic tool_model:=/path/best.pt
+ros2 run work_control cli status                    # board_check / table_scan 점검 항목이 OK 인지
+ros2 service call /work/vision/locate_tools work_interfaces/srv/LocateTools "{job_id: t1, view_id: top_view}"
+ros2 service call /work/vision/inspect_board work_interfaces/srv/InspectBoard "{job_id: t2, view_id: side_view}"
+```
+- 카메라가 이 PC 에 꽂혀 있고 cobot_camera 를 따로 안 띄웠으면 `camera_mode:=real`, UDP 로 받으면 `camera_mode:=udp` (손목 depth 없음).
+- 손목 카메라 `LocateTools` 는 `has_capture_posx: true, capture_posx: [...]` 가 필요하다. fake 로봇이면 실제 자세를 펜던트에서 읽어 넣는다.
+- 나온 `point_mm` 을 자로 재거나 로봇으로 찍어서 맞는지 본다 (오차를 PR 에 적는다).
+- 관제 모니터(`gui:=true`, 기본)에 카메라 3대 화면이 나온다. "신호 없음" 이면 토픽·`ROS_DOMAIN_ID` 부터 본다.
+
+**3. 테스트.**
+```bash
+cd ~/cobot2_ws/src/work_project
+PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/test
+```
+
+## 지킬 것
+- 응답은 **8초 안에** (`control.yaml timeouts_s.service`). UDP 는 영상을 기다리는 데만 최대 4초.
+- **요청 이후에 찍힌 프레임만** 쓴다 (로봇이 움직이던 때 영상 금지). 노드의 `_frame()` 이 해 준다. 직접 구독해서 최신 프레임을 꺼내 쓰지 않는다.
+- 해상도는 학습과 같은 640×480. 구독 QoS 는 `CAMERA_QOS`(BEST_EFFORT).
+- **트레이 안의 공구는 잡을 대상이 아니다** (작업자가 쓰는 중). 노드가 빼 준다.
+- 같은 종류 공구는 하나라고 가정한다. 여러 개면 관제가 confidence 높은 것만 쓴다.
+- 실패는 이유와 함께: `NO_FRAME`, `NO_DEPTH`, `NO_CALIBRATION`, `VIEW_NOT_SUPPORTED` (노드가 코드를 붙인다).
+
+## PR 전에 확인할 것
+- [ ] 모델 클래스 이름이 `tools.yaml` 키 + `loop` 와 같다
+- [ ] `cli status` 에서 `board_check`, `table_scan` 이 OK (손목을 쓰면 `table_refine` 도)
+- [ ] 공구 5종을 작업대에 놓고 `LocateTools` 좌표 오차를 쟀다 (몇 mm 인지 PR 에 적는다)
+- [ ] 고리가 보일 때 `heading_known=true`, `yaw_deg` 가 손잡이 → 머리 방향이다 (공구를 180° 돌려서 확인)
+- [ ] 후크 6개를 채우고 비우며 `InspectBoard` 가 맞다. 애매하면 "차 있음 + 종류 모름" 으로 나온다
+- [ ] 트레이 안 공구가 targets 에서 빠지고 `tray_occupied` 에 나온다
+- [ ] 응답 시간이 8초보다 충분히 짧다 (첫 요청 포함)
+- [ ] 모델 파일(.pt)·사진·실제 IP 를 올리지 않았다 (모델은 공용 노트북 경로로 `tool_model:=` 에 준다)
+
+## 자주 생기는 문제
+| 증상 | 원인 / 해결 |
+|---|---|
+| `NOT_IMPLEMENTED tool_model not loaded` | `tool_model:=` 경로를 안 줬거나 파일이 없다 |
+| `NO_CALIBRATION` | 그 카메라의 `homography`+`table_z_mm` / `hand_eye`, `tray_areas_mm`, 후크 ROI, 공구 `thickness_mm` 중 빠진 것 (`reason` 에 적혀 있다) |
+| `NO_FRAME` | 영상이 안 온다. `ros2 topic hz /camera/top_view/image_raw`, 같은 `ROS_DOMAIN_ID`·RMW 인지, 카메라를 두 번 열지 않았는지 (`real` vs `topic`) |
+| `NO_DEPTH` | 손목 depth 가 없거나 color 와 시각이 다르다. `align_depth: true`, udp 모드는 depth 없음 |
+| 공구는 잡히는데 방향이 반대 | 고리 마스크가 공구와 안 겹친다(노드는 마스크를 조금 넓혀서 찾는다), 또는 `handle_end` 규칙이 그 공구에 안 맞는다 |
+| 그리퍼가 공구로 잡힘 | `cameras.yaml robot_view.ignore_roi` 를 그리퍼 최대 개방 기준으로 넓힌다 |
+| fake 모드에서 내 코드가 안 돈다 | `vision:=true` 를 안 줬다. 안 주면 fake 비전이 대신한다 |

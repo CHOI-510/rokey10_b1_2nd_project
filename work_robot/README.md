@@ -1,0 +1,112 @@
+# work_robot — 로봇 (M0609 + RG2)
+
+로봇을 **혼자 독점**하고, 관제가 보내는 동작 두 가지만 한다. 무엇을 언제 할지는 관제가 정하고, **어떻게 움직일지**는 여기서 정한다.
+
+| 관제가 보내는 것 | 하는 일 | 쓰는 곳 |
+|---|---|---|
+| `MoveTo(pose_name)` → `reached_posx` | `poses.yaml` 의 이름 붙인 자세로 이동 | 손목 카메라 촬영 자세 (`view_assembly`, `view_table`, `board_H0x`), 카메라 앞 비키기 (`home`) |
+| `PickPlace(tool, pick_from, place_to, target)` | 공구를 집어서 놓기 | 아래 3가지 조합 |
+| `RobotState` 발행 (5Hz) | 정지/동작, 파지, 안전 상태(펜던트 비상정지) | 관제가 시작·재개·다음 동작을 결정 |
+
+| PickPlace | pick_from → place_to | target | 순서 (노드가 부르는 `Motion` 함수) |
+|---|---|---|---|
+| 타공판 공구 건네기 | HOOK → TRAY | 없음 (후크 티칭 자세) | `approach_hook` → `grip` → `leave_hook` → `place_tray` → `release` → `retreat` |
+| 작업대 공구 건네기 | TABLE → TRAY | 필수 | `approach_table` → `grip` → `lift` → `place_tray` → `release` → `retreat` |
+| 작업대 공구 정리 | TABLE → HOOK | 필수, `heading_known=true` | `approach_table` → `grip` → `lift` → `hang` → `release` → `retreat` |
+
+## 내가 교체하는 파일 하나
+`robot_node.py`(Action 서버·검사·정지·관제 신호 감시)와 `motion.py`(함수 틀)는 그대로 두고, `dsr_motion_template.py` 를 본뜬 새 파일(예: `dsr_motion.py`)에
+`class DsrMotion(Motion)` 을 만들어 **`motion.py` 의 함수를 전부** 구현한다. 그다음 `robot_node.py` 의 import 한 줄을 바꾼다.
+```python
+from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 곳
+```
+참고 구현: 코어 프로젝트 `core_robot/real_fasten.py` (DSR), `robot_control/onrobot.py` (RG2).
+
+| 함수 | 할 일 | 주의 |
+|---|---|---|
+| `state()` | `(RobotMotion, RobotGrip, 읽은 시각)` | **5Hz, 막히면 안 된다.** 실제 장비에서 읽은 값 + 그 순간의 `time.monotonic()`. 모르면 `UNKNOWN` (그러면 관제가 동작을 안 보낸다) |
+| `safety()` | `return dsr_safety(get_robot_state())` | 펜던트 비상정지를 관제가 아는 **유일한 길**. 5Hz |
+| `stop()` | 즉시 정지 | **동작 중에 다른 스레드에서 불린다.** 동작과 별도 경로로 바로 멈춘다. 여러 번 불려도 괜찮게, 실패하면 예외 (노드가 0.5초마다 다시 부른다). 노드가 꺼질 때도 불리지만 그때는 ROS 통신이 끊겼을 수 있어 이것만 믿지 않는다 |
+| `move_to(posx)` / `current_posx()` | 이동 / 지금 자세 | posx `[x, y, z, a, b, c]` mm·deg, ZYZ, base, 설정한 TCP 기준 |
+| `grip(command_mm, force_n)` / `grip_width()` | RG2 닫기 / 실측 폭 | 노드가 `tools.yaml grip_width_mm ± grip_ok_tolerance_mm` 로 파지 성공을 본다 |
+| `approach_hook(hook, tool, target)` · `leave_hook(hook, tool)` | 후크 앞 → 잡을 자세 / 들어 올려 빼기 | `hook` = `board.yaml` 그 후크 (`default_grasp_posx`, `approach_dir`, `lift_mm`) |
+| `approach_table(target, tool)` · `lift()` | 작업대 공구 위 → 잡을 자세 / 들기 | `target` = 비전 `GraspTarget` (아래 좌표 약속) |
+| `place_tray(posx, tool)` · `hang(hook, tool, target)` | 트레이에 놓기 / 후크에 걸기 | `posx` = `poses.yaml` 트레이 칸 자세 |
+| `release()` · `retreat()` | 그리퍼 열기 / 빠지기 | |
+| `self_check()` | `(problems, warnings)` | **움직이지 않고** DSR 서비스·RG2 응답·모드·에러만 본다. 관제 시작 점검에서 불린다 |
+| `recover_safe_off()` | `set_robot_control(3)` | `SAFE_OFF` 일 때만 서보를 켠다. 움직이지 않는다 |
+
+- 각 동작 함수는 **시작할 때 `self.check_abort()`** 를 부른다 (STOP 뒤에 다음 동작이 시작되지 않게).
+- 실패는 `MotionError(단계, 설명, 에러코드)` 로 알린다. 노드가 `failed_stage` 와 함께 관제에 보낸다.
+- `tool` 은 `tools.yaml` 의 그 공구 항목 + `'id'`. 공구마다 다른 높이·고리 위치(`loop_to_grasp_mm`)는 여기서 보정한다.
+- `rclpy.init` / `spin`, Action 서버, 취소 처리는 노드에 이미 있다. 팀원 코드에서 만들지 않는다.
+
+## 노드가 이미 해 주는 것 (건드리지 않는다)
+- **움직이기 전 검사:** 자세·후크 티칭값이 있는지, 좌표가 숫자인지, `robot.yaml workspace_mm` 안인지, 그리퍼 값 범위, TABLE 에 target 이 있는지,
+  HOOK 걸기에 `heading_known` 인지. 여기서 실패하면 `motion_started=false` → 관제는 그 작업만 보류한다. **이동 경로는 검사하지 않는다.**
+- **관제 신호 감시:** 관제가 0.1초마다 heartbeat 를 보낸다. 동작 중에 **1초 끊기거나 관제가 다시 켜지면 스스로 `stop()`.** 관제 신호가 없으면 goal 을 받지 않는다.
+  → **로봇만 시험할 때도 관제를 켜 둔다.**
+- **안전 상태:** `safety()` 가 정상이 아니면 하던 동작을 끝내고(`ROBOT_SAFETY_STOP`) 새 goal 을 받지 않는다.
+- 한 번에 goal 하나만. 취소가 오면 `stop()` 을 바로 부르고, 멈춘 것을 확인한 뒤 goal 을 끝낸다.
+
+## 좌표 약속 (비전 담당과 같이 지킨다)
+- 모두 **base 기준, mm, deg, 두산 posx(ZYZ), 로봇에 설정한 같은 TCP 기준.** 비전의 핸드아이도 이 TCP 기준이다. TCP 설정을 바꾸면 비전 담당에게 알린다.
+- `GraspTarget.point_mm` = 잡을 점, **z 는 공구 윗면.** 접근 높이·TCP 오프셋·내려갈 깊이는 로봇이 정한다.
+- `yaw_deg` = 손잡이 → 머리 방향 (base +X 에서 반시계). **잡을 때 TCP +X 를 이 방향에 맞춘다.**
+  그러면 집은 뒤 고리는 항상 같은 쪽에 있으므로 **걸기는 고정 동작**이 된다.
+- `heading_known=false` 인 공구는 집어서 건넬 수는 있지만 걸지 않는다 (노드가 막는다).
+- 비전은 `tools.yaml grasp_offset_mm` 이 있으면 손잡이 끝에서 그 거리를 잡을 점으로 준다. 걸기 자세와 맞도록 비전 담당과 같이 정한다.
+
+## 채울 설정
+| 파일 | 항목 | 내용 |
+|---|---|---|
+| `poses.yaml` | `home`, `view_table`, `view_assembly`, `tray`, `tray_2`, `board_H01~06` | 티칭값. `home` 은 top_view·side_view 시야 밖. **`view_assembly` 는 조립 내내 머무는 자세**다 (공구를 건네고 나면 다시 돌아온다). 조립 구역이 다 보이고 작업자 손·동선과 겹치지 않게 잡는다. 바꾸면 조립 판단 정답 사진도 다시 찍어야 한다 (조립 담당에게 알린다) |
+| `board.yaml` | `hooks.*.default_grasp_posx`, `approach_dir`, `lift_mm` | 후크마다 기본 공구를 잡는 자세, 빼는 방향, 들어 올릴 높이 |
+| `tools.yaml` | `grip_command_mm`, `grip_width_mm`, `grip_force_n`, `loop_to_grasp_mm` | 보낼 폭(공구보다 좁게), 잡았을 때 실측 폭, 힘, 고리 → 잡는 점 거리. **null 이면 그 공구는 집지 않는다** |
+| `robot.yaml` | `workspace_mm`, `vel`/`acc`/`vel_slow`, `gripper.host` | 작업영역 (**없으면 움직이지 않음**), 속도, RG2 주소 (**실제 IP 는 커밋하지 않는다**) |
+
+## 혼자 시험하기
+**반드시 이 순서로.** 저속, 빈 그리퍼, 펜던트 비상정지를 손에 쥐고 시작한다.
+```bash
+ros2 launch work_bringup system.launch.py robot:=true        # 로봇만 실제, 비전·조립 판단은 fake. 관제도 같이 뜬다
+ros2 run work_control cli status                             # robot 점검 항목이 OK 인지 (state·safety·self_check·heartbeat 왕복)
+ros2 topic echo /work/robot/state                            # motion / grip / safety 가 실제 값인지 (UNKNOWN 이면 동작을 안 보낸다)
+ros2 action send_goal /work/robot/move_to work_interfaces/action/MoveTo "{job_id: t1, pose_name: home}" --feedback
+```
+1. `RobotState` 가 실제 상태를 보여 주는지 (펜던트로 움직여 보고, 그리퍼를 열고 닫아 본다).
+2. **동작 중 STOP**: 관제 모니터 STOP 버튼, `cli stop` → 바로 멈추는지.
+3. **동작 중 펜던트 비상정지**: 관제가 `STOPPED` 가 되는지 → 풀면 `SAFE_OFF` → `cli resume` 으로 서보만 켜지고 다시 점검하는지.
+4. **동작 중 관제 강제 종료** (관제 터미널 Ctrl-C 또는 `kill`): 로봇이 1초 안에 스스로 멈추는지.
+5. `MoveTo` 로 티칭한 자세를 하나씩.
+6. 후크 하나 + 공구 하나로 `cli request <공구>` (HOOK → TRAY). fake 비전이면 **PickPlace 는 보내지 않는다** (실제 비전과 같이 시험).
+7. 실제 비전과 같이: 공구 1개·후크 1개로 후크 → 트레이 → 작업자가 작업대에 놓음 → `cli tidy` 로 같은 후크.
+
+- `cli start` / `cli done` 도 `view_assembly` 로 **실제로 움직인다.**
+- 끄기 전에 STOP 을 누르고 멈춘 것을 확인한다. launch 를 Ctrl-C 로 끄면 로봇 노드도 같이 꺼져 스스로 멈추지 못할 수 있다.
+- **소프트웨어 STOP 은 물리 비상정지를 대신하지 않는다.**
+
+테스트:
+```bash
+cd ~/cobot2_ws/src/work_project
+PYTHONPATH=work_common:work_robot:$PYTHONPATH python3 -m pytest -q work_robot/test
+```
+
+## PR 전에 확인할 것
+- [ ] `state()`·`safety()` 가 실제 값이고 막히지 않는다 (5Hz)
+- [ ] 동작 중 STOP / 펜던트 비상정지 / 관제 강제 종료에서 모두 멈췄다 (위 2~4)
+- [ ] `self_check()` 가 움직이지 않고, DSR·RG2 가 꺼져 있으면 `problems` 를 준다
+- [ ] `poses.yaml`, 후크 `default_grasp_posx`, 공구 그리퍼 값, `workspace_mm` 을 채웠다 (못 채운 것을 PR 에 적는다)
+- [ ] HOOK → TRAY, TABLE → TRAY, TABLE → HOOK 를 각각 몇 번 해 봤는지, 실패한 단계(`failed_stage`)를 PR 에 적는다
+- [ ] `work_robot/test` 통과
+- [ ] 실제 IP(`gripper.host`, 로봇 주소)를 커밋하지 않았다
+
+## 자주 생기는 문제
+| 증상 | 원인 / 해결 |
+|---|---|
+| goal 이 거절됨 | 관제가 안 떠 있다(heartbeat 없음), 이미 다른 goal 실행 중, 또는 `safety` 가 정상이 아님 |
+| 관제가 동작을 안 보낸다 | `RobotState` 가 `UNKNOWN`·오래됨(1초)·`HOLDING`. `state()` 구현과 시각을 확인한다 |
+| `CHECK` 단계에서 실패 (`motion_started=false`) | 자세·후크 티칭값이 null, `workspace_mm` 없음 또는 범위 밖, 그리퍼 값 없음. `message` 에 무엇인지 적혀 있다 |
+| `GRASP` 에서 실패 | 닫힌 폭이 `grip_width_mm ± 6mm` 밖. 실측해서 다시 넣는다 |
+| 움직이다 혼자 멈춤 (`CONTROL_LOST`) | 관제 heartbeat 가 1초 끊겼다. 관제 PC 부하·네트워크, 다른 PC 면 같은 `ROS_DOMAIN_ID` 인지 |
+| 펜던트를 풀었는데 재개가 안 됨 | `SAFE_OFF` 상태에서 `cli resume` 해야 서보가 켜진다. 보호 정지(`SAFETY_STOP`)·`NOT_READY` 는 펜던트에서 먼저 해제 |
+| fake 모드에서 내 코드가 안 돈다 | `robot:=true` 를 안 줬다. 안 주면 fake 로봇이 대신한다 |
