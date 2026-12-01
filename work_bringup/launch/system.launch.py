@@ -26,6 +26,7 @@ ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설�
     'udp_port': ('5000', None, 'camera_mode:=udp 시작 포트 (top, side, robot 순서로 +0, +1, +2)'),
     'camera_config': ('default', None, 'camera_mode:=real 의 cobot_camera 설정 파일'),
     'tool_model': ('none', None, '공구 모델 (.pt)'),
+    'hang_model': ('none', None, '걸기 모델 (.pt): 손목 카메라용 ring(공구 고리)·pin(타공판 걸쇠)'),
     'scenario': ('normal', None, 'fake 시나리오'),
     'config_dir': ('default', None, '설정 폴더'),
     'db': ('true', BOOL, '결과 저장'),
@@ -39,9 +40,8 @@ ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설�
 WEB_TOPICS = ['/work/control_status', '/work/announce', '/work/event_log']
 WEB_SERVICES = ['/work/job_command', '/work/emergency_stop']
 # 웹 작업자 화면 카메라 (구독만). 압축 컬러 영상만 연다: raw 는 WebSocket 으로 보내기엔 너무 크고, depth 는 화면에 필요 없다.
-# 패턴으로 열어서 cameras.yaml 에 카메라를 더해도 고칠 필요가 없다.
-# camera_mode:=topic/real 은 cobot_camera 의 /camera/<view>/..., camera_mode:=udp 는 udp_camera 의 /camera_udp/<view>/...
-WEB_CAMERA_TOPICS = ['/camera/*/image_raw/compressed', '/camera_udp/*/image_raw/compressed']
+# 패턴으로 열어서 cameras.yaml 에 카메라를 더해도 고칠 필요가 없다 (cobot_camera 의 /camera/<view>/image_raw/compressed).
+WEB_CAMERA_TOPICS = ['/camera/*/image_raw/compressed']
 
 
 def read_args(given):
@@ -123,7 +123,7 @@ def build(a):
 
     out = camera_actions(a) + rosbridge_actions(a) + [node('work_control', 'control_node', base)]
     if a['vision']:
-        out.append(node('work_vision', 'vision_node', real, camera, {'tool_model': a['tool_model']}))
+        out.append(node('work_vision', 'vision_node', real, camera, {'tool_model': a['tool_model'], 'hang_model': a['hang_model']}))
     if a['robot']:
         out.append(node('work_robot', 'robot_node', real))
     if a['assembly']:
