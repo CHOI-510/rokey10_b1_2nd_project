@@ -11,6 +11,7 @@
   <exec_depend>work_common</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>   <!-- try_judge 가 png 를 jpeg 로 바꿀 때 -->
   <test_depend>python3-pytest</test_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

@@ -15,7 +15,7 @@ from work_common.camera_topics import camera_topics
 from work_common.node_base import WorkNode, spin_in_thread
 from sensor_msgs.msg import CompressedImage, Image
 from work_common.qos import CAMERA_QOS, EVENT_QOS, STATUS_QOS
-from work_common.ui_contract import STALE_S, STOP_FAILED, STOP_REPLY_S
+from work_common.ui_contract import DISCONNECTED, STALE_S, STOP_FAILED, STOP_REPLY_S
 from work_interfaces.msg import ControlStatus, LogEvent
 from work_interfaces.srv import EmergencyStop, JobCommand
 
@@ -25,7 +25,7 @@ CHECK_MARK = {'OK': '✓', 'WARN': '!', 'FAIL': '✗'}
 LEVEL_COLOR = {'INFO': '#444441', 'WARN': '#BA7517', 'ERROR': '#E24B4A'}
 VIEWS = [('top_view', '작업대 (top)'), ('robot_view', '손목 (robot)'), ('side_view', '타공판 (side)')]
 PREVIEW_W = 320                 # 미리보기 폭 (640 -> 320, 2배 축소)
-BUTTONS = [('조립 시작', 'START_ASSEMBLY'), ('다 했어', 'DONE'), ('다음 안내', 'NEXT_GUIDE'),
+BUTTONS = [('조립 시작', 'START_ASSEMBLY'), ('조립 그만', 'END_ASSEMBLY'), ('다 했어', 'DONE'), ('다음 안내', 'NEXT_GUIDE'),
            ('정리', 'TIDY'), ('대기 취소', 'CANCEL'), ('재개', 'RESUME'),
            ('네', 'YES'), ('아니요', 'NO'), ('점검', 'PREFLIGHT'), ('직접 확인 후 통과', 'CONFIRM_STEP')]
 
@@ -223,7 +223,7 @@ class AdminGui:
         if self.connected and now - self.last_status > STALE_S:      # 옛 상태를 지금 상태로 착각하지 않게
             self.connected = False
             self.state.config(text='연결 끊김', bg='#888780')
-            self.info.config(text='관제 상태가 오지 않습니다. 아래 내용은 옛날 값입니다.')
+            self.info.config(text=DISCONNECTED)
             for b in self.buttons.values():
                 b.state(['disabled'])                                # STOP 은 항상 누를 수 있다
 

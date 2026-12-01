@@ -105,7 +105,7 @@ def rosbridge_actions(a):
     globs = {k: ParameterValue(v, value_type=str) for k, v in rosbridge_globs().items()}
     return [Node(package='rosbridge_server', executable='rosbridge_websocket', name='rosbridge_websocket',
                  output='screen', parameters=[{'port': int(a['rosbridge_port']), **globs}]),
-            Node(package='rosapi', executable='rosapi_node', name='rosapi', output='screen', parameters=[globs])]    # 비우면 "전부 허용": 노드 파라미터는 못 바꾸게
+            Node(package='rosapi', executable='rosapi_node', name='rosapi', output='screen', parameters=[globs])]
 
 
 def build(a):

@@ -45,10 +45,10 @@ from .tasks.assembly import AssemblySession
 from .tasks.base import TaskContext, TaskEnd
 from .world import World
 
-RUNNERS = {
-    JobKind.FETCH: fetch.run,
-    JobKind.TIDY: tidy.run_tidy,
-    JobKind.STOW: tidy.run_stow,
+RUNNERS = {           # 조립 중에 공구를 건네거나 정리하면 끝나고 조립 촬영 자세로 돌아간다
+    JobKind.FETCH: assembly.returning_to_view(fetch.run),
+    JobKind.TIDY: assembly.returning_to_view(tidy.run_tidy),
+    JobKind.STOW: assembly.returning_to_view(tidy.run_stow),
     JobKind.INSPECT: assembly.run_inspect,
     JobKind.FASTEN: assembly.run_fasten,
 }
@@ -63,6 +63,8 @@ QUESTIONS = {
     Command.TIDY: '공구를 정리할까요?', Command.CANCEL: '{tool} 작업을 취소할까요?',
     Command.RESUME: '작업을 재개할까요?', Command.PREFLIGHT: '점검을 다시 할까요?',
 }
+
+END_QUESTION = '조립을 그만하시겠어요? 그만하시면 정리를 시작할게요.'
 
 # 로봇 컨트롤러 안전 상태가 바뀌었을 때 할 말 (펜던트 비상정지 등)
 SAFETY_SAY = {
@@ -237,6 +239,8 @@ class ControlNode(WorkNode):
             return self._cancel(res, req.item_id.strip())
         if cmd == Command.CONFIRM_STEP:
             return self._confirm_step(res, req)
+        if cmd == Command.END_ASSEMBLY:
+            return self._ask_end(res, req)
         return self._reply(res, False, JobReply.REJECTED, reason='unhandled')
 
     # ------------------------------------------------------------ 문장 명령
@@ -316,6 +320,8 @@ class ControlNode(WorkNode):
         if pending is None:
             return self._reply(res, False, JobReply.REJECTED, reason='nothing to confirm')
         if cmd == Command.YES:
+            if pending.request.command == Command.END_ASSEMBLY.value:
+                return self._end_assembly(res, pending.request.source)
             return self._on_command(pending.request, res)
         self.announce('알겠어요. 하지 않을게요.')
         self.publish_status()
@@ -357,6 +363,33 @@ class ControlNode(WorkNode):
         self.session = new             # 작업 스레드도 같은 lock 으로 작업을 꺼내므로 등록과 교체가 한 번에 보인다
         return self._submit(res, self._inspect_job(new, source),
                             '처음부터 다시 할게요. 상태 먼저 볼게요.' if old.active else '조립 시작할게요. 상태 먼저 볼게요.')
+
+    def _ask_end(self, res, req):
+        """조립 그만하기는 어디서 왔든(음성·버튼·CLI) 되묻는다. 답(YES)은 _answer 가 받는다."""
+        if not self.session.active:
+            self.announce('지금은 조립 중이 아니에요.')
+            return self._reply(res, False, JobReply.REJECTED, reason='no assembly session')
+        self.pending = Pending(END_QUESTION, req, self._confirm_state(),
+                               time.monotonic() + self.cfg.control['timeouts_s']['confirm'])
+        self.announce(END_QUESTION)
+        self.publish_status()
+        return self._reply(res, True, JobReply.DONE, reason='confirm')
+
+    def _end_assembly(self, res, source):
+        """조립 세션을 끝내고 정리를 등록한다. 세션의 대기 작업(검사, 자동 공구 전달)은 지운다.
+        작업자가 직접 요청한 공구 전달은 남긴다. 확인(INSPECT) 중이면 끝난 뒤에 다시 말하게 한다."""
+        s = self.session
+        if not s.active:
+            return self._reply(res, False, JobReply.REJECTED, reason='no assembly session')
+        cur, _ = self.sched.snapshot()
+        if cur and cur.kind == JobKind.INSPECT:
+            self.announce('지금 확인 중이에요. 끝나면 다시 말해 주세요.')
+            return self._reply(res, False, JobReply.REJECTED, reason='inspection running')
+        self.sched.take(lambda j: j.kind in (JobKind.INSPECT, JobKind.FASTEN) or j.payload.get('session') is s)
+        self.session = AssemblySession()
+        self.event(f'조립 종료 ({source}, {s.step_id(self.cfg.recipe)} 에서)', 'WARN', 'ASSEMBLY')
+        return self._submit(res, Job(JobKind.TIDY, 'after_assembly', source, {'round': 0}),
+                            '조립을 마칠게요. 공구 정리할게요.')
 
     def _cancel(self, res, word):
         """word 가 비면 전체 취소. 모르는 공구 이름이면 아무것도 취소하지 않는다."""
@@ -477,6 +510,7 @@ class ControlNode(WorkNode):
 
     def _resume(self, res):
         if not self.stopped:
+            self.announce('지금은 멈춘 상태가 아니에요.')
             return self._reply(res, False, JobReply.REJECTED, reason='not stopped')
         safety = self._safety_problem()
         if safety:                         # 펜던트에서 풀기 전에는 재개하지 않는다
@@ -671,7 +705,7 @@ class ControlNode(WorkNode):
         if not failed(self.preflight_items, 'assembly'):
             cmds.append(Command.START_ASSEMBLY)      # 세션 중이면 처음부터 다시
         if self.session.active:
-            cmds.append(Command.NEXT_GUIDE)
+            cmds += [Command.NEXT_GUIDE, Command.END_ASSEMBLY]
             if self.session.waiting:
                 cmds.append(Command.DONE)
             if self._can_confirm_step():

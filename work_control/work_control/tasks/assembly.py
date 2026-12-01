@@ -5,11 +5,14 @@ DONE -> INSPECT: 촬영 자세로 이동 -> 비전 사진 1장 -> work_assembly(
   PASS   : 다음 단계 안내 (마지막이면 종료)
   FAIL   : 고칠 점 안내, 같은 단계
   UNSURE : 다시 확인, 같은 단계 (촬영·API 실패도 같다. 다른 방법으로 대신 통과시키지 않는다)
-max_attempts 번 연속으로 통과하지 못하면 관제 화면에서 사람이 확인하고 넘길 수 있다 (CONFIRM_STEP)."""
+max_attempts 번 연속으로 통과하지 못하면 관제 화면에서 사람이 확인하고 넘길 수 있다 (CONFIRM_STEP).
+조립 중에는 로봇이 조립 촬영 자세(views.assembly)에서 지켜본다. 공구 건네기·정리를 하면 끝나고 그 자세로 돌아간다
+(control.yaml assembly.stay_in_view). END_ASSEMBLY(되묻고 네) 면 세션을 끝내고 정리한다 (control_node)."""
 from work_common.recipe import step_ids
 from work_common.types import JobKind, Outcome, Session, Verdict
 
 from ..scheduler import Job
+from .base import TaskEnd
 
 RETRY = '확인하지 못했어요. 다시 다 했어라고 말해 주세요.'
 
@@ -73,6 +76,35 @@ def advance(cfg, sched, announce, s):
         sched.submit(Job(JobKind.FASTEN, step['id'], 'system', {'session': s}))
     s.waiting = True
     return f'{done}_done'
+
+
+def back_to_view(ctx):
+    """조립 중이고 다음 작업이 없으면 조립 촬영 자세로 돌아간다. 다음 작업이 있으면 그것부터 (마지막 작업이 돌아간다)."""
+    if not ctx.cfg.control['assembly'].get('stay_in_view', True) or not ctx.node.session.active or ctx.aborted():
+        return
+    _, waiting = ctx.sched.snapshot()
+    if waiting:
+        return
+    try:
+        ctx.look('assembly')
+    except TaskEnd as e:
+        if e.pause:                    # 로봇 동작 문제는 그대로 멈춘다
+            raise
+        ctx.event(f'조립 촬영 자세로 돌아가지 못함: {e.reason}', 'WARN')
+
+
+def returning_to_view(run):
+    """작업(공구 건네기·정리)이 끝나면 성공이든 못 찾았든 조립 촬영 자세로 돌아간다. 로봇 문제(pause)면 움직이지 않는다."""
+    def wrapped(ctx):
+        try:
+            result = run(ctx)
+        except TaskEnd as e:
+            if not e.pause:
+                back_to_view(ctx)
+            raise
+        back_to_view(ctx)
+        return result
+    return wrapped
 
 
 def run_fasten(ctx):

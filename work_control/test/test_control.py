@@ -674,8 +674,9 @@ def test_config_warnings_name_what_to_fill(node):
     check.vision_origin = 'REAL'
     warn = check.config()
     assert warn.level == 'WARN' and 'thickness_mm' in warn.detail and not warn.required
+    assert 'grasp_offset_mm' in warn.detail                 # 잡는 위치가 일정해야 걸기가 맞는다
     for t in node.cfg.tools.values():
-        t['thickness_mm'] = 20
+        t['thickness_mm'], t['grasp_offset_mm'] = 20, 40
     assert check.config().level == 'OK'
 
 
@@ -833,3 +834,54 @@ def test_monitor_refuses_motion_when_safety_halted():
     msg.safety = 'NORMAL'
     m.update(msg)
     assert m.problem() == ''
+
+
+# ---------------- 조립 그만하기 / 조립 촬영 자세 유지
+def test_end_assembly_asks_then_tidies(node):
+    s = started(node)
+    node.sched.submit(Job(JobKind.FETCH, 'wrench', 'system', {'session': s}))     # 자동 공구 전달
+    node.sched.submit(Job(JobKind.FETCH, 'hammer', 'voice'))                        # 작업자가 직접 요청
+    assert 'END_ASSEMBLY' in node.allowed(node.state())
+    assert cmd(node, 'END_ASSEMBLY').accepted and node.session is s and s.active    # 바로 끝내지 않고 묻는다
+    assert node.said[-1] == cn.END_QUESTION and 'YES' in node.allowed(node.state())
+    assert cmd(node, 'YES').accepted and not node.session.active
+    _, q = node.sched.snapshot()
+    assert [(j.kind, j.item) for j in q] == [(JobKind.FETCH, 'hammer'), (JobKind.TIDY, 'after_assembly')]
+    assert 'END_ASSEMBLY' not in node.allowed(node.state())
+
+
+def test_end_assembly_no_keeps_session(node):
+    s = started(node)
+    assert cmd(node, 'END_ASSEMBLY').accepted and cmd(node, 'NO').accepted
+    assert node.session is s and s.active and not node.sched.snapshot()[1]
+
+
+def test_end_assembly_needs_session_and_waits_for_inspect(node):
+    assert not cmd(node, 'END_ASSEMBLY').accepted
+    s = started(node)
+    assert cmd(node, 'END_ASSEMBLY').accepted
+    node.sched.current = Job(JobKind.INSPECT, 'step1', 'test', {'session': s})
+    assert not cmd(node, 'YES').accepted and node.session is s
+
+
+def test_back_to_view_after_work_during_assembly(node):
+    ctx = TaskContext(node, Job(JobKind.FETCH, 'hammer'))
+    assembly.back_to_view(ctx)
+    assert node.io.poses == []                                   # 조립 중이 아니면 그대로
+    started(node)
+    node.sched.submit(Job(JobKind.FETCH, 'wrench'))
+    assembly.back_to_view(ctx)
+    assert node.io.poses == []                                   # 다음 작업이 있으면 그 뒤에
+    node.sched.take(lambda j: True)
+    run = assembly.returning_to_view(lambda c: hold('tool_not_found'))
+    with pytest.raises(TaskEnd):
+        run(ctx)
+    assert node.io.poses[-1] == 'view_assembly'                  # 못 찾아도 돌아간다
+
+
+def test_no_back_to_view_after_robot_problem(node):
+    started(node)
+    run = assembly.returning_to_view(lambda c: hold('grasp', pause=True))
+    with pytest.raises(TaskEnd):
+        run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
+    assert node.io.poses == []

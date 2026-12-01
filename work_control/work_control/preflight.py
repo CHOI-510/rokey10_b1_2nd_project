@@ -11,7 +11,8 @@ table_refine       -     손목 카메라 영상·depth·보정값 (없으면 �
 hook_refine        -     refine_with_wrist 를 켰을 때만
 assembly           -     조립 판단 서비스·자체 점검(API 키)·조립 사진 카메라. FAIL 이면 조립 시작을 막는다
 voice              -     문장 해석 서비스 (없으면 버튼·CLI 만)
-config             -     실제 로봇에 쓸 자세가 비어 있는지, 기본 후크가 없는 공구, 고정 카메라 좌표에 쓸 두께가 없는 공구
+config             -     실제 로봇에 쓸 자세가 비어 있는지, 기본 후크가 없는 공구, 고정 카메라 좌표에 쓸 두께가 없는 공구,
+                         잡는 위치(grasp_offset_mm)가 없는 공구
 필수 항목이 하나라도 FAIL 이면 READY 가 되지 않는다. 필수가 아닌 FAIL 은 그 기능만 못 쓴다."""
 from work_common import names
 from work_common.types import SAFETY_HALT, Level, Origin, RobotGrip, RobotMotion
@@ -173,6 +174,10 @@ class Preflight:
             thin = sorted(t for t, c in cfg.tools.items() if c.get('thickness_mm') is None)
             if thin:
                 warnings.append(f'thickness_mm 가 없어 {scan} 로 좌표를 못 구하는 공구: {", ".join(thin)}')
+        if self.vision_origin == Origin.REAL.value:
+            loose = sorted(t for t, c in cfg.tools.items() if c.get('grasp_offset_mm') is None)
+            if loose:                  # 마스크 길이 비율로 잡으면 고리와 잡는 점의 거리가 매번 달라져 걸기가 어긋난다
+                warnings.append(f'grasp_offset_mm 가 없어 잡는 위치가 일정하지 않은 공구(걸기 어긋남): {", ".join(loose)}')
         if not cfg.control['tidy'].get('any_hook'):
             homeless = sorted(set(cfg.tools) - {h.get('default_tool') for h in cfg.hooks.values()})
             if homeless:
