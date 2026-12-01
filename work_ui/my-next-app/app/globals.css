@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+:root {
+  --background: #edf0f4;
+  --foreground: #111827;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: Arial, "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --font-mono: Consolas, monospace;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  word-break: keep-all;
+}
+
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+button:focus-visible { outline: 3px solid #2563eb; outline-offset: 4px; }

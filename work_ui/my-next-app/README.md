@@ -1,0 +1,53 @@
+# COBOT 작업 대시보드
+
+Next.js App Router, React, Tailwind CSS로 구현한 반응형 작업 화면입니다.
+
+## 실행
+
+프로젝트 루트의 `.env.local`에 다음 값을 직접 설정합니다.
+
+```dotenv
+OPENAI_API_KEY=your_api_key_here
+```
+
+`NEXT_PUBLIC_` 접두사는 사용하지 않습니다. 키를 설정하거나 변경한 뒤 개발 서버를 재시작합니다.
+
+```bash
+npm run dev
+```
+
+대시보드(`/`)를 열면 자동으로 호출어 대기를 시작합니다. 최초 브라우저 마이크 권한을 허용해야 합니다. 브라우저가 자동 음성 연결을 제한하면 **마이크 연결**을 한 번 누릅니다. 마이크는 HTTPS 또는 localhost에서 사용하세요.
+
+## 음성 동작
+
+1. 버튼 없이 자동으로 호출어 대기 상태에 들어갑니다. 대기 상태에서 발화를 짧은 녹음 파일로 만들어 서버에 전송합니다.
+2. 서버는 `whisper-1`로 텍스트를 변환합니다. “하이 로키”, “hi rokey”를 감지하면 “듣는 중”이 됩니다. 같은 발화의 호출어 뒤 명령도 유지합니다.
+3. 이후 발화를 순서대로 누적합니다. 약 5초간 음성이 감지되지 않으면 마이크를 끄고 마지막 녹음의 변환을 기다립니다.
+4. 종료된 대화를 브라우저 `localStorage`에 저장한 뒤 자동으로 호출어 대기를 다시 시작합니다. **대기 중지**를 누르면 자동 대기를 끕니다. 수동 중지와 페이지 이동도 진행 중인 대화를 마무리합니다. 저장/API 오류가 나면 자동 재시작하지 않습니다.
+
+호출어 이전 텍스트는 기록하지 않지만, **호출어 감지를 위해 대기 중 발화도 OpenAI로 전송**합니다. API 사용 비용과 네트워크 지연이 발생할 수 있습니다. 녹음은 메모리에서 처리하며 이 앱은 음성 파일을 저장하지 않습니다. 호출어만 말한 경우에도 빈 대화 기록을 남깁니다. 네트워크 오류가 있으면 기록의 `reason`이 `error`이며 일부 내용이 누락될 수 있습니다.
+
+음성 구간은 브라우저 음량(RMS) 기준으로 감지하며, 특정 화자나 로봇을 향한 발화인지 판별하지 않습니다. 작업장 소음에 따라 `whisper-session.ts`의 `rms > 0.02` 기준을 조정하세요. 800ms 무음 또는 최대 8초마다 독립적으로 재생 가능한 녹음 파일을 만들어 순차 전송합니다. Whisper는 파일 변환 방식이므로 실시간 스트리밍 자막이 아닙니다.
+
+## 코드 구성
+
+- `app/components/voice-command.tsx`: 대시보드 음성 UI (데스크톱/모바일)
+- `app/lib/voice/use-voice-session.ts`: 대시보드에서 한 번 실행하는 공용 마이크 상태 관리
+- `app/lib/voice/whisper-session.ts`: 녹음, 음량 감지, 전송 순서, 무음 종료, 장치 해제
+- `app/api/voice/transcribe/route.ts`: 서버 전용 OpenAI Whisper 호출
+- `app/lib/voice/conversation.ts`: 호출어 판별과 대화 타입
+- `app/lib/voice/conversation-store.ts`: 기록 저장 경계. DB 연결 시 `saveConversation`과 `getConversations`를 서버 API 호출로 교체
+
+DB는 연결하지 않았습니다. 현재 저장 키는 `rokey.voice.conversations.v1`이며, 기록은 현재 브라우저에만 남습니다. 저장 실패 시 메모리에 기록을 유지하고 재시도 버튼을 표시합니다. API 라우트는 로컬 사용을 전제로 하며 외부 공개 전 인증과 사용량 제한을 추가해야 합니다.
+
+OpenAI 공식 문서상 `whisper-1`은 2027-02-26 종료 예정입니다. 현재 구현은 요청한 모델을 그대로 사용합니다.
+공식 API: https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create/
+
+## 검증
+
+Node.js 22.13 이상에서 외부 API/실제 마이크 없이 모의 녹음과 응답으로 테스트합니다.
+
+```bash
+node tests/voice.test.mjs
+npx tsc --noEmit
+```
