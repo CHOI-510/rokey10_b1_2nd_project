@@ -9,6 +9,12 @@ sequenceDiagram
   Note over C,A: 조립 시작 때도 같은 순서로 시작 상태(start)를 확인한다 (시작 점검에서 조립 판단이 FAIL 이면 조립 시작은 막힘)
   C->>W: "N단계예요. ..." (필요한 공구는 FETCH 로 전달)
   Note over W,C: WAIT_WORKER · 작업자 조립 중 (공구 요청 가능)
+  Note over C,R: 조립 내내 로봇은 view_assembly 에서 지켜본다
+  opt 조립 중 공구 요청
+    W->>C: "망치 줘" (REQUEST_TOOL)
+    C->>R: FETCH (타공판·작업대 → 트레이)
+    C->>R: MoveTo(view_assembly) 로 복귀 (다음 작업이 없을 때)
+  end
   W->>C: "다 했어" (DONE)
 
   rect rgb(230,241,251)
@@ -31,3 +37,10 @@ sequenceDiagram
   end
   Note over W,C: 3번 연속 통과하지 못하면 관제 모니터에서 사람이 확인하고 통과 (CONFIRM_STEP)
   Note over C,A: STOP 뒤에 도착한 판단은 버린다
+  opt 조립 그만하기 (END_ASSEMBLY · "조립 그만할래" · 버튼)
+    W->>C: "조립 그만할래"
+    C->>W: "조립을 그만하시겠어요? 그만하시면 정리를 시작할게요."
+    W->>C: 네 (YES)
+    C->>C: 조립 세션·대기 검사·자동 공구 전달 지움 (직접 요청한 공구는 유지)
+    C->>W: "조립을 마칠게요. 공구 정리할게요." → TIDY
+  end

@@ -18,7 +18,7 @@ digraph S {
   BUSY  -> BUSY  [label="작업 끝 → 다음 작업"];
   BUSY  -> READY [label="큐 비었음 · 조립 중 아님\n(조립 완료 포함)"];
   BUSY  -> WAIT  [label="큐 비었음 · 작업자 차례\n(단계 안내 · 검사 재시도)"];
-  WAIT  -> BUSY  [label="다 했어 (INSPECT)\n공구 요청 (FETCH) 등"];
+  WAIT  -> BUSY  [label="다 했어 (INSPECT)\n공구 요청 (FETCH) 등\n조립 그만 → 되묻고 네면 정리 (TIDY)"];
   BUSY  -> STOP  [label="STOP · 로봇 동작 실패", color="#A32D2D", fontcolor="#791F1F"];
   STOP  -> READY [label="RESUME", color="#A32D2D", fontcolor="#791F1F"];
   STOP  -> WAIT  [label="RESUME\n(작업자 차례였으면)", color="#A32D2D", fontcolor="#791F1F"];
