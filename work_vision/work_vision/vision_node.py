@@ -25,7 +25,7 @@ from .cameras import CameraHub, FrameError
 from .data import LOOP_CLASS
 from .detector_template import Detector      # <- 팀원 코드로 교체할 곳
 from .geometry import DepthGeometry, HomographyGeometry, MissingCalibration, areas_at, to_target
-from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
+from .pca_grasp import analyze            # <- 팀원 코드로 교체할 곳
 
 
 class VisionNode(WorkNode):
