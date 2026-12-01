@@ -46,10 +46,23 @@ def test_hook_state_and_serialization(dets, expected):
 
 
 # ---------------- 좌표
+# 기존 테스트 보존: class_id 전달 및 망치 형상 반영
+# def _tool():
+#     d = det('hammer', 200, 220, 200, 400)
+#     d.mask[190:230, 200:250] = True
+#     return d, analyze(d.mask, 'wide', None)
+
+def _hammer(x=110, y=120, scale=1):
+    """손잡이가 왼쪽인 합성 망치; 기본값은 기존 후크 ROI 내부."""
+    m = np.zeros((480, 640), bool)
+    m[y-6*scale:y+6*scale, x:x+80*scale] = True
+    m[y-14*scale:y+14*scale, x+65*scale:x+80*scale] = True
+    return Detection('hammer', 0.9, m)
+
+
 def _tool():
-    d = det('hammer', 200, 220, 200, 400)
-    d.mask[190:230, 200:250] = True
-    return d, analyze(d.mask, 'wide', None)
+    d = _hammer(x=200, y=210, scale=2)
+    return d, analyze(d.mask, 'narrow', None, class_id=d.class_id)
 
 
 def _locate(geo, d, ax, frame, tool):
@@ -78,6 +91,15 @@ def test_grasp_offset_from_handle_end():
         _locate(geo, d, ax, None, {'grasp_offset_mm': 9999, 'thickness_mm': 20})
     with pytest.raises(ValueError):
         _locate(geo, d, ax, None, {})                                  # 두께를 모르면 z 도 모른다
+
+
+
+def test_null_grasp_offset_preserves_pca_grasp():
+    d, ax = _tool()
+    geo = HomographyGeometry(np.eye(3), 10.0)
+    t = _locate(geo, d, ax, None, {'grasp_offset_mm': None, 'thickness_mm': 20})
+    np.testing.assert_allclose(t.point_mm[:2], ax.grasp)
+    assert t.point_mm[2] == 30.0
 
 
 # ---------------- 프레임
@@ -133,7 +155,8 @@ def vision():
         tool['thickness_mm'] = 20
     n.cfg.load('board')['tray_areas_mm'] = []
     n.cfg.hooks['H01']['rois'] = {v: ROI for v in n.cfg.cameras}
-    n.dets = [det('hammer', 110, 130, 110, 190)]
+    # n.dets = [det('hammer', 110, 130, 110, 190)]  # 기존 대칭 직사각형
+    n.dets = [_hammer()]
     n.tool_det = NS(ready=True, run=lambda bgr: [Detection(d.class_id, d.confidence, d.mask.copy()) for d in n.dets])
     flat = HomographyGeometry(np.eye(3), 10.0)
     n.geometry = {'top_view': flat, 'side_view': flat, 'robot_view': DepthGeometry(np.eye(4))}
@@ -191,7 +214,9 @@ def test_tools_in_tray_are_not_picked(vision, tray, seen):
 def test_connected_code_follows_contract():
     d = Detector('none', 0.5)
     assert d.ready is False and list(d.run(np.zeros((480, 640, 3), np.uint8))) == []
-    ax = analyze(_tool()[0].mask, 'wide', None)
+    # ax = analyze(_tool()[0].mask, 'wide', None)  # 기존 class_id 미전달
+    tool, _ = _tool()
+    ax = analyze(tool.mask, 'narrow', None, class_id=tool.class_id)
     assert isinstance(ax, AxisResult) and np.shape(ax.grasp) == np.shape(ax.handle_end) == np.shape(ax.head_point) == (2,)
 
 
