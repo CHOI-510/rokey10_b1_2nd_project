@@ -73,6 +73,13 @@ def test_camera_mode_reaches_vision_and_gui(launch_file):
     assert 'udp_camera' not in n and n['vision_node']['topic_format'] == 'compressed'
 
 
+def test_models_reach_vision(launch_file):
+    n = nodes(launch_file, vision='true')
+    assert n['vision_node']['tool_model'] == n['vision_node']['hang_model'] == 'none'     # 안 주면 none (노드는 뜸)
+    n = nodes(launch_file, vision='true', tool_model='/m/tool.pt', hang_model='/m/hang.pt')
+    assert n['vision_node']['tool_model'] == '/m/tool.pt' and n['vision_node']['hang_model'] == '/m/hang.pt'
+
+
 @pytest.mark.parametrize('given', [
     {'asembly': 'true'}, {'fake_robot': 'false'}, {'mode': 'Real2'}, {'vision': 'yes'}, {'camera_mode': 'usb'},
     {'topic_format': 'jpeg'}, {'udp_port': 'abc'}, {'udp_port': '65534'}, {'voice': 'auto'},
