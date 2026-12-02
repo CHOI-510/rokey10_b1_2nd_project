@@ -11,8 +11,7 @@ scenario 파라미터
   judge_slow        : 판단에 4초 걸림 (판단 중 STOP 시험)
   missing_tool      : 커터가 어디에도 없음
   grasp_fail        : 첫 PickPlace 가 GRASP 단계에서 실패
-  heading_unknown   : 작업대 커터의 위/아래를 모름 (정리 시 재측정 -> HOLD 시험)
-  heading_refined   : top_view 는 커터의 위/아래를 모르지만 robot_view 재측정은 성공
+  heading_unknown   : 작업대 커터의 위/아래를 몰라 비전이 결과에서 뺌 (정리하지 않고 작업대에 남는지)
   slow              : 로봇 동작이 느림 (끼어들기 시험용)
   hold_after_grasp  : 첫 PickPlace 가 공구를 쥔 채 TRANSFER 에서 실패 (5초 뒤 사람이 빼냈다고 가정)
   no_frame          : step1 사진 촬영이 한 번 NO_FRAME 으로 실패 (DONE 재시도 시험)
@@ -89,7 +88,7 @@ class FakeWorld(WorkNode):
         if self.scenario == 'missing_tool':
             self._remove_from_hooks('cutter')
             self.table.pop('cutter', None)
-        if self.scenario in ('heading_unknown', 'heading_refined'):
+        if self.scenario == 'heading_unknown':
             self._remove_from_hooks('cutter')
             self.table['cutter'] = (350.0, 120.0)
         if self.scenario == 'trays_full':
@@ -191,11 +190,13 @@ class FakeWorld(WorkNode):
         """MoveTo('board') 로 간 공구 앞이 이 후크인지 (y 가 50 mm 안)"""
         return self.look_point is not None and abs(self._hook_point(hook)[1] - self.look_point[1]) < 50.0
 
-    def _target(self, tool, xy, view):
-        unsure = tool == 'cutter' and (self.scenario == 'heading_unknown' or (
-            self.scenario == 'heading_refined' and not self.cfg.is_wrist(view)))
+    def _target(self, tool, xy):
         return GraspTarget(class_id=tool, point_mm=[xy[0], xy[1], 15.0],
-                           yaw_deg=float(random.uniform(0, 359)), heading_known=not unsure, confidence=0.95)
+                           yaw_deg=float(random.uniform(0, 359)), heading_known=True, confidence=0.95)
+
+    def _heading_unsure(self, tool):
+        """실제 비전(pca_grasp)은 손잡이 쪽을 못 정하면 그 공구를 결과에서 뺀다"""
+        return tool == 'cutter' and self.scenario == 'heading_unknown'
 
     # ---------------- vision
     def inspect_board(self, req, res):
@@ -233,8 +234,8 @@ class FakeWorld(WorkNode):
             items = dict(self.table)
             res.tray_occupied = sorted(slot for slot, tool in self.tray.items() if tool)
         want = set(req.class_filter)
-        res.targets = [self._target(t, xy, req.view_id) for t, xy in items.items()
-                       if not want or t in want]
+        res.targets = [self._target(t, xy) for t, xy in items.items()
+                       if (not want or t in want) and not self._heading_unsure(t)]
         res.success, res.error_code = True, int(ErrorCode.OK)
         return self._stamp(res)
 
@@ -248,7 +249,8 @@ class FakeWorld(WorkNode):
             res.success, res.error_code = False, int(ErrorCode.HANG_NOT_SEEN)
             res.reason = 'fake: ring 0개, pin 1개' if seen else f'fake: {req.hook_id} 걸기 자세에서 쥔 공구가 없음'
             return self._stamp(res)
-        res.ring_mm, res.pin_mm, res.confidence = [300.0, 448.0, 395.0], [302.0, 450.0, 400.0], 0.9
+        pin = [float(v) for v in self._hook_point(req.hook_id)]        # 화면 가운데 걸쇠 = 그 후크
+        res.ring_mm, res.pin_mm, res.confidence = [pin[0] - 2.0, pin[1] - 2.0, pin[2] - 5.0], pin, 0.9
         res.success, res.error_code = True, int(ErrorCode.OK)
         return self._stamp(res)
 

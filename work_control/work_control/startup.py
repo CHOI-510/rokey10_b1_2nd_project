@@ -2,7 +2,7 @@
 """시작할 때 설정을 검사한다. 잘못된 카메라·자세·단계 설정을 시연 중이 아니라 바로 알 수 있게."""
 from work_common.recipe import step_ids
 
-PROCESSES = ('board_check', 'table_scan', 'table_refine', 'hook_refine', 'hang_check', 'assembly')
+PROCESSES = ('board_check', 'table_scan', 'hook_refine', 'hang_check', 'assembly')
 # hang_check 는 pose 를 쓰지 않는다: 로봇이 공구를 쥔 채 후크 좌표(비전) + robot.yaml hang_view 로 계산한 자세로 간다
 BOARD_POSE = 'board'      # hook_refine 전용: 타공판 공구 앞. 로봇이 side_view 좌표 + robot.yaml board 로 계산 (MoveTo point_mm)
 

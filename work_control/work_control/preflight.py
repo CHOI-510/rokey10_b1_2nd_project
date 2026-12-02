@@ -3,11 +3,11 @@
 관제가 켜질 때, 사람이 PREFLIGHT 를 누를 때, 점검 실패로 멈춘 뒤 RESUME 할 때 실행한다.
 
 항목                필수   확인하는 것
-robot              O     로봇 Action 서버, 이 관제 시작 뒤 측정한 RobotState(STOPPED + EMPTY, 안전 상태 정상),
+robot              O     로봇 Action 서버, 이 관제 시작 뒤 측정한 RobotState(STOPPED + EMPTY, 안전 상태 정상.
+                         실제 로봇은 안전 상태를 못 읽어도(UNKNOWN) FAIL),
                          로봇이 이 관제의 heartbeat 를 듣는지(control_id 왕복), 끝나지 않은 goal, 로봇 자체 점검
 board_check        O     후크 확인 카메라 영상, 공구 모델, 후크 ROI
 table_scan         O     작업대 카메라 영상, 공구 모델, 좌표 보정값, 트레이 영역
-table_refine       -     손목 카메라 영상·depth·보정값 (없으면 방향 모르는 공구를 정리하지 못함)
 hook_refine        -     손목 카메라 영상·depth·보정값 (없으면 타공판에서 꺼내지 못함)
 hang_check         -     손목 카메라 영상·depth·보정값, 걸기 모델(ring·pin) (없으면 정리(걸기)를 못 함)
 assembly           -     조립 판단 서비스·자체 점검(API 키)·조립 사진 카메라. FAIL 이면 조립 시작을 막는다
@@ -20,6 +20,7 @@ from work_interfaces.msg import PreflightItem
 from work_interfaces.srv import CheckVision, SelfCheck
 
 from .clients import CallError
+from .robot_monitor import unknown_safety
 from .startup import BOARD_POSE
 
 REQUIRED = ('robot', 'board_check', 'table_scan')
@@ -61,6 +62,14 @@ class Preflight:
         except CallError as e:
             return None, f'{name} 응답 없음 ({e.code.name})'
 
+    @staticmethod
+    def _reported(res, part):
+        """자체 점검 응답의 문제 목록. success=False 인데 목록이 비었으면(점검 코드 예외 등) 그것도 문제다."""
+        problems = list(res.problems)
+        if not res.success and not problems:
+            problems.append(f'{part} 자체 점검 실패 (이유 없음: 그 노드 로그 확인)')
+        return problems
+
     def run(self):
         robot = self.robot()
         items = [robot, *self.vision(), self.voice(), self.config()]
@@ -86,6 +95,8 @@ class Preflight:
                 problems.append(f'그리퍼가 비어 있지 않음 ({msg.grip})')
             if msg.safety in SAFETY_HALT:
                 problems.append(f'로봇 {msg.safety} ({msg.safety_detail}) - 펜던트에서 확인')
+            elif unknown_safety(msg):
+                problems.append(f'로봇 안전 상태를 읽지 못함 ({msg.safety or "비어 있음"}: DsrMotion.safety 확인)')
             if msg.control_id != node.control_id:
                 problems.append('로봇이 이 관제의 신호를 듣지 못함 (heartbeat 왕복 실패)')
             if node.mode == 'real' and msg.origin != Origin.REAL.value:
@@ -94,14 +105,14 @@ class Preflight:
         if res is None:
             problems.append(why)
         else:
-            problems += list(res.problems)
+            problems += self._reported(res, '로봇')
             warnings += list(res.warnings)
         return item('robot', problems, warnings, required=True)
 
     # ---------------------------------------------------------------- 카메라·비전
     def vision(self):
         views = self.cfg.control['views']
-        processes = ['board_check', 'table_scan', 'table_refine', 'hook_refine', 'hang_check']
+        processes = ['board_check', 'table_scan', 'hook_refine', 'hang_check']
         cams = sorted({views[p]['view'] for p in processes} | {views['assembly']['view']})
         res, why = self._call(names.CHECK_VISION, CheckVision.Request(view_ids=cams))
         self.vision_origin = res.origin if res is not None else ''
@@ -113,6 +124,8 @@ class Preflight:
             v = checks.get(view)
             if res is None:
                 problems.append(why)
+            elif not res.success:
+                problems.append(f'비전 자체 점검 실패 ({res.reason or res.error_code})')
             elif v is None or not v.frame_ok:
                 problems.append(f'{view} 영상 없음 {v.detail if v else ""}'.strip())
             else:
@@ -147,7 +160,7 @@ class Preflight:
         if res is None:
             problems.append(why)
         else:
-            problems += list(res.problems)
+            problems += self._reported(res, '조립 판단')
             warnings += list(res.warnings)
             if self.node.mode == 'real' and res.origin != Origin.REAL.value:
                 problems.append(f'real 모드인데 조립 판단이 {res.origin}')

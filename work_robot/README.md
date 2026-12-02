@@ -4,7 +4,7 @@
 
 | 관제가 보내는 것 | 하는 일 | 쓰는 곳 |
 |---|---|---|
-| `MoveTo(pose_name)` → `reached_posx` | `poses.yaml` 의 이름 붙인 자세로 이동. `'board'` + `point_mm` 이면 그 후크 앞 depth 측정 위치(y, z = 후크 위치, x = `board.view_x_mm`, 방향 `board.abc_deg`)를 노드가 계산 | 손목 카메라 촬영 자세 (`view_assembly`, `view_table`, 타공판 공구 앞), 카메라 앞 비키기 (`home`) |
+| `MoveTo(pose_name)` → `reached_posx` | `poses.yaml` 의 이름 붙인 자세로 이동. `'board'` + `point_mm` 이면 그 후크 앞 depth 측정 위치(y, z = 후크 위치, x = `board.view_x_mm`, 방향 `board.abc_deg`)를 노드가 계산 | 손목 카메라 촬영 자세 (`view_assembly`, 타공판 공구 앞), 카메라 앞 비키기 (`home`) |
 | `PickPlace(tool, pick_from, place_to, target, ring/pin)` | 공구를 집어서 놓기 | 아래 4가지 조합 |
 | `RobotState` 발행 (5Hz) | 정지/동작, 파지, 안전 상태(펜던트 비상정지) | 관제가 시작·재개·다음 동작을 결정 |
 
@@ -67,7 +67,7 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 ## 채울 설정
 | 파일 | 항목 | 내용 |
 |---|---|---|
-| `poses.yaml` | `home`, `view_table`, `view_assembly`, `tray` | 티칭값 (후크 앞 자세는 티칭하지 않는다). `home` 은 top_view·side_view 시야 밖. **`view_assembly` 는 조립 내내 머무는 자세**다 (공구를 건네고 나면 다시 돌아온다). 조립 구역이 다 보이고 작업자 손·동선과 겹치지 않게 잡는다. 바꾸면 조립 판단 정답 사진도 다시 찍어야 한다 (조립 담당에게 알린다) |
+| `poses.yaml` | `home`, `view_assembly`, `tray` | 티칭값 (후크 앞 자세는 티칭하지 않는다). `home` 은 top_view·side_view 시야 밖. **`view_assembly` 는 조립 내내 머무는 자세**다 (공구를 건네고 나면 다시 돌아온다). 조립 구역이 다 보이고 작업자 손·동선과 겹치지 않게 잡는다. 바꾸면 조립 판단 정답 사진도 다시 찍어야 한다 (조립 담당에게 알린다) |
 | `robot.yaml` | `grip.<공구>.width_mm`, `open_mm`, `command_mm`, `force_n` | 공구 폭(실측), 다가가기 전 벌리는 폭(폭 + 20), 보낼 폭(공구보다 좁게), 힘. **null 이면 그 공구는 집지 않는다** |
 | `robot.yaml` | `board.view_x_mm`, `board.abc_deg`, `board.approach_mm`, `board.lift_mm`, `hang_view.offset_mm`, `hang_view.abc_deg` | 타공판: 손목 depth 측정 위치 x(450)·방향, 잡으러 들어가는 거리, 들어 올릴 높이 / 걸기 촬영 자세(후크 위치 기준) |
 | `robot.yaml` | `workspace_mm`, `vel`/`acc`, `gripper.host`·`port` | 작업영역 (**없으면 움직이지 않음**), 속도, RG2 툴체인저 Modbus TCP 주소 (기본 `192.168.1.1:502`) |

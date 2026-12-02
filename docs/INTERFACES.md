@@ -42,10 +42,9 @@
 
 | 항목 | 필수 | 확인하는 것 |
 |---|---|---|
-| `robot` | O | 로봇 Action 서버, 관제 시작 뒤 측정한 RobotState 가 `STOPPED`+`EMPTY`+`safety` 정상, **로봇이 이 관제의 heartbeat 를 듣는지**(`RobotState.control_id` 왕복), 끝나지 않은 goal, 로봇 자체 점검(`/work/robot/check`) |
+| `robot` | O | 로봇 Action 서버, 관제 시작 뒤 측정한 RobotState 가 `STOPPED`+`EMPTY`+`safety` 정상, **로봇이 이 관제의 heartbeat 를 듣는지**(`RobotState.control_id` 왕복), 끝나지 않은 goal, 로봇 자체 점검(`/work/robot/check`, `success=false` 면 이유가 비어도 FAIL). **실제 로봇은 `safety` 를 못 읽으면(`UNKNOWN`·빈 값) FAIL**, 새 동작도 시작하지 않는다 |
 | `board_check` | O | 후크 확인 카메라 영상, 공구 모델, 후크 영역(`hook_rois`) |
 | `table_scan` | O | 작업대 카메라 영상, 공구 모델, 좌표 보정값, 트레이 영역 |
-| `table_refine` | - | 손목 카메라 영상·depth·보정값. 없으면 그 과정만 못 씀 (WARN) |
 | `hook_refine` | - | 손목 카메라 영상·depth·보정값. 없으면 타공판에서 꺼내지 못함 (WARN. 꺼내기 전에 알리고 HOLD) |
 | `hang_check` | - | 손목 카메라 영상·depth·보정값, 걸기 모델(`ring`·`pin`). 없으면 정리(걸기)를 못 함 (WARN) |
 | `assembly` | - | 조립 판단 자체 점검(API 키, 정답 사진), 조립 사진 카메라. FAIL 이면 `START_ASSEMBLY` 만 막힌다 |
@@ -182,7 +181,7 @@
 
 ## 좌표
 - 로봇 base 기준, 길이 mm, 각도 deg. 자세는 두산 posx `[x, y, z, a, b, c]` (ZYZ). 변환은 `work_common/geometry.py` 만 쓴다.
-- `yaw_deg`: 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. `heading_known=false` 면 집을 수는 있지만 걸 수 없다.
+- `yaw_deg`: 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. `heading_known=false` 면 집을 수는 있지만 걸 수 없다. 지금 비전(`pca_grasp`)은 손잡이 쪽을 못 정하면 그 공구를 결과에서 빼므로 작업대(`table_scan`) 결과는 항상 `true` 다 (뺀 공구는 정리하지 않고 작업대에 남는다. 자주 생기면 그때 예외 처리를 더한다).
 - **TCP +X = 손잡이 → 머리.** 그래서 집은 뒤 고리는 항상 같은 쪽이고, 걸기는 고정 동작이다.
 - **`point_mm` 의 z:** 손목 카메라는 depth 로 잰 공구 표면, 고정 카메라(top_view)는 작업대 윗면(`table_z_mm`). 잡는 높이는 로봇이 정한다.
 - **posx·`capture_posx`·핸드아이는 모두 로봇에 설정한 같은 TCP 기준이다.** 플랜지 기준 핸드아이는 `T_tcp_cam = inv(T_flange_tcp) @ T_flange_cam` 으로 바꿔서 넣는다.
@@ -199,7 +198,6 @@
 |---|---|---|
 | `board_check` | 후크 점유·공구 종류 | `side_view` (`home`) |
 | `table_scan` | 작업대 공구 찾기 | `top_view` (`home`) |
-| `table_refine` | 공구 방향을 모를 때 다시 보기 | `robot_view` (`view_table`) |
 | `hook_refine` | 타공판에서 꺼내기 전 잡을 점 (depth) | `robot_view` (`board`: 로봇이 후크 위치 + `robot.yaml board.view_x_mm` 로 계산) |
 | `hang_check` | 걸기 직전 고리·걸쇠 (`LocateHang`) | `robot_view` (자세는 로봇이 후크 좌표 + `robot.yaml hang_view` 로 계산) |
 | `assembly` | 조립 확인 사진 | `robot_view` (`view_assembly`) |

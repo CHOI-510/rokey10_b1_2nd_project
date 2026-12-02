@@ -5,13 +5,18 @@ import threading
 import time
 
 from work_common.stamps import to_ns
-from work_common.types import SAFETY_HALT, RobotGrip, RobotMotion
+from work_common.types import SAFETY_HALT, Origin, RobotGrip, RobotMotion, RobotSafety
 
 FUTURE_NS = 200_000_000            # 이보다 미래의 stamp 는 시계가 안 맞는 것으로 본다
 
 
 def stamp_ns(msg):
     return to_ns(msg.stamp)
+
+
+def unknown_safety(msg):
+    """실제 로봇인데 안전 상태(비상정지 등)를 모른다 -> 움직이면 안 된다. fake 는 Motion.safety 가 없어도 된다."""
+    return msg.origin == Origin.REAL.value and msg.safety != RobotSafety.NORMAL.value
 
 
 class RobotMonitor:
@@ -67,6 +72,8 @@ class RobotMonitor:
             return f'그리퍼가 빈 상태가 아니에요 ({m.grip})'
         if m.safety in SAFETY_HALT:
             return f'로봇이 {m.safety} 상태예요 ({m.safety_detail})'
+        if unknown_safety(m):
+            return f'실제 로봇의 안전 상태를 읽지 못했어요 ({m.safety or "비어 있음"})'
         return ''
 
     def unsafe(self):

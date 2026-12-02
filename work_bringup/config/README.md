@@ -10,7 +10,7 @@
 | 파일 | 담당 | 들어 있는 것 |
 |---|---|---|
 | `robot.yaml` | 로봇 | 연결·속도, 그리퍼, 작업영역, 공구별 그리퍼 값(`grip`), 꺼내기 거리(`board`), 걸기 촬영 자세(`hang_view`) |
-| `poses.yaml` | 로봇 | 고정 자세 4개 (`home`, `view_table`, `view_assembly`, `tray`) |
+| `poses.yaml` | 로봇 | 고정 자세 3개 (`home`, `view_assembly`, `tray`) |
 | `calib/robot_view_hand_eye.yaml` | 로봇 (읽는 쪽은 비전) | 손목 카메라 핸드-아이 |
 | `cameras.yaml` | 비전 | 카메라 토픽·보정, 후크 영역, 트레이 칸 크기, 비전 전용 공구 값 |
 | `calib/top_view_homography.yaml` | 비전 | top_view 보정 |
@@ -33,7 +33,6 @@
 | `robot.yaml hang_view.abc_deg` | ⚠️ | 그 자세의 방향 (ZYZ). 처음 값 `[0, 90, 0]` (그리퍼가 판(+x)을 향함). 저속으로 확인하고 고리·걸쇠가 한 화면에 들어오게 조정 | 〃 |
 | `poses.yaml home` | ⬜ | top_view·side_view 시야 밖 자세 | 후크 확인·작업대 찾기 전에 못 비켜서 그 작업이 멈춤 |
 | `poses.yaml view_assembly` | ⬜ | 조립 확인 손목 카메라 자세 (조립 중 머무는 자리) | 조립 판단 안 됨 |
-| `poses.yaml view_table` | ⬜ | top_view 가 공구 위/아래를 모를 때 다시 보는 자세 | 방향 모르는 공구는 정리 안 함 |
 | `robot.yaml grip.<공구>.command_mm` | ⚠️ | 잡을 때 보내는 폭 = 폭 − 10. 실제로 잡아 보고 조정 | — |
 | `calib/robot_view_hand_eye.yaml` | ⚠️ | 통합 후 비전 좌표와 티칭 자세를 2~3곳 비교 | — |
 
@@ -133,7 +132,8 @@
 | `tools.yaml thickness_mm` | 없음. 잡는 부분 폭은 `robot.yaml grip.<공구>.width_mm`, 꺼낼 때 깊이는 손목 RealSense depth, top_view z 는 작업대 윗면 |
 | `tools.yaml handle_end`, `grasp_offset_mm` | `cameras.yaml tools.<공구>.handle_end`, `grasp_offset_mm` |
 | `control.yaml vision.min_confidence` (비전 검출용) | `cameras.yaml min_confidence` (관제 기준은 `control.yaml` 에 그대로) |
-| `control.yaml fetch.refine_with_wrist`, `views.hook_refine` | 없음. 꺼낼 때는 항상 side_view 좌표 |
+| `control.yaml fetch.refine_with_wrist` | 없음. 꺼낼 때는 항상 `views.hook_refine`(손목 depth)으로 잡을 점을 잰다 |
+| `control.yaml views.table_refine`, `poses.yaml view_table` | 없음. 위/아래를 모르는 공구는 비전이 결과에서 빼고, 정리하지 않는다 (자주 생기면 예외 처리 추가) |
 | `poses.yaml tray_2` | 없음. 칸을 늘리면 `fetch.trays` 와 자세 추가 |
 | `tools.yaml spanner` | 없음. 공구 모델이 4종. 음성 '스패너' 는 `wrench` |
 
