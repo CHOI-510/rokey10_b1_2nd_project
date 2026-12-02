@@ -43,8 +43,8 @@
 | 항목 | 필수 | 확인하는 것 |
 |---|---|---|
 | `robot` | O | 로봇 Action 서버, 관제 시작 뒤 측정한 RobotState 가 `STOPPED`+`EMPTY`+`safety` 정상, **로봇이 이 관제의 heartbeat 를 듣는지**(`RobotState.control_id` 왕복), 끝나지 않은 goal, 로봇 자체 점검(`/work/robot/check`, `success=false` 면 이유가 비어도 FAIL). **실제 로봇은 `safety` 를 못 읽으면(`UNKNOWN`·빈 값) FAIL**, 새 동작도 시작하지 않는다 |
-| `board_check` | O | 후크 확인 카메라 영상, 공구 모델, 후크 영역(`hook_rois`) |
-| `table_scan` | O | 작업대 카메라 영상, 공구 모델, 좌표 보정값, 트레이 영역 |
+| `board_check` | O | 후크 확인 카메라 영상, 공구 모델, 후크 영역(`hook_rois`). `board.yaml` 후크 **전부**에 영역이 있어야 한다 (빠진 후크 이름을 알려 줌) |
+| `table_scan` | O | 작업대 카메라 영상, 공구 모델, 좌표 보정값, 트레이 영역(하나 이상. 놓는 자세가 비어 있으면 FAIL) |
 | `hook_refine` | - | 손목 카메라 영상·depth·보정값. 없으면 타공판에서 꺼내지 못함 (WARN. 꺼내기 전에 알리고 HOLD) |
 | `hang_check` | - | 손목 카메라 영상·depth·보정값, 걸기 모델(`ring`·`pin`). 없으면 정리(걸기)를 못 함 (WARN) |
 | `assembly` | - | 조립 판단 자체 점검(API 키, 정답 사진), 조립 사진 카메라. FAIL 이면 `START_ASSEMBLY` 만 막힌다 |
@@ -158,8 +158,9 @@
   → RESUME → 관제가 `/work/robot/recover` 로 **서보만** 켬(움직이지 않음) → 시작 점검 → 통과하면 `READY`, 남은 큐 실행.
 - 보호 정지(`SAFETY_STOP`: 충돌 감지 등)와 `NOT_READY`(티칭 모드 등)는 펜던트에서 해제한다. 해제되면 "정상으로 돌아왔어요" → RESUME → 시작 점검.
 - 로봇 노드는 안전 정지 상태에서 goal 을 받지 않는다. 관제도 `safety` 가 정상이 아니면 새 동작을 보내지 않는다.
-- `safety=UNKNOWN`(로봇 쪽 `Motion.safety()` 미구현)이면 펜던트 비상정지를 관제가 모른다. 로봇은 물리적으로 멈추지만 관제는
-  다음 동작이 실패할 때 알게 된다. 시작 점검이 WARN 으로 알려 준다.
+- `safety=UNKNOWN`(로봇 쪽 `Motion.safety()` 미구현)이면 펜던트 비상정지를 관제가 모른다.
+  **실제 로봇(`origin=REAL`)이면 시작 점검 `robot` 이 FAIL 이고, 관제는 새 동작을 보내지 않는다** (빈 값도 같음).
+  fake 로봇은 그대로 동작한다. 이미 READY 인데 UNKNOWN 이 되면 관제를 멈추지는 않고, 다음 동작부터 막는다.
 - STOP 은 확인 창 없이 바로 보낸다 (1차 프로젝트 관리자 GUI 는 확인 창이 있었음).
 - STOP: 새 작업을 막고 Action 에 취소를 요청한다. 대기 큐는 남긴다. 해석 중이던 문장은 버린다.
 - 로봇 동작 실패, 결과 불확실, 동작 뒤 확인 실패도 `STOPPED` 로 멈춘다 (`hold_reason`).

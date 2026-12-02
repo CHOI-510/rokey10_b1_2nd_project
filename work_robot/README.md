@@ -28,7 +28,7 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 | 함수 | 할 일 | 주의 |
 |---|---|---|
 | `state()` | `(RobotMotion, RobotGrip, 읽은 시각)` | **5Hz, 막히면 안 된다.** 실제 장비에서 읽은 값 + 그 순간의 `time.monotonic()`. 모르면 `UNKNOWN` (그러면 관제가 동작을 안 보낸다) |
-| `safety()` | `return dsr_safety(get_robot_state())` | 펜던트 비상정지를 관제가 아는 **유일한 길**. 5Hz |
+| `safety()` | `return dsr_safety(get_robot_state())` | 펜던트 비상정지를 관제가 아는 **유일한 길**. 5Hz. **미구현(`UNKNOWN`)이면 관제가 실제 로봇에 동작을 보내지 않는다** (시작 점검 FAIL) |
 | `stop()` | 즉시 정지 | **동작 중에 다른 스레드에서 불린다.** 동작과 별도 경로로 바로 멈춘다. 여러 번 불려도 괜찮게, 실패하면 예외 (노드가 0.5초마다 다시 부른다). 노드가 꺼질 때도 불리지만 그때는 ROS 통신이 끊겼을 수 있어 이것만 믿지 않는다 |
 | `move_to(posx)` / `current_posx()` | 이동 / 지금 자세 | posx `[x, y, z, a, b, c]` mm·deg, ZYZ, base, 설정한 TCP 기준 |
 | `grip(command_mm, force_n)` / `grip_width()` | RG2 닫기 / 실측 폭 | 노드가 `robot.yaml grip.<공구>.width_mm ± grip_ok_tolerance_mm` 로 파지 성공을 본다 |
