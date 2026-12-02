@@ -1,23 +1,21 @@
+# [관제 담당] 작업 순서·과정별 카메라·대기 시간
 startup:
   auto_ready: true             # 시작 점검(preflight)의 필수 항목이 모두 통과하면 바로 READY. false 면 통과해도 사람이 RESUME
   wait_s: 20.0                 # 시작 직후 다른 노드가 뜨기를 기다리며 점검을 다시 해 보는 시간
 fetch:
-  refine_with_wrist: false     # true: 후크 정면 이동 -> hook_refine 카메라로 파지점 재측정 (GraspTarget 을 PickPlace 에 같이 보냄)
   verify_board_after: true     # 꺼낸 뒤 board_check 카메라로 후크 비었는지 확인
-  trays: [tray, tray_2]        # 트레이 칸 = poses.yaml 자세 이름 = board.yaml tray_areas_mm[].id. 빈 칸에만 놓고, 다 차면 HOLD
+  trays: [tray]                # 놓는 칸 = poses.yaml 자세 이름. 빈 칸에만 놓고, 다 차면 HOLD. 칸을 늘리면 자세도 추가
 tidy:
-  max_rounds: 2                # 정리 후 재스캔 횟수
-  any_hook: false              # false: 공구마다 정해진 후크(board.yaml default_tool)에만 건다. 차 있으면 HOLD
-                               # true : 크기가 맞는 빈 후크 아무 데나 (걸기는 LocateHang 의 ring/pin 으로 보정)
+  max_rounds: 2                # 정리 후 재스캔 횟수 (공구는 빈 후크 아무 데나 건다)
+  pin_match_mm: 60             # 손목으로 잰 걸쇠(pin)가 side_view 후크 자리와 y, z 로 이만큼 안이어야 그 후크로 본다
 views:                         # 과정별 카메라와 촬영 전에 이동할 자세. 어떤 과정이든 카메라 3대 중 하나를 쓸 수 있다
-  # pose: poses.yaml 이름 (없으면 이동하지 않음). 손목 카메라(robot_view)는 pose 필수
+  # pose: poses.yaml 이름 (없으면 이동하지 않음). 손목 카메라(robot_view)는 pose 필수 (hang_check 만 예외)
   # 고정 카메라에도 pose 를 쓰면 로봇이 화면을 가리지 않게 비켜 준다. 좌표·후크 확인은 그 카메라의 보정값·ROI 도 필요
   # home: 두 고정 카메라 시야 밖 자세. 로봇 팔이 후크·작업대를 가려 확인이 틀리지 않게 먼저 비킨다 (이미 home 이면 움직이지 않음)
-  board_check:  {view: side_view, pose: home}            # 후크 상태 (board.yaml rois.<카메라>)
+  board_check:  {view: side_view, pose: home}            # 후크 상태·좌표 (cameras.yaml side_view.hook_rois)
   table_scan:   {view: top_view, pose: home}             # 작업대 공구 찾기 + 트레이 칸 점유
   table_refine: {view: robot_view, pose: view_table}     # 공구 방향을 모를 때 다시 보기
-  hook_refine:  {view: robot_view, pose: hook}           # hook = 후크마다 board.yaml view_pose
-  hang_check:   {view: robot_view, pose: hang}           # 걸기 직전 고리·걸쇠. hang = 후크마다 board.yaml hang_view_pose (PickPlace 가 쥔 채 이동)
+  hang_check:   {view: robot_view}                       # 걸기 직전 고리·걸쇠. 자세는 로봇이 후크 좌표로 계산 (PickPlace HANG_VIEW 가 쥔 채 이동)
   assembly:     {view: robot_view, pose: view_assembly}  # 조립 확인 사진 (GPT-4o)
 assembly:
   auto_fetch_tools: true       # 다음 단계 공구를 자동으로 가져다 줌
@@ -25,7 +23,7 @@ assembly:
   stay_in_view: true           # 조립 중에는 조립 촬영 자세에서 지켜본다. 공구 건네기·정리를 마치면 그 자세로 돌아감
   max_attempts: 3              # 연속으로 이만큼 통과 못 하면 관제 화면에서 사람이 확인하고 넘길 수 있음
 vision:
-  min_confidence: 0.5
+  min_confidence: 0.5          # 관제가 받아들이는 비전 결과 신뢰도 하한
 timeouts_s:
   service: 8.0                 # 비전·점검 응답. cameras.yaml 의 settle_s(udp 는 2.5) + frame_timeout_s + 추론 시간보다 길어야 함
   service_discovery: 2.0

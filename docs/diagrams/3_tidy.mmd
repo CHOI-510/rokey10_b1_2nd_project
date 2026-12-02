@@ -16,20 +16,21 @@ sequenceDiagram
 
   rect rgb(230,241,251)
   Note over C,VI: current_job=STOW hammer · queue=[STOW wrench, TIDY]
-  C->>VI: InspectBoard (board_check 카메라)
-  VI-->>C: 망치 자리 H01 비어 있음 (차 있으면 알리고 HOLD. tidy.any_hook: true 면 맞는 크기 빈 후크)
+  Note over C: 시작 점검 hang_check 가 OK 가 아니면(손목 depth 없음 등) 집기 전에 알리고 HOLD
+  C->>VI: InspectBoard (board_check = side_view)
+  VI-->>C: hooks[] → 빈 후크 중 board.yaml 순서로 첫 번째 H02 · point_mm = 후크 자리 (빈 후크가 없으면 알리고 HOLD)
   C->>VI: LocateTools (table_scan 카메라, [hammer]) 다시 찾기
-  VI-->>C: GraspTarget (없으면 움직이지 않고 HOLD)
-  C->>R: PickPlace(hammer, TABLE → HANG_VIEW H01, target)
-  R-->>C: success (공구를 쥔 채 hang_H01 자세, reached_posx)
-  C->>VI: LocateHang (hang_check 손목 카메라, H01, capture_posx)
-  VI-->>C: ring_mm · pin_mm (실패면 쥔 채 멈추고 작업자에게 알림)
+  VI-->>C: GraspTarget (없으면 움직이지 않고 HOLD · 위/아래 모르면 table_refine)
+  C->>R: PickPlace(hammer, TABLE → HANG_VIEW H02, target, hook_mm = H02 point_mm)
+  R-->>C: success (공구를 쥔 채 촬영 자세 = hook_mm + robot.yaml hang_view, reached_posx)
+  C->>VI: LocateHang (hang_check 손목 카메라, H02, capture_posx)
+  VI-->>C: ring_mm(initial) · pin_mm(final) (실패하거나 pin 이 H02 자리와 pin_match_mm 넘게 다르면 쥔 채 멈추고 알림)
   W->>C: "드라이버 줘" → FETCH screwdriver
   C->>Q: FETCH 등록 (우선순위 1) → 큐 맨 앞
   Note over C,VI: 정리 중 → 끊지 않음, "하던 것 끝나고 드릴게요"
-  C->>R: PickPlace(hammer, HAND → HOOK H01, ring/pin)
+  C->>R: PickPlace(hammer, HAND → HOOK H02, ring/pin)
   R-->>C: success (pin - ring 보정 → HANG → RELEASE)
-  C->>VI: InspectBoard 확인 → H01 = hammer (다르면 STOPPED)
+  C->>VI: InspectBoard 확인 → H02 = hammer (다르면 STOPPED)
   end
 
   rect rgb(250,238,218)

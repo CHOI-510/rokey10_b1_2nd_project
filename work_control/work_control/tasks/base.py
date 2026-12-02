@@ -13,7 +13,6 @@ from work_interfaces.msg import GraspTarget
 from work_interfaces.srv import CaptureImage, InspectBoard, JudgeAssembly, LocateHang, LocateTools
 
 from ..clients import CallError
-from ..startup import HOOK_POSE
 
 ROBOT_WAIT_S = 2.0
 
@@ -65,11 +64,11 @@ class TaskContext:
         return self.cfg.tool_name(tool)
 
     # ---------- vision ----------
-    def look(self, process, hook_pose=''):
+    def look(self, process):
         """과정에 정해진 카메라를 준비한다. 반환: (카메라, 손목 카메라면 촬영 자세 아니면 None)"""
         v = self.cfg.control['views'][process]
         view, pose = v['view'], v.get('pose')
-        posx = self.move_to(hook_pose if pose == HOOK_POSE else pose) if pose else None
+        posx = self.move_to(pose) if pose else None
         return view, posx if self.cfg.is_wrist(view) else None
 
     def capture(self, process):
@@ -97,9 +96,15 @@ class TaskContext:
         self.world.update_board([(h.hook_id, h.occupied, h.class_id) for h in res.hooks])
         return res.hooks
 
-    def locate(self, process, classes=(), hook_pose=''):
+    @staticmethod
+    def hook_point(h):
+        """HookState 의 side_view 좌표 (base, mm). 없거나 숫자가 아니면 None -> 그 후크로 꺼내거나 걸지 않는다."""
+        point = list(h.point_mm)
+        return point if h.has_point and all(math.isfinite(v) for v in point) else None
+
+    def locate(self, process, classes=()):
         """-> GraspTarget[] (confidence 기준 이상만, 높은 순)"""
-        view, capture_posx = self.look(process, hook_pose)
+        view, capture_posx = self.look(process)
         req = LocateTools.Request(job_id=self.job.job_id, view_id=view, class_filter=list(classes))
         if capture_posx is not None:
             req.has_capture_posx, req.capture_posx = True, list(capture_posx)
@@ -116,7 +121,7 @@ class TaskContext:
                       key=lambda t: -t.confidence)
 
     def locate_hang(self, hook, capture_posx):
-        """정리 2단계 직전. 공구를 쥔 채 hang_view_pose 에 있을 때 손목 카메라로 고리·걸쇠를 잰다.
+        """정리 2단계 직전. 공구를 쥔 채 후크 앞 촬영 자세에 있을 때 손목 카메라로 고리·걸쇠를 잰다.
         -> LocateHang 응답 (ring_mm, pin_mm). 실패하면 공구를 쥔 채이므로 pause hold."""
         view = self.cfg.control['views']['hang_check']['view']
         req = LocateHang.Request(job_id=self.job.job_id, hook_id=hook, view_id=view,
@@ -139,7 +144,8 @@ class TaskContext:
         모두 차 있으면 작업자에게 알리고 hold (겹쳐 놓지 않는다)."""
         if self.trays_seen is None:
             self.locate('table_scan', [tool])
-        free = [t for t in self.cfg.control['fetch']['trays'] if t not in self.trays_seen]
+        free = [t for t in self.cfg.control['fetch']['trays']
+                if t not in self.trays_seen and self.cfg.poses.get(t)]     # 놓는 자세가 없는 칸은 쓰지 않음
         if not free:
             self.announce('트레이가 모두 차 있어요. 다 쓴 공구를 작업대에 놓아 주세요.')
             hold('tray_full')
@@ -195,8 +201,9 @@ class TaskContext:
         self.node.at_pose = (pose_name, posx, self.io.settled_at)
         return posx
 
-    def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None, hang=None):
+    def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None, hang=None, hook_mm=None):
         """pick_from: HOOK / TABLE / HAND, place_to: TRAY / HOOK / HANG_VIEW
+        target: 잡을 점 (TABLE: LocateTools, HOOK: side_view 공구 중앙), hook_mm: 걸 후크 자리 (HANG_VIEW)
         hang: LocateHang 응답 (HAND -> HOOK 일 때). 반환: PickPlace 결과 (HANG_VIEW 면 reached_posx 를 씀)"""
         # 실제 로봇은 실제 비전 정보로만 움직인다 (좌표뿐 아니라 후크 점유도 포함)
         self.node.at_pose = None
@@ -212,6 +219,8 @@ class TaskContext:
             goal.target = GraspTarget()
         if hang is not None:
             goal.has_hang, goal.ring_mm, goal.pin_mm = True, list(hang.ring_mm), list(hang.pin_mm)
+        if hook_mm is not None:
+            goal.hook_mm = [float(v) for v in hook_mm]
         try:
             return self._run(names.PICK_PLACE, goal, self.t['pick_place'])
         except TaskEnd as e:

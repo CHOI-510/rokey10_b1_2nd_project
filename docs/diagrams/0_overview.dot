@@ -10,7 +10,7 @@ digraph G {
   TP [label="티치 펜던트\n비상정지 버튼 (하드웨어)", shape=box, style="rounded,filled", fillcolor="#FCEBEB", color="#A32D2D"];
   LLM[label="work_assembly (조립 판단)\nJudgeAssembly (사진 → GPT-4o)\nSelfCheck (점검)", fillcolor="#E1F5EE", color="#0F6E56"];
   C  [label="work_control (관제)\nscheduler · world · tasks · preflight\n\nCHECKING → READY / BUSY / WAIT_WORKER / STOPPED", fillcolor="#EEEDFE", color="#534AB7", penwidth=2];
-  VI [label="work_vision (카메라 3대)\nLocateTools\nInspectBoard\nCaptureImage\nCheckVision (점검)", fillcolor="#E1F5EE", color="#0F6E56"];
+  VI [label="work_vision (카메라 3대)\nLocateTools\nInspectBoard (후크 점유·좌표)\nLocateHang (고리·걸쇠)\nCaptureImage\nCheckVision (점검)", fillcolor="#E1F5EE", color="#0F6E56"];
   RO [label="work_robot\nMoveTo\nPickPlace\nSelfCheck · RecoverRobot", fillcolor="#E1F5EE", color="#0F6E56"];
   DB [label="work_database (MongoDB)\n결과 · 로그\n(event_log 는 모든 노드가 보냄)", shape=cylinder, fillcolor="#E1F5EE", color="#0F6E56"];
 
@@ -22,9 +22,9 @@ digraph G {
   C -> VO [label="ParseCommand\n/work/announce", style=dashed];
   C -> LLM [label="JudgeAssembly\n(단계 ID, 사진)"];
   LLM -> C [label="PASS / FAIL / UNSURE", style=dashed];
-  C -> VI [label="LocateTools · InspectBoard\nCaptureImage\n(과정별 카메라)"];
-  VI -> C [label="GraspTarget[] · tray_occupied\nHookState[]\n사진", style=dashed];
-  C -> RO [label="MoveTo(pose_name)\nPickPlace(tool, from → to, target)\nheartbeat (끊기면 로봇이 정지)"];
+  C -> VI [label="LocateTools · InspectBoard\nLocateHang · CaptureImage\n(과정별 카메라)"];
+  VI -> C [label="GraspTarget[] · tray_occupied\nHookState[] (point_mm)\nring_mm · pin_mm · 사진", style=dashed];
+  C -> RO [label="MoveTo(pose_name)\nPickPlace(tool, from → to, target, hook_mm, ring/pin)\nheartbeat (끊기면 로봇이 정지)"];
   RO -> C [label="RobotState (정지 · 파지 · 안전 상태 · 들은 관제 ID)\nreached_posx (→ capture_posx)\nsuccess · failed_stage · motion_started", style=dashed];
   TP -> RO [label="비상정지 → 컨트롤러 정지\n(safety=EMERGENCY_STOP)", color="#A32D2D", fontcolor="#791F1F"];
   C -> DB [label="/work/task_result", style=dashed];

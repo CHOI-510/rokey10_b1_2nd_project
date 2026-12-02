@@ -35,11 +35,25 @@ def test_every_service_supports_every_camera(world, view):
     assert not ask(world.capture_image, CaptureImage, view_id='no_view').success
 
 
-def test_wrist_camera_sees_where_the_robot_is(world):
+def test_wrist_camera_needs_capture_pose(world):
     assert not ask(world.locate, LocateTools, view_id='robot_view').success     # 촬영 자세 필요
-    world.pose = 'board_H01'
-    r = ask(world.locate, LocateTools, view_id='robot_view', has_capture_posx=True)
-    assert [t.class_id for t in r.targets] == ['hammer']
+
+
+def test_board_gives_side_view_points(world):
+    world.hooks = {'H01': 'hammer', 'H02': ''}
+    hooks = ask(world.inspect_board, InspectBoard, view_id='side_view').hooks
+    assert [(h.hook_id, h.occupied, h.has_point) for h in hooks] == [('H01', True, True), ('H02', False, True)]
+    assert hooks[0].point_mm[0] == hooks[1].point_mm[0] and hooks[0].point_mm[1] != hooks[1].point_mm[1]
+
+
+def test_initial_world_puts_one_tool_per_hook():
+    w = FakeWorld.__new__(FakeWorld)
+    w.cfg = Config()
+    hooks = {h: '' for h in w.cfg.hooks}
+    for i, tool in enumerate(w.cfg.tools):
+        if i < len(hooks):
+            hooks[w.cfg.hooks[i]] = tool
+    assert all(hooks.values()) and len(w.cfg.hooks) <= len(w.cfg.tools)      # 후크보다 많은 공구는 작업대
 
 
 @pytest.mark.parametrize('scenario, step, expected', [
@@ -63,11 +77,11 @@ def test_check_scenarios(world):
 
 
 def test_tray_slots_are_reported_and_cleared_by_worker(world):
-    world.tray['tray'] = 'spanner'
+    world.tray['tray'] = 'wrench'
     r = ask(world.locate, LocateTools, view_id='top_view', class_filter=['cutter'])
     assert list(r.tray_occupied) == ['tray']                    # 공구 하나만 찾을 때는 그대로
     r = ask(world.locate, LocateTools, view_id='top_view')      # 전체 스캔 = 작업자가 다 쓴 공구를 내려놓음
-    assert list(r.tray_occupied) == [] and 'spanner' in [t.class_id for t in r.targets]
+    assert list(r.tray_occupied) == [] and 'wrench' in [t.class_id for t in r.targets]
 
 
 def test_person_fixes_camera_at_runtime(world):

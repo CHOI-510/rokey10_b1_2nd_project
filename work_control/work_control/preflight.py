@@ -5,15 +5,13 @@
 항목                필수   확인하는 것
 robot              O     로봇 Action 서버, 이 관제 시작 뒤 측정한 RobotState(STOPPED + EMPTY, 안전 상태 정상),
                          로봇이 이 관제의 heartbeat 를 듣는지(control_id 왕복), 끝나지 않은 goal, 로봇 자체 점검
-board_check        O     후크 확인 카메라 영상, 공구 모델, 후크 ROI
+board_check        O     후크 확인 카메라 영상, 공구 모델, 후크 ROI (타공판 좌표 보정값이 없으면 WARN: 꺼내기·걸기 불가)
 table_scan         O     작업대 카메라 영상, 공구 모델, 좌표 보정값, 트레이 영역
 table_refine       -     손목 카메라 영상·depth·보정값 (없으면 방향 모르는 공구를 정리하지 못함)
-hook_refine        -     refine_with_wrist 를 켰을 때만
 hang_check         -     손목 카메라 영상·depth·보정값, 걸기 모델(ring·pin) (없으면 정리(걸기)를 못 함)
 assembly           -     조립 판단 서비스·자체 점검(API 키)·조립 사진 카메라. FAIL 이면 조립 시작을 막는다
 voice              -     문장 해석 서비스 (없으면 버튼·CLI 만)
-config             -     실제 로봇에 쓸 자세가 비어 있는지, 기본 후크가 없는 공구, 고정 카메라 좌표에 쓸 두께가 없는 공구,
-                         잡는 위치(grasp_offset_mm)가 없는 공구
+config             -     실제 로봇에 쓸 자세가 비어 있는지
 필수 항목이 하나라도 FAIL 이면 READY 가 되지 않는다. 필수가 아닌 FAIL 은 그 기능만 못 쓴다."""
 from work_common import names
 from work_common.types import SAFETY_HALT, Level, Origin, RobotGrip, RobotMotion
@@ -21,7 +19,6 @@ from work_interfaces.msg import PreflightItem
 from work_interfaces.srv import CheckVision, SelfCheck
 
 from .clients import CallError
-from .startup import HANG_POSE, HOOK_POSE
 
 REQUIRED = ('robot', 'board_check', 'table_scan')
 
@@ -43,17 +40,9 @@ def failed(items, name):
 
 
 def used_poses(cfg):
-    """관제가 로봇에 보낼 수 있는 자세 이름 (실제 로봇이면 값이 있어야 함)."""
-    views, poses = cfg.control['views'], set(cfg.control['fetch']['trays'])
-    for process, v in views.items():
-        pose = v.get('pose')
-        if pose == HOOK_POSE:
-            if cfg.control['fetch'].get('refine_with_wrist'):
-                poses.update(h.get('view_pose') for h in cfg.hooks.values())
-        elif pose == HANG_POSE:                    # 로봇이 PickPlace(HANG_VIEW) 로 쥔 채 간다
-            poses.update(h.get('hang_view_pose') for h in cfg.hooks.values())
-        elif pose:
-            poses.add(pose)
+    """관제가 로봇에 보낼 수 있는 자세 이름 (실제 로봇이면 값이 있어야 함). 후크 앞 자세는 로봇이 계산하므로 없다."""
+    poses = set(cfg.control['fetch']['trays'])
+    poses.update(v.get('pose') for v in cfg.control['views'].values())
     return sorted(p for p in poses if p)
 
 
@@ -109,8 +98,8 @@ class Preflight:
 
     # ---------------------------------------------------------------- 카메라·비전
     def vision(self):
-        views, fetch = self.cfg.control['views'], self.cfg.control['fetch']
-        processes = ['board_check', 'table_scan', 'table_refine', 'hang_check'] + (['hook_refine'] if fetch.get('refine_with_wrist') else [])
+        views = self.cfg.control['views']
+        processes = ['board_check', 'table_scan', 'table_refine', 'hang_check']
         cams = sorted({views[p]['view'] for p in processes} | {views['assembly']['view']})
         res, why = self._call(names.CHECK_VISION, CheckVision.Request(view_ids=cams))
         self.vision_origin = res.origin if res is not None else ''
@@ -118,7 +107,7 @@ class Preflight:
         real_needed = self.node.mode == 'real' and res is not None and res.origin != Origin.REAL.value
         out = []
         for process in processes:
-            view, problems = views[process]['view'], []
+            view, problems, notes = views[process]['view'], [], []
             v = checks.get(view)
             if res is None:
                 problems.append(why)
@@ -130,18 +119,20 @@ class Preflight:
                 if process != 'hang_check' and not res.model_ready:
                     problems.append('공구 모델이 올라오지 않음 (tool_model)')
                 if process == 'board_check' and v.hook_rois == 0:
-                    problems.append(f'board.yaml rois.{view} 가 없음')
+                    problems.append(f'cameras.yaml {view}.hook_rois 가 없음')
+                if process == 'board_check' and not v.calibrated:
+                    notes.append(f'{view} 타공판 좌표 보정값 없음 -> 타공판에서 꺼내기·걸기를 못 함')
                 if process != 'board_check' and not v.calibrated:
                     problems.append(f'{view} 좌표 보정값 없음')
                 if process != 'board_check' and not v.depth_ok:
                     problems.append(f'{view} depth 없음 ({v.detail})')
                 if process == 'table_scan' and not res.tray_areas_set:
-                    problems.append('board.yaml tray_areas_mm 가 없음')
+                    problems.append('트레이 칸 영역이 없음 (cameras.yaml tray_half_mm, poses.yaml 놓는 자세)')
             if real_needed:
                 problems.append(f'real 모드인데 비전이 {res.origin}')
             required = process in REQUIRED
             out.append(item(process, problems if required else [],
-                            [] if required else [f'{p} -> 이 과정은 쓸 수 없음' for p in problems],
+                            notes if required else [f'{p} -> 이 과정은 쓸 수 없음' for p in problems],
                             required=required))
         out.append(self.assembly(res, checks.get(views['assembly']['view']), why))
         return out
@@ -174,17 +165,4 @@ class Preflight:
             empty = [p for p in used_poses(cfg) if cfg.poses.get(p) is None]
             if empty:
                 warnings.append(f'비어 있는 자세(티칭 필요): {", ".join(empty)}')
-        scan = cfg.control['views']['table_scan']['view']
-        if self.vision_origin == Origin.REAL.value and not cfg.is_wrist(scan):
-            thin = sorted(t for t, c in cfg.tools.items() if c.get('thickness_mm') is None)
-            if thin:
-                warnings.append(f'thickness_mm 가 없어 {scan} 로 좌표를 못 구하는 공구: {", ".join(thin)}')
-        if self.vision_origin == Origin.REAL.value:
-            loose = sorted(t for t, c in cfg.tools.items() if c.get('grasp_offset_mm') is None)
-            if loose:                  # 마스크 길이 비율로 잡으면 고리와 잡는 점의 거리가 매번 달라져 걸기가 어긋난다
-                warnings.append(f'grasp_offset_mm 가 없어 잡는 위치가 일정하지 않은 공구(걸기 어긋남): {", ".join(loose)}')
-        if not cfg.control['tidy'].get('any_hook'):
-            homeless = sorted(set(cfg.tools) - {h.get('default_tool') for h in cfg.hooks.values()})
-            if homeless:
-                warnings.append(f'기본 후크가 없어 정리할 수 없는 공구: {", ".join(homeless)}')
         return item('config', warnings=warnings)

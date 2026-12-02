@@ -1,16 +1,19 @@
 # 공구를 집어서 놓기. 4가지 조합:
-#   HOOK  -> TRAY      : 타공판 공구 꺼내서 건네기
+#   HOOK  -> TRAY      : 타공판 공구 꺼내서 건네기. target.point_mm 의 y, z = side_view 로 잰 공구 seg 중앙 (InspectBoard)
+#                        로봇이 판 앞 robot.yaml board.approach_mm 로 가서 손목 depth 로 거리를 재고 들어가 잡아 들어 올려 뺀다
 #   TABLE -> TRAY      : 작업대 공구 건네기
-#   TABLE -> HANG_VIEW : 정리 1단계. 집어서 쥔 채 place_id 후크의 hang_view_pose 로 가서 멈춘다 (target.heading_known 필수)
+#   TABLE -> HANG_VIEW : 정리 1단계. 집어서 쥔 채 hook_mm(후크 자리) + robot.yaml hang_view 로 계산한 자세에서 멈춘다
+#                        (target.heading_known 필수)
 #   HAND  -> HOOK      : 정리 2단계. 쥐고 있는 공구를 ring_mm/pin_mm(LocateHang) 으로 보정해서 건다 (has_hang 필수)
 string job_id
-string tool_id                  # tools.yaml 에서 그립 폭·힘·오프셋 조회
+string tool_id                  # robot.yaml grip 에서 그립 폭·벌림·힘 조회
 string pick_from                # HOOK / TABLE / HAND(이미 쥐고 있음)
-string pick_hook_id             # pick_from == HOOK
-bool   has_target               # TABLE 이면 필수, HOOK 이면 hook_refine 으로 다시 쟀을 때만
+string pick_hook_id             # pick_from == HOOK (기록용. 좌표는 target)
+bool   has_target               # TABLE·HOOK 이면 필수
 work_interfaces/GraspTarget target
 string place_to                 # TRAY / HOOK / HANG_VIEW
 string place_id                 # 트레이 칸(control.yaml fetch.trays) 또는 후크 ID
+float64[3] hook_mm               # place_to == HANG_VIEW: 걸 후크 자리 (InspectBoard point_mm, base, mm)
 bool       has_hang             # HAND -> HOOK 이면 필수
 float64[3] ring_mm              # LocateHang 결과 그대로 (base, mm)
 float64[3] pin_mm

@@ -12,7 +12,7 @@ class Detector:
     def __init__(self, model_path, conf=0.5, class_map=None, device=0):
         """노드 시작 시 1번만 생성된다. 모델은 GPU 메모리에 계속 올라가 있고,
         서비스가 올 때마다 run() 으로 추론만 한다.
-        class_map: 모델 클래스명 -> 프로젝트 class_id (이름이 다를 때만).
+        class_map: 모델 클래스명 -> 프로젝트 class_id (이름이 다를 때만). 없으면 소문자로 바꾼다 (Hammer -> hammer).
         device: 0 = 첫 번째 GPU, 'cpu' = CPU"""
         self.conf, self.class_map, self.device = conf, class_map or {}, device
         self.model, self.lock = None, threading.Lock()
@@ -41,5 +41,5 @@ class Detector:
             if mask.shape != (h, w):
                 import cv2
                 mask = cv2.resize(mask.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST) > 0
-            out.append(Detection(self.class_map.get(name, name), float(r.boxes.conf[i]), mask))
+            out.append(Detection(self.class_map.get(name, name.lower()), float(r.boxes.conf[i]), mask))
         return out

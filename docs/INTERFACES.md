@@ -43,12 +43,13 @@
 | 항목 | 필수 | 확인하는 것 |
 |---|---|---|
 | `robot` | O | 로봇 Action 서버, 관제 시작 뒤 측정한 RobotState 가 `STOPPED`+`EMPTY`+`safety` 정상, **로봇이 이 관제의 heartbeat 를 듣는지**(`RobotState.control_id` 왕복), 끝나지 않은 goal, 로봇 자체 점검(`/work/robot/check`) |
-| `board_check` | O | 후크 확인 카메라 영상, 공구 모델, 후크 ROI |
+| `board_check` | O | 후크 확인 카메라 영상, 공구 모델, 후크 영역(`hook_rois`). side_view 보정이 없으면 WARN (꺼내기·걸기 불가) |
 | `table_scan` | O | 작업대 카메라 영상, 공구 모델, 좌표 보정값, 트레이 영역 |
-| `table_refine`, `hook_refine` | - | 손목 카메라 영상·depth·보정값. 없으면 그 과정만 못 씀 (WARN) |
+| `table_refine` | - | 손목 카메라 영상·depth·보정값. 없으면 그 과정만 못 씀 (WARN) |
+| `hang_check` | - | 손목 카메라 영상·depth·보정값, 걸기 모델(`ring`·`pin`). 없으면 정리(걸기)를 못 함 (WARN) |
 | `assembly` | - | 조립 판단 자체 점검(API 키, 정답 사진), 조립 사진 카메라. FAIL 이면 `START_ASSEMBLY` 만 막힌다 |
 | `voice` | - | 문장 해석 서비스. 없으면 버튼·CLI 만 (WARN) |
-| `config` | - | 실제 로봇에 보낼 자세 중 비어 있는 것, 기본 후크가 없는 공구, (실제 비전이면) `thickness_mm`·`grasp_offset_mm` 없는 공구 (WARN) |
+| `config` | - | 실제 로봇에 보낼 자세 중 비어 있는 것 (WARN) |
 
 - 필수 항목이 하나라도 FAIL 이면 `STOPPED` + `hold_reason`(무엇이 왜) + 안내 말. 고친 뒤 **RESUME 하면 다시 점검**하고, 통과해야 `READY` 가 된다.
   점검을 통과하기 전에는 STOP 을 눌러도 이 조건이 풀리지 않는다.
@@ -67,7 +68,7 @@
 | `/work/voice/parse_command` | `ParseCommand` | 음성 | 문장 → 명령·공구·되물을지 |
 | `/work/vision/locate_tools` | `LocateTools` | 비전 | 카메라 → `GraspTarget[]` (트레이에 있는 공구는 제외) + 차 있는 트레이 칸 `tray_occupied` |
 | `/work/vision/locate_hang` | `LocateHang` | 비전 | 걸기 직전 손목 카메라 → 공구 고리 `ring_mm` · 걸쇠 `pin_mm` (base, 같은 프레임). 관제는 그대로 로봇에 전달 |
-| `/work/vision/inspect_board` | `InspectBoard` | 비전 | 카메라 → `HookState[]` |
+| `/work/vision/inspect_board` | `InspectBoard` | 비전 | 카메라 → `HookState[]` (점유·공구 종류·side_view 좌표 `point_mm`) |
 | `/work/vision/capture_image` | `CaptureImage` | 비전 | 카메라 → 요청 이후에 찍힌 사진 1장 |
 | `/work/assembly/judge` | `JudgeAssembly` | 조립 판단 | 제품·단계 ID·사진 → `PASS` / `FAIL` / `UNSURE` + 할 말 |
 | `/work/robot/move_to` | `MoveTo` | 로봇 | 자세 이름 → `reached_posx` |
@@ -80,20 +81,23 @@
 
 | PickPlace | pick_from | place_to | target / hang |
 |---|---|---|---|
-| 타공판 공구 건네기 | HOOK | TRAY (`place_id` = 빈 칸) | target 선택 |
+| 타공판 공구 건네기 | HOOK | TRAY (`place_id` = 빈 칸) | target 필수 (`HookState.point_mm` = 공구 seg 중앙) |
 | 작업대 공구 건네기 | TABLE | TRAY (`place_id` = 빈 칸) | target 필수 |
-| 정리 1단계: 집어서 쥔 채 걸기 촬영 자세로 | TABLE | HANG_VIEW (`place_id` = 후크) | target 필수, `heading_known=true`. 결과 `reached_posx` |
+| 정리 1단계: 집어서 쥔 채 걸기 촬영 자세로 | TABLE | HANG_VIEW (`place_id` = 후크) | target 필수, `heading_known=true`, `hook_mm` = 빈 후크의 `HookState.point_mm`. 결과 `reached_posx` |
 | 정리 2단계: 쥔 공구를 건다 | HAND | HOOK (`place_id` = 후크) | `has_hang` + `ring_mm`·`pin_mm` (LocateHang 그대로) |
 
 정리 순서: `PickPlace(TABLE → HANG_VIEW)` → `LocateHang(capture_posx = reached_posx)` → `PickPlace(HAND → HOOK)`.
-1·2단계 사이에는 로봇이 공구를 쥐고 있다. 관제는 2단계 전에 그리퍼가 `HOLDING` 인지 확인하고, LocateHang 이 실패하면 **공구를 쥔 채 멈추고(pause) 작업자에게 알린다.**
+1·2단계 사이에는 로봇이 공구를 쥐고 있다. 관제는 2단계 전에 그리퍼가 `HOLDING` 인지 확인하고, LocateHang 이 실패하거나
+**잰 걸쇠(`pin_mm`)가 그 후크의 side_view 자리와 y, z 로 `control.yaml tidy.pin_match_mm`(60) 넘게 떨어지면** 공구를 쥔 채 멈추고(pause) 작업자에게 알린다.
+- **시작 점검에서 `hang_check` 가 OK 가 아니면**(손목 depth·보정·걸기 모델 없음, 예: `camera_mode:=udp`) TIDY·STOW 는 **집기 전에** 알리고 HOLD 한다.
 걸기 보정(`pin - ring`)과 경로 계획은 로봇이 한다.
 
 트레이에서 바로 집는 동작은 없다. 작업자가 다 쓴 공구를 작업대에 놓으면 정리한다.
-- **트레이 칸:** `control.yaml fetch.trays` 순서로 비전이 비었다고 한 첫 칸에 놓는다. 칸 이름은 `poses.yaml`(놓는 자세)·`board.yaml tray_areas_mm[].id`(영역)와 같다.
-  다 차 있으면 **집기 전에** 작업자에게 알리고 그 작업만 HOLD 한다 (겹쳐 놓지 않음).
-- **후크:** `tidy.any_hook: false`(기본)면 공구는 자기 후크(`board.yaml default_tool`)에만 건다. 자기 후크가 차 있으면 알리고 정리하지 않는다.
-  `true` 면 맞는 크기의 빈 후크 아무 데나 건다. 걸기 자세는 LocateHang 의 `ring_mm`·`pin_mm` 으로 로봇이 보정한다.
+- **트레이 칸:** `control.yaml fetch.trays` 순서로 비전이 비었다고 한 첫 칸에 놓는다. 칸 이름은 `poses.yaml` 놓는 자세 이름이고, 영역은 그 자세 x, y ± `cameras.yaml tray_half_mm` 로 계산한다.
+  다 차 있으면 **집기 전에** 작업자에게 알리고 그 작업만 HOLD 한다 (겹쳐 놓지 않음). 놓는 자세가 비어 있는(null) 칸은 쓰지 않는다.
+- **후크:** 어느 공구든 빈 후크 아무 데나(`board.yaml hooks` 순서로 첫 빈 후크) 건다. 후크·공구 좌표는 side_view 로 비전이 잰다(`HookState.point_mm`): 차 있으면 공구 seg 중앙, 비었으면 후크 자리. 좌표가 없는 후크로는 꺼내거나 걸지 않는다.
+- **타공판에서 꺼내기:** `PickPlace(HOOK → TRAY)` 의 `target.point_mm` 의 y, z = 공구 seg 중앙 (x 는 판 앞면 기준값. 공구는 판 앞에 떠서 매달려 있다). 로봇이 판 앞 `robot.yaml board.approach_mm` 로 가서 손목 RealSense depth 로 거리를 재고 들어가 잡는다.
+- **걸기 촬영 자세:** `PickPlace(TABLE → HANG_VIEW)` 의 `hook_mm` + `robot.yaml hang_view` 로 로봇이 계산한다 (티칭 자세 없음).
 - **움직이기 전 실패:** `MoveTo`·`PickPlace` 결과의 `motion_started=false`(설정·좌표 검사에서 실패)는 로봇이 움직이지 않은 것이므로 관제를 멈추지 않고 그 작업만 HOLD 한다.
 
 ## 토픽
@@ -179,35 +183,36 @@
 - 로봇 base 기준, 길이 mm, 각도 deg. 자세는 두산 posx `[x, y, z, a, b, c]` (ZYZ). 변환은 `work_common/geometry.py` 만 쓴다.
 - `yaw_deg`: 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. `heading_known=false` 면 집을 수는 있지만 걸 수 없다.
 - **TCP +X = 손잡이 → 머리.** 그래서 집은 뒤 고리는 항상 같은 쪽이고, 걸기는 고정 동작이다.
-- **`point_mm` 의 z 는 공구 윗면이다** (모든 카메라 공통). 고정 카메라는 작업대 높이 + `thickness_mm`, 손목 카메라는 depth 로 구한다.
+- **`point_mm` 의 z:** 손목 카메라는 depth 로 잰 공구 표면, 고정 카메라(top_view)는 작업대 윗면(`table_z_mm`). 잡는 높이는 로봇이 정한다.
 - **posx·`capture_posx`·핸드아이는 모두 로봇에 설정한 같은 TCP 기준이다.** 플랜지 기준 핸드아이는 `T_tcp_cam = inv(T_flange_tcp) @ T_flange_cam` 으로 바꿔서 넣는다.
-- **트레이 안의 공구는 집거나 정리하지 않는다** (`board.yaml tray_areas_mm`, base 좌표라 어떤 카메라에도 적용). 공구 중심이나 잡을 점이 트레이 안이면 뺀다.
-- 그리퍼 값은 둘로 나눈다: `grip_command_mm`(보내는 폭, 보통 공구보다 좁게), `grip_width_mm`(잡았을 때 측정되는 폭).
-- 비전은 잡을 점과 방향만 주고(`grasp_offset_mm` 반영), 접근 자세·TCP 오프셋·높이는 로봇이 정한다.
+- **트레이 안의 공구는 집거나 정리하지 않는다** (트레이 칸 영역, base 좌표라 어떤 카메라에도 적용). 공구 중심이나 잡을 점이 트레이 안이면 뺀다.
+- 그리퍼 값은 `robot.yaml grip.<공구>`: `width_mm`(잡는 부분 폭 = 잡았을 때 측정되는 폭), `open_mm`(다가가기 전 벌림, 폭 + 20), `command_mm`(보내는 폭, 공구보다 좁게), `force_n`.
+- 비전은 잡을 점과 방향만 주고(`cameras.yaml tools.grasp_offset_mm` 반영), 접근 자세·TCP 오프셋·높이는 로봇이 정한다.
 - 좌표가 NaN 이거나 작업영역 밖이면 움직이지 않는다 (`robot.yaml workspace_mm`). 이동 **경로**는 검사하지 않는다.
+  비전이 잰 점 중 TCP 가 직접 가지 않는 것(타공판 공구 중앙, `ring_mm`·`pin_mm`)은 y, z 만 검사하고, 그걸로 계산한 TCP 자세는 로봇 코드가 `check_pose` 로 검사한다.
 
 ## 카메라
 카메라 3대를 과정마다 골라 쓴다. 관제 코드는 과정 이름만 쓰고, 카메라와 자세는 `control.yaml views` 에서 정한다.
 
 | 과정 | 하는 일 | 기본 카메라 (촬영 자세) |
 |---|---|---|
-| `board_check` | 후크 상태 | `side_view` (`home`) |
+| `board_check` | 후크 상태·좌표 (side_view 보정) | `side_view` (`home`) |
 | `table_scan` | 작업대 공구 찾기 | `top_view` (`home`) |
 | `table_refine` | 공구 방향을 모를 때 다시 보기 | `robot_view` (`view_table`) |
-| `hook_refine` | 걸린 공구 다시 재기 (기본 꺼짐) | `robot_view` (후크별 `view_pose`) |
+| `hang_check` | 걸기 직전 고리·걸쇠 (`LocateHang`) | `robot_view` (자세는 로봇이 후크 좌표 + `robot.yaml hang_view` 로 계산) |
 | `assembly` | 조립 확인 사진 | `robot_view` (`view_assembly`) |
 
 - 손목 카메라(`robot_view`, RealSense)는 자세가 꼭 필요하다. 고정 카메라에도 자세를 넣으면 로봇이 화면을 비켜 준다 (기본: `home`. 로봇 팔이 후크·작업대를 가리지 않는 자세로 티칭).
-- 카메라를 바꾸면 필요한 값도 채운다. 사진은 추가 설정이 없고, 후크 확인은 `board.yaml rois.<카메라>`,
+- 카메라를 바꾸면 필요한 값도 채운다. 사진은 추가 설정이 없고, 후크 확인은 `cameras.yaml <카메라>.hook_rois`, 후크 좌표는 `board_homography` + `board_x_mm`,
   공구 좌표는 그 카메라의 보정값(고정: `homography` + `table_z_mm`, 손목: `hand_eye`)이 필요하다. 없으면 `NO_CALIBRATION`.
 - 고정 카메라의 공구 좌표는 작업대 평면 기준이라 작업대가 보여야 한다. 조립 사진의 카메라를 바꾸면 정답 사진도 다시 찍는다.
-- 없는 카메라·자세, 자세 없는 손목 카메라, 설정끼리 이름이 안 맞는 것(recipe·후크의 공구, 후크 `view_pose`, `fetch.trays` ↔ 자세·트레이 영역)은 관제가 시작할 때 오류로 알린다.
+- 없는 카메라·자세, 자세 없는 손목 카메라, 설정끼리 이름이 안 맞는 것(recipe 의 공구, `robot.yaml grip`·`cameras.yaml tools` 의 공구, `hook_rois` 의 후크, `fetch.trays` ↔ 자세)은 관제가 시작할 때 오류로 알린다.
 - **영상 받는 방법은 launch 의 `camera_mode`(real / udp / topic)로 고른다** ([README](../README.md)). 토픽은 `work_common/camera_topics.py` 한 곳에서 정하고 비전과 관제 모니터가 같은 방식을 쓴다.
   udp 는 `/camera_udp/<카메라>/image_raw` 로 따로 나오고 **Depth 가 없다** (손목 공구 좌표는 `NO_DEPTH`). 시각은 받은 시각이라 2.5초를 더 기다린다 (`cameras.yaml udp.settle_s`).
 - 구독은 `CAMERA_QOS`(BEST_EFFORT), 해상도는 학습과 같은 640×480.
 - 요청 이후에 찍힌 영상만 쓴다. depth 는 color 와 시각·`frame_id` 가 같아야 한다 (`align_depth: true`).
 - 카메라와 비전을 다른 PC 에서 실행하면 시간을 동기화한다.
-- 공구 모델(`tool_model`)의 클래스 이름은 `tools.yaml` 키와 같아야 한다. 고리는 공구 모델에 없다.
-- 걸기 모델(`hang_model`, 손목 카메라)의 클래스는 `ring`(공구 고리)·`pin`(타공판 걸쇠) 두 개. `hook` 은 후크 자리(H01~H06)를 뜻하므로 클래스 이름으로 쓰지 않는다.
+- 공구 모델(`tool_model`, tool_best.pt)의 클래스 `Cutter`·`Wrench`·`Screwdriver`·`Hammer` 는 detector 가 소문자로 바꿔 `tools.yaml` 키와 맞춘다. 고리·후크는 공구 모델에 없다.
+- 걸기 모델(`hang_model`, 손목 카메라)의 클래스는 `ring`(공구 고리)·`pin`(타공판 걸쇠) 두 개. `hook` 은 후크 자리(H01~H04)를 뜻하므로 클래스 이름으로 쓰지 않는다.
 
-그림: `docs/diagrams/` (0 구성, 1 상태는 PNG / 2 건네기, 3 정리, 4 조립, 5 정지, 6 시작 점검은 Mermaid `.mmd`)
+그림: `docs/diagrams/` (0 구성, 1 상태, 7 노드, 8 하드웨어·소프트웨어는 PNG / 2 건네기, 3 정리, 4 조립, 5 정지, 6 시작 점검은 Mermaid `.mmd`)

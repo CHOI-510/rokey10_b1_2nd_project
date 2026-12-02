@@ -16,6 +16,8 @@ from work_robot.motion import Motion, dsr_safety  # noqa: E402
 from work_robot.robot_node import DsrMotion, RobotNode  # noqa: E402
 
 POSE = [400.0, 0.0, 200.0, 0.0, 180.0, 0.0]
+BOARD = [620.0, 0.0, 300.0]          # side_view 로 잰 공구 중앙 (판 앞면 x, 시험용 작업영역 기준)
+HOOK = [650.0, 0.0, 200.0]           # 후크 자리. + hang_view.offset_mm -> POSE
 
 
 class FakeMotion(Motion):
@@ -25,7 +27,7 @@ class FakeMotion(Motion):
         self.dsr_state, self.recovered = 1, 0             # 두산 상태 번호 (1 STANDBY)
 
     def __getattribute__(self, name):
-        if name in ('move_to', 'grip', 'approach_hook', 'leave_hook', 'approach_table', 'lift',
+        if name in ('move_to', 'grip', 'approach_board', 'leave_board', 'approach_table', 'lift',
                     'place_tray', 'to_hang_view', 'hang', 'release', 'retreat', 'stop'):
             def call(*args):
                 self.calls.append(name)
@@ -74,10 +76,9 @@ class Handle:
 def node():
     n = RobotNode.__new__(RobotNode)                   # ROS 통신 없이 로직만
     n.cfg, n.motion, n.lock, n.busy = Config(), FakeMotion(), threading.Lock(), False
-    n.cfg.tools['hammer'].update(grip_width_mm=25.0, grip_command_mm=20.0)
-    n.cfg.hooks['H01']['default_grasp_posx'] = POSE
+    n.cfg.load('robot')['grip']['hammer'].update(width_mm=25.0, command_mm=20.0)
+    n.cfg.load('robot')['hang_view'] = {'offset_mm': [-250.0, 0.0, 0.0], 'abc_deg': POSE[3:]}
     n.cfg.poses['tray'] = POSE
-    n.cfg.poses['hang_H01'] = POSE
     n.workspace, n.grip_tol, n.max_width = {'x': [200, 700], 'y': [-400, 400], 'z': [20, 700]}, 6, 110
     n.watch, n.lost, n.stop_at, n.goal_seq = ControlWatch(1.0), '', 0.0, 0
     n.lost_code, n.safety, n.safety_detail = ErrorCode.CONTROL_LOST, RobotSafety.NORMAL, 'STANDBY'
@@ -88,7 +89,8 @@ def node():
 
 
 def pick(**kw):
-    args = dict(tool_id='hammer', pick_from='HOOK', pick_hook_id='H01', place_to='TRAY', place_id='tray')
+    args = dict(tool_id='hammer', pick_from='HOOK', pick_hook_id='H01', place_to='TRAY', place_id='tray',
+                has_target=True, target=GraspTarget(class_id='hammer', point_mm=BOARD))
     return Handle(PickPlace.Goal(**{**args, **kw}))
 
 
@@ -107,9 +109,9 @@ def target(x=400.0, yaw=0.0):
 
 def test_full_sequences(node):
     assert node.do_pick_place(pick()).success
-    assert node.motion.calls == ['approach_hook', 'grip', 'leave_hook', 'place_tray', 'release', 'retreat']
+    assert node.motion.calls == ['approach_board', 'grip', 'leave_board', 'place_tray', 'release', 'retreat']
     node.motion.calls.clear()
-    view = node.do_pick_place(pick(place_to='HANG_VIEW', place_id='H01', **target()))
+    view = node.do_pick_place(pick(place_to='HANG_VIEW', place_id='H01', hook_mm=HOOK, **target()))
     assert view.success and list(view.reached_posx) == POSE
     assert node.motion.calls == ['approach_table', 'grip', 'lift', 'to_hang_view']
     node.motion.calls.clear()
@@ -118,12 +120,42 @@ def test_full_sequences(node):
 
 
 @pytest.mark.parametrize('goal', [
-    target(float('nan')), target(9999.0), target(yaw=float('nan')), dict(pick_from='TABLE'),
-    dict(tool_id='cutter'), dict(tool_id='없음'), dict(pick_hook_id='H02'), dict(place_id='tray_2'),
+    target(float('nan')), target(9999.0), target(yaw=float('nan')), dict(pick_from='TABLE', has_target=False),
+    dict(tool_id='없음'), dict(pick_hook_id='H09'), dict(place_id='tray_2'),
+    dict(has_target=False), dict(target=GraspTarget(point_mm=[818.0, 9999.0, 300.0])),  # 꺼내기: 좌표 없음 / y 범위 밖
     dict(place_to='HOOK', place_id='H01'), dict(place_to='HOOK', place_id='H01', **target()),
-    dict(place_to='HANG_VIEW', place_id='H01'), hang_goal(has_hang=False), hang_goal(ring_mm=[float('nan')] * 3),
-    hang_goal(pin_mm=[9999.0, 0.0, 0.0]), hang_goal(place_to='TRAY', place_id='tray')])
+    dict(place_to='HANG_VIEW', place_id='H01'), dict(place_to='HANG_VIEW', place_id='H01', **target()),  # hook_mm 없음
+    dict(place_to='HANG_VIEW', place_id='H01', hook_mm=[float('nan')] * 3, **target()),
+    hang_goal(has_hang=False), hang_goal(ring_mm=[float('nan')] * 3),
+    hang_goal(pin_mm=[400.0, 9999.0, 0.0]), hang_goal(place_to='TRAY', place_id='tray')])
 def test_bad_goal_never_moves(node, goal):
+    res = node.do_pick_place(pick(**goal))
+    assert not res.success and res.failed_stage == 'CHECK' and node.motion.calls == []
+
+
+def test_measured_pin_x_is_not_a_tcp_target(node):
+    """비전이 잰 걸쇠는 판 근처(x 810)일 수 있다. 공구를 쥔 뒤 그 이유로 거절하지 않는다 (걸기 TCP 자세는 Motion 이 check_pose 로)"""
+    assert node.do_pick_place(pick(**hang_goal(pin_mm=[810.0, 0.0, 400.0], ring_mm=[808.0, 0.0, 395.0]))).success
+
+
+def test_motion_can_check_computed_pose(node):
+    node.motion.check_pose = lambda name, posx: node._check_point(name, posx, 6)   # robot_node.__init__ 와 같게
+    assert node.motion.check_pose('hang', POSE) == POSE
+    with pytest.raises(Exception):
+        node.motion.check_pose('hang', [900.0, 0.0, 200.0, 0.0, 90.0, 0.0])
+    assert Motion().check_pose('x', POSE) == POSE                    # 연결 전 기본값
+
+
+def test_board_target_x_is_not_checked(node):
+    """side_view 는 y, z 만 잰다. x(판 앞면 818)는 작업영역 밖이어도 된다 -> 깊이는 DsrMotion 이 손목 depth 로"""
+    assert node.do_pick_place(pick(target=GraspTarget(point_mm=[818.0, 0.0, 300.0]))).success
+
+
+@pytest.mark.parametrize('change, goal', [
+    (lambda c: c.load('robot').update(hang_view={'offset_mm': None, 'abc_deg': POSE[3:]}),
+     dict(place_to='HANG_VIEW', place_id='H01', hook_mm=HOOK, **target()))])   # 걸기 촬영 자세를 모름
+def test_missing_robot_config_never_moves(node, change, goal):
+    change(node.cfg)
     res = node.do_pick_place(pick(**goal))
     assert not res.success and res.failed_stage == 'CHECK' and node.motion.calls == []
 
@@ -157,7 +189,7 @@ def test_cancel_during_motion_stops_immediately(node):
     handle = pick()
 
     def on_call(name):
-        if name == 'leave_hook':                       # 동작 중에 취소가 들어옴
+        if name == 'leave_board':                      # 동작 중에 취소가 들어옴
             handle.is_cancel_requested = True
             node.on_cancel(handle)
     node.motion.on_call = on_call
@@ -169,7 +201,7 @@ def test_cancel_during_motion_stops_immediately(node):
 def test_unconnected_motion_reports_not_implemented(node):
     node.motion = Motion()
     res = node.do_pick_place(pick())
-    assert res.error_code == ErrorCode.NOT_IMPLEMENTED and 'approach_hook' in res.message
+    assert res.error_code == ErrorCode.NOT_IMPLEMENTED and 'approach_board' in res.message
 
 
 @pytest.mark.parametrize('pose', [
@@ -182,10 +214,11 @@ def test_pose_must_be_six_numbers(node, pose):
 
 
 @pytest.mark.parametrize('values', [
-    {'grip_command_mm': None}, {'grip_width_mm': None}, {'grip_width_mm': float('nan')},
-    {'grip_command_mm': 500}, {'grip_command_mm': -1}, {'grip_force_n': 0}])
+    {'command_mm': None}, {'width_mm': None}, {'width_mm': float('nan')},
+    {'command_mm': 500}, {'command_mm': -1}, {'force_n': 0},
+    {'open_mm': None}, {'open_mm': 20.0}, {'open_mm': 200.0}])                # 공구보다 좁게 / 그리퍼보다 넓게 벌림
 def test_bad_gripper_config_never_moves(node, values):
-    node.cfg.tools['hammer'].update(values)
+    node.cfg.load('robot')['grip']['hammer'].update(values)
     assert not node.do_pick_place(pick()).success and node.motion.calls == []
 
 
@@ -193,9 +226,9 @@ def test_gripper_gets_command_width_not_expected_width(node):
     sent = []
     node.motion = NS(abort=threading.Event(), state=lambda: ('STOPPED', 'EMPTY', time.monotonic()),
                      grip=lambda *a: sent.append(a), grip_width=lambda: 25.0,
-                     **{k: (lambda *a: None) for k in ('approach_hook', 'leave_hook', 'place_tray',
+                     **{k: (lambda *a: None) for k in ('approach_board', 'leave_board', 'place_tray',
                                                        'release', 'retreat')})
-    assert node.do_pick_place(pick()).success and sent == [(20.0, 30.0)]
+    assert node.do_pick_place(pick()).success and sent == [(20.0, 20.0)]
 
 
 def test_bad_reached_pose_is_failure(node):
@@ -245,7 +278,7 @@ def test_goal_without_control_is_rejected(node):
     assert node.on_goal(None) == GoalResponse.ACCEPT
 
 
-@pytest.mark.parametrize('when', ['leave_hook', 'retreat'])
+@pytest.mark.parametrize('when', ['leave_board', 'retreat'])
 def test_losing_control_during_motion_stops_and_fails(node, when):
     def on_call(name):
         if name == when:
@@ -255,7 +288,7 @@ def test_losing_control_during_motion_stops_and_fails(node, when):
     assert node.on_goal(None) == GoalResponse.ACCEPT
     res = node.do_pick_place(pick())
     assert not res.success and res.error_code == ErrorCode.CONTROL_LOST and 'stop' in node.motion.calls
-    if when == 'leave_hook':
+    if when == 'leave_board':
         assert 'place_tray' not in node.motion.calls
     node.motion.on_call = lambda name: None
     assert node.on_goal(None) == GoalResponse.ACCEPT and node.lost == ''      # 새 관제와 다시 시작 가능
@@ -328,13 +361,15 @@ def test_motion_started_tells_control_if_robot_moved(node):
 
 def test_tool_is_given_to_motion(node):
     assert node.do_pick_place(pick()).success
-    assert node.do_pick_place(pick(place_to='HANG_VIEW', place_id='H01', **target())).success
+    assert node.do_pick_place(pick(place_to='HANG_VIEW', place_id='H01', hook_mm=HOOK, **target())).success
     assert node.do_pick_place(pick(**hang_goal())).success
     args = dict(node.motion.args)                                   # 동작 이름 -> 받은 인자
-    assert args['approach_hook'][1]['id'] == 'hammer' and args['approach_hook'][2] is None
-    assert args['leave_hook'][1]['id'] == args['place_tray'][1]['id'] == args['approach_table'][1]['id'] == 'hammer'
-    assert args['to_hang_view'][1]['id'] == 'hammer' and args['to_hang_view'][2] == POSE
-    assert args['hang'][1]['id'] == 'hammer' and args['hang'][2:] == (RING, PIN)
+    board, tool = args['approach_board']
+    assert list(board.point_mm) == BOARD and tool['id'] == 'hammer'
+    assert tool['grip']['width_mm'] == 25.0                         # 그리퍼 값은 robot.yaml grip
+    assert args['leave_board'][1]['id'] == args['place_tray'][1]['id'] == args['approach_table'][1]['id'] == 'hammer'
+    assert args['to_hang_view'][0]['id'] == 'hammer' and args['to_hang_view'][1] == POSE   # 후크 자리 + offset
+    assert args['hang'][0]['id'] == 'hammer' and args['hang'][1:] == (RING, PIN)
 
 
 def test_state_echoes_heard_control_id(node):
@@ -351,8 +386,11 @@ def test_state_echoes_heard_control_id(node):
 def test_self_check_reports_without_moving(node):
     from work_interfaces.srv import SelfCheck
     r = node.on_check(SelfCheck.Request(), SelfCheck.Response())
-    assert r.success and any('그리퍼 값' in w for w in r.warnings) and node.motion.calls == []
-    assert any('H02' in w and 'default_grasp_posx' in w for w in r.warnings)
+    assert r.success and not any('grip 값' in w for w in r.warnings) and node.motion.calls == []   # 4종 모두 채움
+    node.cfg.load('robot')['grip']['cutter']['width_mm'] = None
+    r = node.on_check(SelfCheck.Request(), SelfCheck.Response())
+    assert any('grip 값' in w and 'cutter' in w for w in r.warnings)
+    assert not any('hang_view' in w for w in r.warnings)                           # 걸기 자세 채움
     node.workspace, node.watch = None, ControlWatch(1.0)
     r = node.on_check(SelfCheck.Request(), SelfCheck.Response())
     assert not r.success and len(r.problems) == 2
@@ -379,7 +417,7 @@ def test_state_reports_safety(node):
 
 def test_pendant_estop_stops_motion_and_blocks_goals(node):
     def on_call(name):
-        if name == 'leave_hook':                       # 동작 중 펜던트 비상정지
+        if name == 'leave_board':                      # 동작 중 펜던트 비상정지
             node.motion.dsr_state, node.safety = 6, RobotSafety.EMERGENCY_STOP
             node._watch_once()
     node.motion.on_call = on_call

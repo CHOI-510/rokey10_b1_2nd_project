@@ -7,9 +7,13 @@
 - state() 는 5Hz 로 불린다 -> 막히지 않아야 하고, 실제 상태를 읽어야 한다. 모르면 UNKNOWN
   세 번째 값은 장비에서 상태를 읽은 순간의 time.monotonic(). 저장해 둔 값을 주면 저장할 때의 시각을 준다
 - 실패는 MotionError(단계, 설명, 에러코드) 로 알린다
-- tool 은 tools.yaml 의 공구 항목(dict) + 'id'. 걸 때 고리 위치는 LocateHang 의 ring_mm 으로 받는다
-- 후크 자세(board.yaml default_grasp_posx)는 그 후크의 기본 공구 기준이다. 다른 공구를 걸거나 꺼낼 때는 tool 로 보정한다
-- safety() 는 5Hz 로 불린다 (state() 처럼 막히지 않게). 펜던트 비상정지를 관제가 알아차리는 유일한 길이다"""
+- tool 은 tools.yaml 의 공구 항목(dict) + 'id' + 'grip'(robot.yaml grip.<공구>: width_mm·open_mm·command_mm·force_n)
+- approach_board·approach_table 은 다가가기 전에 그리퍼를 tool['grip']['open_mm'] 로 벌린다 (공구 폭 + 20)
+- 후크 앞 자세는 티칭하지 않는다. 꺼낼 때는 비전이 side_view 로 잰 공구 중앙(target.point_mm 의 y, z. x 는 판 앞면 기준값),
+  걸 때는 robot_node 가 후크 자리 + robot.yaml hang_view 로 계산한 자세를 받는다. 걸 때 고리 위치는 LocateHang 의 ring_mm
+- safety() 는 5Hz 로 불린다 (state() 처럼 막히지 않게). 펜던트 비상정지를 관제가 알아차리는 유일한 길이다
+- 노드가 미리 검사할 수 없는, 여기서 계산한 TCP 자세(꺼내기 접근점·걸기 자세 등)는 움직이기 전에
+  self.check_pose(이름, posx) 로 작업영역을 검사한다 (밖이면 MotionError). 노드가 robot.yaml workspace_mm 으로 연결해 준다"""
 import threading
 import time
 
@@ -51,6 +55,10 @@ class Motion:
     def __init__(self):
         self.abort = threading.Event()         # STOP 이 오면 켜지고, 새 goal 을 받을 때 꺼진다
 
+    def check_pose(self, name, posx):
+        """계산한 TCP 자세의 작업영역 검사. robot_node 가 실제 검사로 바꿔 끼운다."""
+        return list(posx)
+
     def check_abort(self):
         if self.abort.is_set():
             raise MotionError('', 'aborted', ErrorCode.CANCELLED)
@@ -64,17 +72,20 @@ class Motion:
     # 그리퍼
     def grip(self, command_mm, force_n): raise NotImplementedError('grip')
     def grip_width(self): raise NotImplementedError('grip_width')
-    # 집기 (grip 직전까지) / 들기 / 놓기. target 은 GraspTarget 또는 None (후크는 default_grasp_posx 사용)
-    def approach_hook(self, hook, tool, target): raise NotImplementedError('approach_hook')
-    def leave_hook(self, hook, tool): raise NotImplementedError('leave_hook')
+    # 집기 (grip 직전까지) / 들기 / 놓기. target 은 GraspTarget
+    # approach_board: y, z 를 target.point_mm 에 맞추고 판 앞면에서 robot.yaml board.approach_mm 떨어진 곳으로 간 뒤,
+    #                 손목 RealSense depth 로 공구까지 거리(x)를 재서 들어간다. 그리퍼는 다가가기 전 tool['grip']['open_mm']
+    # leave_board: board.lift_mm 들어 올려 고리를 후크에서 빼고 앞(-x)으로 나온다
+    def approach_board(self, target, tool): raise NotImplementedError('approach_board')
+    def leave_board(self, target, tool): raise NotImplementedError('leave_board')
     def approach_table(self, target, tool): raise NotImplementedError('approach_table')
     def lift(self): raise NotImplementedError('lift')
     def place_tray(self, posx, tool): raise NotImplementedError('place_tray')
     # 정리 2단계 (공구를 쥔 채). ring_mm/pin_mm: LocateHang 이 같은 프레임에서 잰 고리·걸쇠 중심 (base, mm)
-    # to_hang_view: 들어 올린 뒤 그 후크의 hang_view_pose(posx) 로. 쥔 공구가 부딪히지 않게 경로를 잡는다
+    # to_hang_view: 들어 올린 뒤 촬영 자세(posx, robot_node 가 후크 좌표로 계산)로. 쥔 공구가 부딪히지 않게 경로를 잡는다
     # hang: (pin - ring) 만큼 보정한 자세로 고리를 걸쇠에 건다. 계산·MoveIt 계획은 여기서 한다
-    def to_hang_view(self, hook, tool, posx): raise NotImplementedError('to_hang_view')
-    def hang(self, hook, tool, ring_mm, pin_mm): raise NotImplementedError('hang')
+    def to_hang_view(self, tool, posx): raise NotImplementedError('to_hang_view')
+    def hang(self, tool, ring_mm, pin_mm): raise NotImplementedError('hang')
     def release(self): raise NotImplementedError('release')
     def retreat(self): raise NotImplementedError('retreat')
 

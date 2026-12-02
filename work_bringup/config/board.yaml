@@ -1,18 +1,5 @@
-# 타공판 후크. 좌표는 티칭값(base, mm/deg posx). 빈 자리 방식에서도 후크 목록은 고정.
-# hooks.*.approach_dir · lift_mm · default_grasp_posx 는 로봇(DsrMotion)이, rois 는 비전이, 나머지는 관제가 읽는다.
-tray_areas_mm: null         # 트레이 칸 영역 (base, mm). 여기 있는 공구는 집거나 정리하지 않고, 칸이 차 있으면 놓지 않음
-                            # id 는 control.yaml fetch.trays 와 poses.yaml 자세 이름과 같게. 정하지 않으면 공구를 찾지 않음
-                            # 예) [{id: tray, x: [300, 360], y: [-350, -200]}, {id: tray_2, x: [370, 430], y: [-350, -200]}]
-holder: null                # (옵션) 드라이버 꽂는 홀더 posx. DsrMotion 이 읽는다 (관제는 쓰지 않음)
-hooks:
-  H01: {size: L, default_tool: hammer,      rois: {side_view: null}, view_pose: board_H01, hang_view_pose: hang_H01, default_grasp_posx: null, approach_dir: [0, -1, 0], lift_mm: 30}
-  H02: {size: M, default_tool: wrench,      rois: {side_view: null}, view_pose: board_H02, hang_view_pose: hang_H02, default_grasp_posx: null, approach_dir: [0, -1, 0], lift_mm: 30}
-  H03: {size: S, default_tool: screwdriver, rois: {side_view: null}, view_pose: board_H03, hang_view_pose: hang_H03, default_grasp_posx: null, approach_dir: [0, -1, 0], lift_mm: 30}
-  H04: {size: M, default_tool: spanner,     rois: {side_view: null}, view_pose: board_H04, hang_view_pose: hang_H04, default_grasp_posx: null, approach_dir: [0, -1, 0], lift_mm: 30}
-  H05: {size: S, default_tool: cutter,      rois: {side_view: null}, view_pose: board_H05, hang_view_pose: hang_H05, default_grasp_posx: null, approach_dir: [0, -1, 0], lift_mm: 30}
-  H06: {size: L, default_tool: null,        rois: {side_view: null}, view_pose: board_H06, hang_view_pose: hang_H06, default_grasp_posx: null, approach_dir: [0, -1, 0], lift_mm: 30}
-# rois: 카메라별 후크 영역 (픽셀 [x0, y0, x1, y1]). board_check 에 쓸 카메라 것만 채우면 됨
-# size 비교: S < M < L (공구 hook_size 이상인 후크에 걸 수 있음. control.yaml tidy.any_hook: true 일 때만 다른 후크를 씀)
-# hang_view_pose: 정리할 때 공구를 쥔 채 이 자세로 와서 손목 카메라로 고리(ring)·걸쇠(pin)를 본다 (poses.yaml 이름)
-#   고리와 걸쇠가 한 화면에 같이 보이게 티칭 (두 점을 같은 프레임에서 잰다)
-# default_grasp_posx: refine 없이 이 후크의 기본 공구(default_tool)를 꺼낼 때의 자세. 걸 때도 기준 자세로 씀
+# [공통 이름표] 타공판 후크 이름만 둔다. 좌표·자세는 config 에 없다.
+# - 후크 위치와 걸린 공구 위치: 비전이 side_view 로 잰다 (InspectBoard -> HookState.point_mm)
+# - 어느 공구든 빈 후크 아무 데나 건다 (공구별 자리·크기 없음)
+# - 후크마다 side_view 에서 볼 영역은 비전 담당 cameras.yaml side_view.hook_rois
+hooks: [H01, H02, H03, H04]

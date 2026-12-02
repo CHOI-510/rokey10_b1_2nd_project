@@ -20,20 +20,16 @@ sequenceDiagram
   rect rgb(230,241,251)
   Note over C,VI: state=BUSY · current_job=FETCH screwdriver
   C->>R: MoveTo(home) 고정 카메라 앞을 비켜 줌 (이미 home 이면 생략)
-  C->>VI: InspectBoard (board_check 카메라)
-  VI-->>C: hooks[] (H03 = screwdriver)
+  C->>VI: InspectBoard (board_check = side_view)
+  VI-->>C: hooks[] (H03 = screwdriver, point_mm = 공구 seg 중앙 y·z, side_view 보정)
   alt 타공판에 있음
+    Note over C: 좌표가 없으면(보정 없음·종류 모름) "위치를 못 쟀어요" HOLD
     C->>VI: LocateTools (table_scan 카메라) → tray_occupied
-    VI-->>C: 차 있는 트레이 칸 [tray] → 빈 칸 tray_2 (다 차 있으면 집기 전에 "트레이를 비워 주세요" HOLD)
-    opt refine_with_wrist = true
-      C->>R: MoveTo(board_H03)
-      R-->>C: reached_posx
-      C->>VI: LocateTools (hook_refine 카메라, [screwdriver], capture_posx)
-      VI-->>C: GraspTarget
-    end
-    C->>R: PickPlace(screwdriver, HOOK H03 → TRAY tray_2)
-    R-->>C: feedback APPROACH → GRASP → LIFT → UNHOOK → PLACE
-    R-->>C: success · grip_width_mm
+    VI-->>C: 트레이 칸 tray 비어 있음 (다 차 있으면 집기 전에 "트레이를 비워 주세요" HOLD)
+    C->>R: PickPlace(screwdriver, HOOK H03 → TRAY tray, target = H03 point_mm)
+    Note over R: open_mm 로 벌림 → y·z 맞춰 판 앞 board.approach_mm(100) → 손목 RealSense depth 로 거리 재고 들어가 잡기 → lift_mm 들어 올려 빼기
+    R-->>C: feedback APPROACH → GRASP → LIFT → PLACE → RELEASE → RETREAT
+    R-->>C: success · grip_width_mm (width_mm ± 6 이면 파지 성공)
     C->>VI: InspectBoard (board_check 카메라) 확인
     VI-->>C: H03 비어 있음
   else 타공판에 없음 → 작업대
@@ -47,7 +43,7 @@ sequenceDiagram
   end
 
   rect rgb(234,243,222)
-  Note over C,VI: state=READY · tools.screwdriver=HANDED@tray_2 · task_result=PASS
+  Note over C,VI: state=READY · tools.screwdriver=HANDED@tray · task_result=PASS
   Note over C,R: 설정·좌표 검사에서 실패(motion_started=false)면 움직이지 않았으므로 STOPPED 없이 그 작업만 HOLD
   C->>V: /announce "트레이에 놨어요"
   V->>W: TTS

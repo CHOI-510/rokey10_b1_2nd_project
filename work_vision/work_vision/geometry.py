@@ -1,8 +1,8 @@
 # STATUS: DONE | 비전 | 캘리브레이션 파일 필요
 """카메라별 좌표 계산. 카메라마다 픽셀 -> base 좌표(project)만 다르다.
-- 고정 카메라: 호모그래피 (픽셀 -> 작업대 XY mm), z = 작업대 높이 + 공구 두께
+- 고정 카메라: 호모그래피 (픽셀 -> 작업대 XY mm), z = 작업대 윗면
 - 손목 카메라: 정렬된 depth + CameraInfo + (촬영 자세 @ 핸드아이). 촬영 자세와 핸드아이는 같은 TCP 기준
-point_mm 의 z 는 모든 카메라에서 공구 윗면이다. 좌표를 믿을 수 없으면 ValueError (NaN 을 내보내지 않는다).
+point_mm 의 z: 손목 카메라는 depth 로 잰 공구 표면, 고정 카메라는 작업대 윗면. 좌표를 믿을 수 없으면 ValueError (NaN 을 내보내지 않는다).
 설정값이 없어서 못 구하면 MissingCalibration (ValueError 의 한 종류) -> 비전은 NO_CALIBRATION 으로 답한다."""
 import numpy as np
 from work_common import geometry as g
@@ -47,10 +47,8 @@ class HomographyGeometry:
         self.H, self.z = np.asarray(H, dtype=float), float(table_z_mm)
 
     def projector(self, det, frame, tool):
-        if not tool.get('thickness_mm'):
-            raise MissingCalibration(f'tools.yaml {det.class_id}.thickness_mm 없음 (z 를 알 수 없음)')
-        z = self.z + tool['thickness_mm']
-        return lambda uv: np.array([*g.homography_apply(self.H, *uv), z])
+        """z = 작업대 윗면 (위에서 보는 2D 카메라는 공구 높이를 모른다. 잡는 높이는 로봇이 정한다)."""
+        return lambda uv: np.array([*g.homography_apply(self.H, *uv), self.z])
 
     def plane_projector(self, det, frame):
         """작업대 평면 위치만 (트레이 칸 확인용, 공구 두께가 없어도 된다)."""
@@ -79,3 +77,18 @@ class DepthGeometry:
 
     def plane_projector(self, det, frame):
         return self.projector(det, frame, {})
+
+
+class BoardGeometry:
+    """side_view: 픽셀 -> 타공판 앞면 위의 점 (base). 호모그래피가 (y, z) mm 를 주고 x 는 판 앞면으로 고정.
+    공구는 판 앞에 떠서 매달려 있으므로 x 는 기준값일 뿐이다 (실제 깊이는 로봇이 손목 RealSense depth 로 잰다)."""
+
+    def __init__(self, H, board_x_mm):
+        self.H, self.x = np.asarray(H, dtype=float), float(board_x_mm)
+
+    def point(self, uv):
+        y, z = g.homography_apply(self.H, *uv)
+        p = np.array([self.x, y, z], dtype=float)
+        if not np.all(np.isfinite(p)):
+            raise ValueError('타공판 좌표가 유효하지 않음')
+        return p

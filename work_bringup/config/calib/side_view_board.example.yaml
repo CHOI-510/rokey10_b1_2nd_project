@@ -1,0 +1,7 @@
+# 파일명을 side_view_board.yaml 로 바꾸고 cameras.yaml side_view.board_homography 에 적어서 사용.
+# 픽셀(u,v,1) -> 타공판 앞면의 base (y, z) mm, 3x3. x 는 cameras.yaml side_view.board_x_mm
+# 타공판 앞면의 점 4개 이상(구멍 등)의 픽셀 좌표와 로봇으로 찍은 base (y, z) 로 cv2.findHomography 계산
+H:
+  - [1.0, 0.0, 0.0]
+  - [0.0, 1.0, 0.0]
+  - [0.0, 0.0, 1.0]

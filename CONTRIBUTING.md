@@ -10,12 +10,12 @@
 - **`main` 에 바로 push 하지 않는다. `git push --force` 도 쓰지 않는다.** 모든 변경은 PR 로 합친다.
 - **공개 저장소다.** `.env`, API 키, 실제 IP, 얼굴·개인정보가 나온 사진, 공개하면 안 되는 자료를 올리지 않는다.
   지워도 Git 기록에 남는다. **키를 올렸다면 바로 폐기하고 새로 발급**한 뒤 팀에 알린다.
-- 실제 IP 가 들어가는 설정(`robot.yaml` 의 `host`, 카메라 `udp.targets`)은 커밋하지 않는다.
+- 팀 네트워크의 실제 IP(카메라 `udp.targets`, 개인 PC 주소 등)는 커밋하지 않는다. 장비 공장 기본 주소(RG2 툴체인저 `192.168.1.1`)는 괜찮다.
 - **맡은 파트만 바꾼다.** 아래 공통 부분은 먼저 관제 담당과 상의하고, **따로 PR 을 만들어 먼저 합친다.**
   `work_interfaces`, `work_common`, `work_control`, `work_fake`, launch, 설정 항목(키) 이름, `*_template.py` 가 아닌 통신·안전 검사 코드
   (표시된 import 한 줄을 바꾸는 것은 괜찮다)
 - 메시지가 바뀌면 모두 최신 `main` 을 가져와 다시 빌드한다.
-- `tools.yaml`, `board.yaml` 은 여러 파트가 같이 쓴다. 맡은 값만 바꾼다.
+- 설정 파일은 파일마다 담당이 있다 (`robot.yaml`·`poses.yaml` 로봇, `cameras.yaml` 비전, `control.yaml` 관제, `tools.yaml`·`board.yaml` 공통). 맡은 파일의 값만 바꾼다 ([work_bringup/config/README.md](work_bringup/config/README.md)).
 - PR 은 작게 나누고, **한 번에 하나씩** 합친다. 권장 순서: 비전 → 로봇 → 조립 판단 → 음성 → DB·UI (먼저 끝난 파트부터 합쳐도 된다).
 
 ## 처음 한 번
