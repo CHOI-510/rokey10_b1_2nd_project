@@ -57,7 +57,7 @@ board:
 #   위치 = 후크 위치(board.yaml) + offset_mm, 방향 = abc_deg (ZYZ). 후크 4곳 모두 이 한 세트로 계산한다
 #   처음 값은 가정: 판에서 250 mm 앞, 같은 높이, 그리퍼가 판(+x)을 향함. 저속으로 확인하고 고리·걸쇠가 한 화면에 들어오게 조정
 hang_view:
-  offset_mm: [-250.0, 0.0, 0.0]   # 가정값. 손목 depth 가 잘 재지는 거리(view_x_mm 450 근처)에 맞추는 것을 권장
+  offset_mm: [-150.0, 0.0, 0.0]   # 가정값. 손목 depth 가 잘 재지는 거리(view_x_mm 450 근처)에 맞추는 것을 권장
   abc_deg: [0.0, 90.0, 90.0]   # board.abc_deg 와 같게 (카메라가 그리퍼 위). 저속 확인
 # 매트에 놓기 (DsrMotion 만 읽음, core_project 실물 시험값). 놓기 자세는 poses.yaml tray
 place:
