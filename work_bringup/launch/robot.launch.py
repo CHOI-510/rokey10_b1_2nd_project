@@ -9,6 +9,7 @@ m0609_rg2_bringup/launch/bringup.launch.py(수업 패키지)와 같은 노드를
      드라이버가 떠 있으면 로봇 노드가 그리퍼를 못 잡는다. 손가락 관절은 joint_state_publisher 가 0 으로 채워서
      move_group 의 로봇 상태도 빠짐없이 채워진다.
   2. rviz (기본 false)
+  3. dsr_controller2 로거는 WARN 이상만 (로봇 노드의 0.1 초 상태 읽기마다 찍히는 INFO 를 숨김)
 
 수업 패키지의 bringup_camera.launch.py 는 real 모드에서 OnRobot 드라이버와 realsense2_camera_node 를 띄워
 그리퍼(Modbus)와 손목 카메라(cobot_camera robot_view)를 뺏으므로 쓰지 않는다.
@@ -82,6 +83,9 @@ def generate_launch_description():
         package='controller_manager', executable='ros2_control_node', namespace='dsr01',
         parameters=[{'robot_description': robot_description}, {'update_rate': 100},
                     PathJoinSubstitution([FindPackageShare('dsr_controller2'), 'config', 'dsr_controller2.yaml'])],
+        # 로봇 노드가 0.1 초마다 상태를 읽을 때마다 'get_robot_state_cb() called ...' 가 INFO 로 찍혀 로그가 묻힌다.
+        # 이 로거만 WARN 이상 (컨트롤러 알람 level 2 이상은 그대로 보임)
+        ros_arguments=['--log-level', 'dsr_controller2:=warn'],
         output='both')
     jsb_spawner = Node(
         package='controller_manager', executable='spawner', namespace='dsr01',
