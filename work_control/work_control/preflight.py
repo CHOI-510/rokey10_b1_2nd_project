@@ -5,14 +5,14 @@
 항목                필수   확인하는 것
 robot              O     로봇 Action 서버, 이 관제 시작 뒤 측정한 RobotState(STOPPED + EMPTY, 안전 상태 정상),
                          로봇이 이 관제의 heartbeat 를 듣는지(control_id 왕복), 끝나지 않은 goal, 로봇 자체 점검
-board_check        O     후크 확인 카메라 영상, 공구 모델, 후크 ROI (타공판 좌표 보정값이 없으면 WARN: 꺼내기·걸기 불가)
+board_check        O     후크 확인 카메라 영상, 공구 모델, 후크 ROI
 table_scan         O     작업대 카메라 영상, 공구 모델, 좌표 보정값, 트레이 영역
 table_refine       -     손목 카메라 영상·depth·보정값 (없으면 방향 모르는 공구를 정리하지 못함)
 hook_refine        -     손목 카메라 영상·depth·보정값 (없으면 타공판에서 꺼내지 못함)
 hang_check         -     손목 카메라 영상·depth·보정값, 걸기 모델(ring·pin) (없으면 정리(걸기)를 못 함)
 assembly           -     조립 판단 서비스·자체 점검(API 키)·조립 사진 카메라. FAIL 이면 조립 시작을 막는다
 voice              -     문장 해석 서비스 (없으면 버튼·CLI 만)
-config             -     실제 로봇에 쓸 자세가 비어 있는지
+config             -     실제 로봇에 쓸 자세가 비어 있는지, 위치가 없는 후크(board.yaml)
 필수 항목이 하나라도 FAIL 이면 READY 가 되지 않는다. 필수가 아닌 FAIL 은 그 기능만 못 쓴다."""
 from work_common import names
 from work_common.types import SAFETY_HALT, Level, Origin, RobotGrip, RobotMotion
@@ -122,8 +122,6 @@ class Preflight:
                     problems.append('공구 모델이 올라오지 않음 (tool_model)')
                 if process == 'board_check' and v.hook_rois == 0:
                     problems.append(f'cameras.yaml {view}.hook_rois 가 없음')
-                if process == 'board_check' and not v.calibrated:
-                    notes.append(f'{view} 타공판 좌표 보정값 없음 -> 타공판에서 꺼내기·걸기를 못 함')
                 if process != 'board_check' and not v.calibrated:
                     problems.append(f'{view} 좌표 보정값 없음')
                 if process != 'board_check' and not v.depth_ok:
@@ -167,4 +165,7 @@ class Preflight:
             empty = [p for p in used_poses(cfg) if cfg.poses.get(p) is None]
             if empty:
                 warnings.append(f'비어 있는 자세(티칭 필요): {", ".join(empty)}')
+        nopos = [h for h in cfg.hooks if not cfg.hook_pos(h)]
+        if nopos:
+            warnings.append(f'board.yaml 위치가 없어 꺼내기·걸기에 못 쓰는 후크: {", ".join(nopos)}')
         return item('config', warnings=warnings)

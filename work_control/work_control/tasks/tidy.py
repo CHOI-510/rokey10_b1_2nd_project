@@ -4,7 +4,7 @@
 TIDY: 작업대(table_scan) 확인 -> 공구마다 STOW 작업을 큐에 넣는다 (낮은 우선순위).
 STOW: 빈 후크 고르기(아무 빈 후크, side_view 좌표가 있는 것) -> 다시 찾기 -> (위/아래 모르면 table_refine 재측정)
       -> PickPlace(TABLE -> HANG_VIEW, hook_mm): 집어서 쥔 채 그 후크 앞 촬영 자세로 (로봇이 후크 좌표로 계산)
-      -> LocateHang(hang_check 손목 카메라): 고리(ring)·걸쇠(pin) 위치. 걸쇠가 그 후크 자리(y, z)와 pin_match_mm 안인지 확인
+      -> LocateHang(hang_check 손목 카메라): 고리(ring)·걸쇠(pin) 위치. 걸쇠가 그 후크 위치(y, z)와 pin_match_mm 안인지 확인
       -> PickPlace(HAND -> HOOK, ring/pin): 로봇이 보정해서 건다 -> board_check 확인.
       LocateHang 이 실패하면 공구를 쥔 채 멈추고(pause) 작업자에게 알린다.
 STOW 사이사이에 FETCH 가 끼어들 수 있다 (scheduler 규칙)."""

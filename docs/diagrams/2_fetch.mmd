@@ -21,18 +21,18 @@ sequenceDiagram
   Note over C,VI: state=BUSY · current_job=FETCH screwdriver
   C->>R: MoveTo(home) 고정 카메라 앞을 비켜 줌 (이미 home 이면 생략)
   C->>VI: InspectBoard (board_check = side_view)
-  VI-->>C: hooks[] (H03 = screwdriver, point_mm = 공구 seg 중앙 y·z, side_view 보정)
+  VI-->>C: hooks[] (H03 = screwdriver, point_mm = H03 고정 위치 board.yaml)
   alt 타공판에 있음
-    Note over C: 좌표가 없으면(보정 없음·종류 모름) "위치를 못 쟀어요" HOLD
+    Note over C: 후크 위치가 없거나 종류를 모르면 "위치를 못 쟀어요" HOLD
     C->>VI: LocateTools (table_scan 카메라) → tray_occupied
     VI-->>C: 트레이 칸 tray 비어 있음 (다 차 있으면 집기 전에 "트레이를 비워 주세요" HOLD)
     Note over C: 시작 점검 hook_refine 이 OK 가 아니면(손목 depth 없음 등) 알리고 HOLD
-    C->>R: MoveTo('board', point_mm = H03 공구 y·z)
-    R-->>C: reached_posx (판 앞 board.approach_mm(100), y·z 정렬 — 로봇이 계산)
+    C->>R: MoveTo('board', point_mm = H03 위치)
+    R-->>C: reached_posx (depth 측정 위치: y·z = H03, x = board.view_x_mm(450) — 로봇이 계산)
     C->>VI: LocateTools (hook_refine = robot_view, [screwdriver], capture_posx)
     VI-->>C: GraspTarget = 손목 RealSense depth 로 잰 잡을 점 3D (못 찾으면 HOLD)
     C->>R: PickPlace(screwdriver, HOOK H03 → TRAY tray, target = 그 3D 점)
-    Note over R: open_mm 로 벌림 → 그 점 앞에서 들어가 잡기 → lift_mm 들어 올려 빼기 (카메라 안 씀)
+    Note over R: open_mm 로 벌림 → 그 점 앞 approach_mm(100)에서 들어가 잡기 → lift_mm 들어 올려 빼기 (카메라 안 씀)
     R-->>C: feedback APPROACH → GRASP → LIFT → PLACE → RELEASE → RETREAT
     R-->>C: success · grip_width_mm (width_mm ± 6 이면 파지 성공)
     C->>VI: InspectBoard (board_check 카메라) 확인

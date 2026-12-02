@@ -218,7 +218,7 @@ class TaskContext:
 
     def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None, hang=None, hook_mm=None):
         """pick_from: HOOK / TABLE / HAND, place_to: TRAY / HOOK / HANG_VIEW
-        target: 잡을 점 (TABLE: LocateTools, HOOK: side_view 공구 중앙), hook_mm: 걸 후크 자리 (HANG_VIEW)
+        target: 잡을 점 (TABLE: LocateTools top_view, HOOK: hook_refine 손목 depth), hook_mm: 걸 후크 위치 (HANG_VIEW)
         hang: LocateHang 응답 (HAND -> HOOK 일 때). 반환: PickPlace 결과 (HANG_VIEW 면 reached_posx 를 씀)"""
         # 실제 로봇은 실제 비전 정보로만 움직인다 (좌표뿐 아니라 후크 점유도 포함)
         self.node.at_pose = None

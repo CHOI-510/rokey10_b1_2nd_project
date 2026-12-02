@@ -26,15 +26,16 @@ grip:
   wrench:      {width_mm: 26.0, open_mm: 46.0, command_mm: 16.0, force_n: 20}
   cutter:      {width_mm: 29.0, open_mm: 49.0, command_mm: 19.0, force_n: 20}
 # 타공판에서 꺼내기 (HOOK -> TRAY)
-#   1) MoveTo('board'): side_view 공구 중앙의 y, z 에 맞추고 판 앞면에서 approach_mm 떨어진 자세 (방향 abc_deg) -> 비전이 손목 depth 로 잡을 점을 잰다
-#   2) PickPlace: 그 점 앞 approach_mm 에서 들어가 잡고 lift_mm 들어 올려 뺀다
+#   1) MoveTo('board'): 그 후크 위치(board.yaml)의 y, z, x = view_x_mm, 방향 abc_deg -> 비전이 손목 depth 로 잡을 점을 잰다
+#   2) PickPlace: 그 점 앞 approach_mm 에서 들어가 잡고 lift_mm 들어 올려 뺀다 (1 의 측정 위치와는 별개)
 board:
-  approach_mm: 100            # 판(1) / 잡을 점(2) 앞 이만큼(-x) 떨어진 곳
+  view_x_mm: 450              # 손목 카메라 depth 측정 위치 (base x). depth 가 가장 잘 재지는 거리 (비전 담당 확인)
+  abc_deg: [0.0, 90.0, 0.0]   # 그리퍼(손목 카메라)가 판(+x)을 향하는 방향 (ZYZ). 가정값: 저속으로 확인
+  approach_mm: 100            # 잡을 점 앞 이만큼(-x)에서 들어간다
   lift_mm: 30                 # 잡은 뒤 들어 올려 걸쇠에서 빼는 높이
-  abc_deg: [0.0, 90.0, 0.0]   # 그리퍼가 판(+x)을 향하는 방향 (ZYZ). 가정값: 저속으로 확인
 # 걸기 촬영 자세 (TABLE -> HANG_VIEW): 공구를 쥔 채 후크 앞에 서서 손목 카메라로 고리·걸쇠를 보는 자리
-#   위치 = 후크 자리(비전 side_view) + offset_mm, 방향 = abc_deg (ZYZ). 후크 4곳 모두 이 한 세트로 계산한다
+#   위치 = 후크 위치(board.yaml) + offset_mm, 방향 = abc_deg (ZYZ). 후크 4곳 모두 이 한 세트로 계산한다
 #   처음 값은 가정: 판에서 250 mm 앞, 같은 높이, 그리퍼가 판(+x)을 향함. 저속으로 확인하고 고리·걸쇠가 한 화면에 들어오게 조정
 hang_view:
-  offset_mm: [-250.0, 0.0, 0.0]
+  offset_mm: [-250.0, 0.0, 0.0]   # 가정값. 손목 depth 가 잘 재지는 거리(view_x_mm 450 근처)에 맞추는 것을 권장
   abc_deg: [0.0, 90.0, 0.0]

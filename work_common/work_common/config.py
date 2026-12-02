@@ -65,8 +65,14 @@ class Config:
 
     @property
     def hooks(self):
-        """후크 이름 목록 (H01~). 좌표는 config 에 없다 (비전 InspectBoard point_mm)."""
+        """후크 이름 목록 (H01~, board.yaml 순서)."""
         return list(self.load('board')['hooks'] or [])
+
+    def hook_pos(self, hook_id):
+        """board.yaml 후크 고정 위치 [x, y, z] (base, mm). 없으면 None."""
+        hooks = self.load('board')['hooks'] or {}
+        pos = hooks.get(hook_id) if isinstance(hooks, dict) else None
+        return [float(v) for v in pos] if pos else None
 
     @property
     def poses(self):
