@@ -108,17 +108,23 @@ class FakePlanner:
     def ready(self, timeout=0.0):
         return self.up
 
-    def plan_joints(self, q, label='move', max_points=12):
-        self.calls.append(label)
+    def plan_joints(self, q, label='move', max_points=12, kinds=('ptp', 'ompl')):
+        self.calls.append((label, kinds))
         if self.fail > 0:
             self.fail -= 1
             raise MotionError('', f'MoveIt {label}: 계획 실패 (충돌)')
+        if self.kind not in kinds:                 # kind='ompl' = PTP 는 막히고 우회 경로만 있음
+            raise MotionError('', f'MoveIt {label}: 직선 경로 충돌')
         return ([[v + 1.0 for v in q], list(q)] if self.kind == 'ompl' else [list(q)]), self.kind
 
     def set_world(self, boxes):
         self.scene = [b[0] for b in boxes]
 
+    attach_fails = False
+
     def attach_tool(self, size, center):
+        if self.attach_fails:
+            raise MotionError('', 'MoveIt 공구 붙이기 실패')
         self.held.append('attach')
         self.held_center = list(center)
 
@@ -226,12 +232,28 @@ def test_table_grasp_puts_head_away_from_camera():
 
 
 def test_large_moves_are_planned_by_moveit():
-    """큰 이동은 MoveIt 계획 뒤 실행: PTP 면 movej, OMPL 이면 movesj. 장면(책상 · 판 · 매트 · 작업자 구역)을 먼저 넣는다."""
-    p = FakePlanner(kind='ompl')
+    """큰 이동은 MoveIt 계획 뒤 실행: PTP 면 movej. 장면(책상 · 판 · 매트 · 작업자 구역)을 먼저 넣는다."""
+    p = FakePlanner()
     m = motion(pose=[541.0, -36.8, 353.5, 2.3, 91.0, 90.2], planner=p)
     m.move_to([450.0, 65.0, 500.0, 0.0, 90.0, 90.0])
-    assert m.dr.log[-1] == ('movesj', [450.0, 65.0, 500.0, 0.0, 90.0, 90.0]) and p.calls == ['move_to']
+    assert m.dr.log[-1] == ('movej', [450.0, 65.0, 500.0, 0.0, 90.0, 90.0]) and p.calls == [('move_to', ('ptp',))]
     assert p.scene == ['desk', 'pegboard', 'operator_zone', 'mat']
+
+
+def test_ompl_detour_is_not_executed_unless_enabled():
+    """PTP 가 관절해 전부에서 막히면 기본은 움직이지 않음. ompl_execute: true 면 그때만 OMPL 경로를 movesj 로."""
+    p = FakePlanner(kind='ompl')
+    m = motion(pose=[541.0, -36.8, 353.5, 2.3, 91.0, 90.2], planner=p)
+    with pytest.raises(MotionError) as e:
+        m.move_to([450.0, 65.0, 500.0, 0.0, 90.0, 90.0])
+    assert 'ompl_execute' in e.value.message and m.dr.log == []
+    assert p.calls and all(k == ('ptp',) for _, k in p.calls)          # OMPL 은 계획도 안 함
+    m.p['moveit']['ompl_execute'] = True
+    p.calls.clear()
+    m.move_to([450.0, 65.0, 500.0, 0.0, 90.0, 90.0])
+    assert m.dr.log[-1] == ('movesj', [450.0, 65.0, 500.0, 0.0, 90.0, 90.0])
+    kinds = [k for _, k in p.calls]
+    assert kinds[-1] == ('ompl',) and kinds.index(('ompl',)) == len([k for k in kinds if k == ('ptp',)])  # PTP 전부 먼저
 
 
 def test_moveit_tries_next_ik_solution_then_refuses():
@@ -267,7 +289,7 @@ def test_held_tool_is_attached_while_holding():
     m.approach_board(GraspTarget(point_mm=[769.0, -50.0, 395.0]), TOOL)
     m.grip(14.0, 20)
     m._planner()
-    assert 'attach' in p.held
+    assert 'attach' in p.held and m._held_attached
     tcp = float(m.p['robot']['tcp_z_mm'])
     assert p.held_center == [tcp, 0.0, 0.0]        # tool0 +x = 플랜지 정면 (z 면 손목 옆에 붙음)
     m.release()
@@ -383,3 +405,103 @@ def test_self_check_warns_about_other_tcp(monkeypatch):
     m = tool_motion(ToolDR(tcp='Flange'), monkeypatch)
     _, warnings = m.self_check()
     assert any('Flange' in w and '다시 건다' in w for w in warnings)
+
+
+# ---------------- 계획한 경로 실행 (_run_planned): STOP · 정지 확인 실패 · 가다가 멈춤 · 공구 장면
+GOAL = [450.0, 65.0, 500.0, 0.0, 90.0, 90.0]
+
+
+def movej_calls(m):
+    return [k for k, _ in m.dr.log if k in ('movej', 'movesj')]
+
+
+def test_stop_while_waiting_for_idle_sends_no_motion():
+    m = motion()
+
+    def busy():                                  # 아직 움직이는 중에 STOP 이 들어옴
+        m.abort.set()
+        return 2
+    m.dr.check_motion = busy
+    with pytest.raises(MotionError) as e:
+        m.move_to(GOAL)
+    assert e.value.code == ErrorCode.CANCELLED and movej_calls(m) == []
+
+
+def test_unconfirmed_idle_sends_no_motion():
+    m = motion()
+    m.dr.check_motion = lambda: 2                # 정지가 확인되지 않음
+    wait = m._wait_idle
+    m._wait_idle = lambda timeout=3.0, stable=3: wait(0.1, stable)
+    with pytest.raises(MotionError) as e:
+        m.move_to(GOAL)
+    assert e.value.code == ErrorCode.MOTION_FAILED and '보내지 않음' in e.value.message and movej_calls(m) == []
+
+
+def test_partial_move_is_not_sent_again():
+    m = motion()
+    m.dr.q = [-50.0] * 6                         # 가짜 관절값은 번호표라 출발점을 멀리 둔다
+    sent = []
+
+    def halfway(q, vel=None, acc=None):          # 보호 정지 등으로 가다가 멈춤
+        sent.append(list(q))
+        m.dr.q = [a + (b - a) / 2 for a, b in zip(m.dr.q, q)]
+        return 0
+    m.dr.movej = halfway
+    with pytest.raises(MotionError) as e:
+        m.move_to(GOAL)
+    assert len(sent) == 1 and '가다가 멈춤' in e.value.message and e.value.code == ErrorCode.MOTION_FAILED
+
+
+def test_ignored_command_is_sent_once_more():
+    m = motion()
+    m.dr.q = [-50.0] * 6
+    real, sent = m.dr.movej, []
+
+    def first_ignored(q, vel=None, acc=None):    # 앞 명령 직후라 컨트롤러가 안 받음 -> 출발점 그대로
+        sent.append(list(q))
+        return 0 if len(sent) == 1 else real(q, vel, acc)
+    m.dr.movej = first_ignored
+    m.move_to(GOAL)
+    assert len(sent) == 2 and m.dr.log[-1] == ('movej', GOAL)
+
+
+def test_held_tool_must_be_in_scene_before_large_move():
+    p = FakePlanner()
+    m = motion(planner=p)
+    m.approach_board(GraspTarget(point_mm=[769.0, -50.0, 395.0]), TOOL)
+    p.attach_fails = True
+    m.grip(14.0, 20)                             # 쥐기는 성공 (판 앞 직선 빼기는 MoveIt 을 안 씀)
+    assert m.held is not None and not m._held_attached
+    before = list(m.dr.log)
+    with pytest.raises(MotionError) as e:
+        m.move_to(GOAL)
+    assert '붙이지 못해' in e.value.message and m.dr.log == before
+    p.attach_fails = False                       # 다음 큰 이동 때 다시 붙이고 간다
+    m.move_to(GOAL)
+    assert m._held_attached and m.dr.log[-1] == ('movej', GOAL)
+
+
+def test_scene_and_held_tool_are_sent_again_after_move_group_restart():
+    p = FakePlanner()
+    m = motion(planner=p)
+    m.approach_board(GraspTarget(point_mm=[769.0, -50.0, 395.0]), TOOL)
+    m.grip(14.0, 20)
+    p.up = False                                 # move_group 이 내려감 -> 장면이 비었다고 본다
+    assert m._planner() is None and not m._scene_done
+    p.up, p.scene, p.held = True, [], []
+    assert m._planner() is p
+    assert p.scene == ['desk', 'pegboard', 'operator_zone', 'mat'] and p.held[-1] == 'attach'
+
+
+def test_moveit_joint_limits_match_robot_code():
+    """config/moveit/joint_limits.yaml 위치 한계 == dsr_motion.JOINT_LIMIT_DEG (한쪽만 바꾸면 관절해가 계획에서 거절됨)."""
+    import os
+    import yaml
+    from work_robot.dsr_motion import JOINT_LIMIT_DEG
+    path = os.path.join(os.path.dirname(__file__), '..', '..', 'work_bringup', 'config', 'moveit', 'joint_limits.yaml')
+    limits = yaml.safe_load(open(path, encoding='utf-8'))['joint_limits']
+    for i, lim in enumerate(JOINT_LIMIT_DEG, 1):
+        j = limits[f'joint_{i}']
+        assert j['has_position_limits']
+        assert math.degrees(j['max_position']) == pytest.approx(lim, abs=0.01)
+        assert math.degrees(j['min_position']) == pytest.approx(-lim, abs=0.01)
