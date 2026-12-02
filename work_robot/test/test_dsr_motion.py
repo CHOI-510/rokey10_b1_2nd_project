@@ -301,3 +301,85 @@ def test_hang_refuses_when_fingers_would_hit_board():
     with pytest.raises(MotionError) as e:
         m.hang(TOOL, [700.0, 0.0, 290.0], [710.0, 2.0, 295.0])
     assert e.value.stage == 'HANG' and m.dr.log == []
+
+
+# ---------------- TCP · 툴 무게 (goal 마다 확인, 1차 box_comm/robot.py 와 같은 순서)
+class ToolDR(FakeDR):
+    """컨트롤러의 TCP · 툴 등록 · 적용. manual_only: 자동 모드에서는 적용이 반영되지 않음 (가상)."""
+    ROBOT_MODE_MANUAL, ROBOT_MODE_AUTONOMOUS = 0, 1
+
+    def __init__(self, tcp='Pegboard_RG2_v1', tool='Tool Weight', registered=('Pegboard_RG2_v1',), stuck=False):
+        super().__init__(VIEW)
+        self.tcp, self.tool, self.mode, self.stuck = tcp, tool, 1, stuck
+        self.registered = set(registered)
+
+    def get_tcp(self): return self.tcp
+    def get_tool(self): return self.tool
+    def set_robot_mode(self, mode): self.mode = mode; self.log.append(('mode', mode))
+
+    def add_tool(self, name, weight, cog, inertia):
+        self.log.append(('add_tool', name, weight, tuple(cog)))
+        if name in self.registered:
+            raise RuntimeError('already exists')
+        self.registered.add(name)
+
+    def add_tcp(self, name, pos):
+        self.log.append(('add_tcp', name, pos[2]))
+        if name in self.registered:
+            raise RuntimeError('already exists')
+        self.registered.add(name)
+
+    def set_tool(self, name):
+        self.log.append(('set_tool', name))
+        if name in self.registered and self.mode == self.ROBOT_MODE_MANUAL and not self.stuck:
+            self.tool = name
+
+    def set_tcp(self, name):
+        self.log.append(('set_tcp', name))
+        if name in self.registered and self.mode == self.ROBOT_MODE_MANUAL and not self.stuck:
+            self.tcp = name
+            return 0
+        return -1
+
+
+def tool_motion(dr, monkeypatch):
+    import work_robot.dsr_motion as dm
+    monkeypatch.setattr(dm.time, 'sleep', lambda s: None)
+    m = DsrMotion(None, Config(), dr=dr, gripper=FakeRG(34.3), connect=False, planner=FakePlanner())
+    m.ready = True
+    return m
+
+
+def test_tool_already_set_is_only_read(monkeypatch):
+    m = tool_motion(ToolDR(), monkeypatch)
+    assert m.ensure_tool() == '' and m.dr.log == []                 # 이름 두 개만 읽고 끝 (모드 전환 없음)
+
+
+def test_lost_tcp_is_set_again_before_moving(monkeypatch):
+    dr = ToolDR(tcp='Flange', tool='')                               # 펜던트에서 바꿈 · 컨트롤러 재시작
+    m = tool_motion(dr, monkeypatch)
+    note = m.ensure_tool()
+    assert 'Flange' in note and (dr.tcp, dr.tool) == ('Pegboard_RG2_v1', 'Tool Weight')
+    assert ('add_tool', 'Tool Weight', 1.53, (13.52, 79.74, 0.12)) in dr.log      # 없던 툴 무게를 등록
+    assert dr.log[0] == ('mode', 0) and dr.log[-1] == ('mode', 1)                 # 수동에서 걸고 자동으로 복귀
+
+
+def test_tool_that_cannot_be_set_stops_goal_before_moving(monkeypatch):
+    dr = ToolDR(tcp='Flange', stuck=True)
+    m = tool_motion(dr, monkeypatch)
+    with pytest.raises(MotionError) as e:
+        m.ensure_tool()
+    assert e.value.code == ErrorCode.ROBOT_SETUP_FAILED and e.value.stage == 'SETUP'
+    assert dr.mode == dr.ROBOT_MODE_AUTONOMOUS and not any(k[0] in ('movej', 'movel', 'movesj') for k in dr.log)
+
+
+def test_unconnected_motion_does_not_touch_tool(monkeypatch):
+    m = tool_motion(ToolDR(tcp='Flange'), monkeypatch)
+    m.ready = False
+    assert m.ensure_tool() == '' and m.dr.log == []
+
+
+def test_self_check_warns_about_other_tcp(monkeypatch):
+    m = tool_motion(ToolDR(tcp='Flange'), monkeypatch)
+    _, warnings = m.self_check()
+    assert any('Flange' in w and '다시 건다' in w for w in warnings)

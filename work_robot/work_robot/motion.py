@@ -94,5 +94,11 @@ class Motion:
     # SAFE_OFF 일 때 서보만 다시 켠다 (움직이지 않음). 보통 set_robot_control(3) = CONTROL_RESET_SAFET_OFF
     def recover_safe_off(self): raise NotImplementedError('recover_safe_off')
 
+    # TCP · 툴 무게 확인 (움직이지 않음). robot_node 가 goal 마다 움직이기 전에, SAFE_OFF 복구 뒤에 부른다.
+    # 컨트롤러에 걸린 TCP · 툴이 robot.yaml 값과 같으면 '' 를, 다르면 다시 걸고 알릴 문장을 돌려준다.
+    # 다시 걸지 못하면 MotionError('SETUP', ..., ErrorCode.ROBOT_SETUP_FAILED) -> 그 goal 은 움직이지 않고 실패
+    # (TCP 가 풀리면 플랜지 기준으로 움직여 20 cm 아래로 박고, 비전 손목 좌표도 TCP 기준이라 같이 틀어진다)
+    def ensure_tool(self): return ''
+
     # 점검 (preflight). 로봇을 움직이지 않는다. 반환: (문제 목록, 알림 목록)
     def self_check(self): return ['DsrMotion 이 연결되지 않음 (dsr_motion_template)'], []

@@ -156,6 +156,11 @@ class RobotNode(WorkNode):
                     safety, detail = self._safety()
                 res.success = safety == RobotSafety.NORMAL
                 res.message = '서보 켜짐' if res.success else f'서보를 켠 뒤 정상 상태를 확인하지 못함 ({detail})'
+                if res.success:                    # 복구 뒤 TCP · 툴이 풀렸을 수 있다 (다음 goal 에서도 다시 확인)
+                    try:
+                        self._ensure_tool()
+                    except Exception as e:
+                        res.message += f' / TCP · 툴 확인 실패: {getattr(e, "message", e)!s}'
             except NotImplementedError:
                 res.message = 'DsrMotion.recover_safe_off 미구현'
             except Exception as e:
@@ -244,6 +249,14 @@ class RobotNode(WorkNode):
             time.sleep(0.05)
 
     # ------------------------------------------------------------ 공통 실행 틀
+    def _ensure_tool(self):
+        """컨트롤러의 TCP · 툴 무게가 robot.yaml 값인지 goal 마다 확인한다 (1차 box_comm/robot.py 와 같은 생각).
+        펜던트에서 바꿨거나 컨트롤러가 다시 켜졌거나 SAFE_OFF 복구 뒤에 풀린 것을 움직이기 전에 다시 건다."""
+        ensure = getattr(self.motion, 'ensure_tool', None)     # Motion 을 상속하지 않은 구현은 건너뜀
+        note = ensure() if ensure else ''
+        if note:
+            self.event(note, 'WARN', 'SETUP')
+
     def _execute(self, handle, act, body):
         res, t0 = act.Result(), time.monotonic()
         current, started = [''], [False]           # started: 검사(CHECK)를 지나 첫 동작 단계에 들어갔는지
@@ -263,6 +276,7 @@ class RobotNode(WorkNode):
         code, message = ErrorCode.OK, ''
         try:
             try:
+                self._ensure_tool()                # TCP · 툴 무게 확인 (움직이지 않음). 실패하면 움직이지 않고 끝
                 body(handle.request, res, stage)
             except MotionError as e:
                 code, message, current[0] = e.code, e.message, e.stage or current[0]
