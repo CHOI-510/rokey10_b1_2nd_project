@@ -70,7 +70,7 @@ FAIL 이면 아래 "채울 것"부터 본다. WARN 은 그 기능만 못 쓰는 
 | 로봇 | `robot` (필수) | `DsrMotion.state()` 가 실제 값, `self_check()` 구현, 펜던트 비상정지가 풀려 있음, `robot.yaml workspace_mm`, 관제 켜 두기. WARN: `safety()` 미구현(펜던트 비상정지 감지 안 됨)·그리퍼 값·`hang_view`·쓰는 자세(`config`) |
 | 비전 | `board_check` (필수) | 후크 카메라 영상, `tool_model`, `cameras.yaml <카메라>.hook_rois`. WARN: side_view 보정(`board_homography`) 없음 → 꺼내기·걸기 불가 |
 | | `table_scan` (필수) | 작업대 카메라 영상, `tool_model`, 그 카메라 보정값, `tray_half_mm` |
-| | `table_refine` | 손목 영상 + depth(`align_depth: true`), `hand_eye` |
+| | `table_refine` · `hook_refine` | 손목 영상 + depth(`align_depth: true`), `hand_eye` (`hook_refine` 이 없으면 타공판에서 꺼내지 못함) |
 | | `hang_check` | 손목 영상 + depth, `hand_eye`, `hang_model` |
 | 조립 판단 (LLM) | `assembly` | `.env OPENAI_API_KEY`, 조립 사진 카메라 영상. WARN: 정답 사진 없는 단계. FAIL 이면 조립 시작만 막힘 |
 | 음성 | `voice` | `voice_node` 실행 (없으면 WARN, 버튼·CLI 는 됨) |

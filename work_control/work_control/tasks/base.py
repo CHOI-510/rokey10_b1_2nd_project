@@ -7,12 +7,13 @@ from contextlib import contextmanager
 
 from work_common import names
 from work_common.errors import ErrorCode
-from work_common.types import Origin, Outcome, ToolLocation, Verdict
+from work_common.types import Level, Origin, Outcome, ToolLocation, Verdict
 from work_interfaces.action import MoveTo, PickPlace
 from work_interfaces.msg import GraspTarget
 from work_interfaces.srv import CaptureImage, InspectBoard, JudgeAssembly, LocateHang, LocateTools
 
 from ..clients import CallError
+from ..startup import BOARD_POSE
 
 ROBOT_WAIT_S = 2.0
 
@@ -64,11 +65,19 @@ class TaskContext:
         return self.cfg.tool_name(tool)
 
     # ---------- vision ----------
-    def look(self, process):
-        """과정에 정해진 카메라를 준비한다. 반환: (카메라, 손목 카메라면 촬영 자세 아니면 None)"""
+    def require_ready(self, process, say):
+        """시작 점검에서 그 과정이 OK 가 아니면 움직이기 전에 알리고 멈춘다. 점검 결과가 없으면 막지 않는다."""
+        item = next((i for i in getattr(self.node, 'preflight_items', []) if i.name == process), None)
+        if item is not None and item.level != Level.OK.value:
+            self.announce(say)
+            hold(f'{process}_not_ready: {item.detail}')
+
+    def look(self, process, point=None):
+        """과정에 정해진 카메라를 준비한다. 반환: (카메라, 손목 카메라면 촬영 자세 아니면 None)
+        point: pose 가 'board'(hook_refine) 일 때 그 앞으로 갈 side_view 공구 좌표"""
         v = self.cfg.control['views'][process]
         view, pose = v['view'], v.get('pose')
-        posx = self.move_to(pose) if pose else None
+        posx = self.move_to(pose, point if pose == BOARD_POSE else None) if pose else None
         return view, posx if self.cfg.is_wrist(view) else None
 
     def capture(self, process):
@@ -102,9 +111,9 @@ class TaskContext:
         point = list(h.point_mm)
         return point if h.has_point and all(math.isfinite(v) for v in point) else None
 
-    def locate(self, process, classes=()):
-        """-> GraspTarget[] (confidence 기준 이상만, 높은 순)"""
-        view, capture_posx = self.look(process)
+    def locate(self, process, classes=(), point=None):
+        """-> GraspTarget[] (confidence 기준 이상만, 높은 순). point: hook_refine 에서 공구 앞으로 갈 좌표"""
+        view, capture_posx = self.look(process, point)
         req = LocateTools.Request(job_id=self.job.job_id, view_id=view, class_filter=list(classes))
         if capture_posx is not None:
             req.has_capture_posx, req.capture_posx = True, list(capture_posx)
@@ -185,20 +194,26 @@ class TaskContext:
                 hold(f'robot_not_ready: {problem}', pause=self.node.robot.unsafe())
             time.sleep(0.05)
 
-    def move_to(self, pose_name):
-        """이미 그 자세에 있고 그 뒤로 로봇이 움직이지 않았으면 다시 보내지 않는다 (확인 전 비키기가 반복되지 않게)."""
+    def move_to(self, pose_name, point=None):
+        """이미 그 자세에 있고 그 뒤로 로봇이 움직이지 않았으면 다시 보내지 않는다 (확인 전 비키기가 반복되지 않게).
+        point: pose_name 'board' 일 때 로봇이 그 앞 자세를 계산할 좌표 (MoveTo point_mm)"""
+        if pose_name == BOARD_POSE and point is None:
+            hold("MoveTo 'board' 에 공구 좌표가 없음")
+        key = pose_name if point is None else (pose_name, tuple(round(float(v), 1) for v in point))
         at = self.node.at_pose
-        if at and at[0] == pose_name and self.node.robot.moved_at <= at[2]:
+        if at and at[0] == key and self.node.robot.moved_at <= at[2]:
             self.check_stop()
             return list(at[1])
         self.node.at_pose = None
         self._wait_robot()
         goal = MoveTo.Goal(job_id=self.job.job_id, pose_name=pose_name)
+        if point is not None:
+            goal.has_point, goal.point_mm = True, [float(v) for v in point]
         res = self._run(names.MOVE_TO, goal, self.t['move_to'])
         posx = list(res.reached_posx)
         if not all(math.isfinite(v) for v in posx):
             hold(f'{pose_name}: 도착 자세가 유효하지 않음 {posx}', pause=True)
-        self.node.at_pose = (pose_name, posx, self.io.settled_at)
+        self.node.at_pose = (key, posx, self.io.settled_at)
         return posx
 
     def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None, hang=None, hook_mm=None):

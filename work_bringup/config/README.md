@@ -37,7 +37,7 @@
 | `robot.yaml grip.<공구>.command_mm` | ⚠️ | 잡을 때 보내는 폭 = 폭 − 10. 실제로 잡아 보고 조정 | — |
 | `calib/robot_view_hand_eye.yaml` | ⚠️ | 통합 후 비전 좌표와 티칭 자세를 2~3곳 비교 | — |
 
-이미 채운 값: `workspace_mm`, `poses.yaml tray`, `grip`(폭·벌림·힘), `board.approach_mm`(100), `board.lift_mm`(30),
+이미 채운 값: `workspace_mm`, `poses.yaml tray`, `grip`(폭·벌림·힘), `board.approach_mm`(100), `board.lift_mm`(30), `board.abc_deg`(⚠️ 가정 `[0, 90, 0]`, 판을 향함),
 `gripper.host`(192.168.1.1, 툴체인저 Modbus TCP, port 502)
 
 > **왜 `hang_view` 가 필요한가:** 걸 때 로봇은 공구를 쥔 채 후크 앞으로 가서 손목 카메라로 고리·걸쇠를 본다.
@@ -56,7 +56,7 @@
 
 | 이전 | 지금 | 할 일 |
 |---|---|---|
-| `approach_hook(hook, tool, target)` | `approach_board(target, tool)` | `tool['grip']['open_mm']` 로 벌림 → y, z 를 맞춰 판 앞 `board.approach_mm` 로 간 뒤 손목 RealSense depth 로 거리를 재고 들어감 |
+| `approach_hook(hook, tool, target)` | `approach_board(target, tool)` | `tool['grip']['open_mm']` 로 벌림 → `target.point_mm`(비전이 손목 depth 로 잰 잡을 점) 앞 `board.approach_mm` 에서 들어감. **카메라는 다루지 않는다** |
 | `leave_hook(hook, tool)` | `leave_board(target, tool)` | `board.lift_mm` 들어 올려 걸쇠에서 빼고 앞(−x)으로 나옴 |
 | `approach_table(target, tool)` | 그대로 | 다가가기 전 `open_mm` 로 벌림 추가 |
 | `to_hang_view(hook, tool, posx)` | `to_hang_view(tool, posx)` | `posx` 는 노드가 계산해서 준다 (후크 자리 + `hang_view`) |
@@ -142,5 +142,5 @@
 - `PickPlace`: `hook_mm[3]` 추가 (`TABLE → HANG_VIEW`). `HOOK → TRAY` 는 `target` 필수 (side_view 공구 중앙)
 
 ## 흐름
-- **꺼내기:** 비전 side_view(공구 seg 중앙 y, z) → 관제 → 로봇: 벌림 → y, z 맞춰 판 앞 100 mm → 손목 RealSense depth 로 거리 재고 들어가 잡기 → 들어 올려 빼기 → tray
+- **꺼내기:** 비전 side_view(공구 seg 중앙 y, z) → 로봇: 공구 앞으로(`MoveTo 'board'`, 판 앞 100 mm) → **비전: 손목 RealSense depth 로 잡을 점(3D)** → 로봇: 벌림 → 그 점으로 들어가 잡기 → 들어 올려 빼기 → tray
 - **걸기:** 비전 top_view(작업대 공구) + side_view(빈 후크 자리) → 로봇: 집어서 쥔 채 촬영 자세(후크 자리 + `hang_view`) → 비전 hang_model(ring, pin) → 로봇: 보정해서 걸기

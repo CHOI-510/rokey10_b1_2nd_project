@@ -15,6 +15,7 @@ views:                         # 과정별 카메라와 촬영 전에 이동할 
   board_check:  {view: side_view, pose: home}            # 후크 상태·좌표 (cameras.yaml side_view.hook_rois)
   table_scan:   {view: top_view, pose: home}             # 작업대 공구 찾기 + 트레이 칸 점유
   table_refine: {view: robot_view, pose: view_table}     # 공구 방향을 모를 때 다시 보기
+  hook_refine:  {view: robot_view, pose: board}          # 타공판에서 꺼내기 전: 공구 앞(로봇이 side_view 좌표 + robot.yaml board 로 계산)에서 손목 depth 로 잡을 점
   hang_check:   {view: robot_view}                       # 걸기 직전 고리·걸쇠. 자세는 로봇이 후크 좌표로 계산 (PickPlace HANG_VIEW 가 쥔 채 이동)
   assembly:     {view: robot_view, pose: view_assembly}  # 조립 확인 사진 (GPT-4o)
 assembly:

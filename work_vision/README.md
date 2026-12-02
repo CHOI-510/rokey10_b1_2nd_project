@@ -6,7 +6,7 @@
 | 서비스 | 쓰는 곳 | 내가 채울 것 |
 |---|---|---|
 | `InspectBoard` → `HookState[]` | 후크에 공구가 있는지, 무슨 공구인지, 후크마다 좌표 (꺼내기·걸기). 좌표는 점유를 판정한 **같은 마스크**에서 구한다 | 검출 모델, `cameras.yaml side_view.hook_rois`. 좌표(`point_mm` 의 y, z: 차 있으면 공구 seg 중앙, 비었으면 영역 중앙)는 side_view 보정(`board_homography` + `board_x_mm`)이 있을 때 |
-| `LocateTools` → `GraspTarget[]` + `tray_occupied` | 작업대 공구의 잡을 점·방향 (건네기, 정리) | 검출 모델, 축 계산, 보정값, 트레이 칸 크기(`tray_half_mm`) |
+| `LocateTools` → `GraspTarget[]` + `tray_occupied` | 작업대 공구의 잡을 점·방향 (건네기, 정리), **타공판 공구 앞에서 손목 depth 로 잡을 점 (꺼내기)** | 검출 모델, 축 계산, 보정값, 트레이 칸 크기(`tray_half_mm`) |
 | `LocateHang` → `ring_mm`, `pin_mm` | 정리할 때 걸기 직전. 로봇이 공구를 쥔 채 그 후크 앞 촬영 자세(후크 좌표 + `robot.yaml hang_view`)에 와 있다 | 걸기 모델(`hang_model`: `ring`, `pin`), 손목 핸드아이 |
 | `CaptureImage` → 사진 1장 | 조립 확인 사진 (GPT-4o 는 work_assembly 담당) | 없음 (이미 됨) |
 | `CheckVision` | 관제 시작 점검 (영상·depth·보정값·ROI) | 없음 (노드가 함) |
@@ -52,7 +52,8 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 
 ## 좌표 약속 (로봇 담당과 같이 지킨다)
 - **base 기준, mm, deg.** `GraspTarget.point_mm` = 잡을 점. **z:** 손목 카메라는 depth 로 잰 공구 표면, top_view 는 작업대 윗면.
-- `HookState.point_mm` (side_view): y, z 만 의미가 있고 x 는 판 앞면 기준값(`board_x_mm`)이다. 공구는 판 앞에 떠서 매달려 있으므로 깊이는 로봇이 손목 depth 로 잰다.
+- `HookState.point_mm` (side_view): y, z 만 의미가 있고 x 는 판 앞면 기준값(`board_x_mm`)이다. 공구는 판 앞에 떠서 매달려 있으므로,
+  꺼낼 때는 로봇이 그 공구 앞으로 간 뒤(`MoveTo('board')`) **비전이 손목 depth 로 잡을 점을 다시 잰다** (`LocateTools`, 과정 `hook_refine`).
 - `yaw_deg` = 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. 로봇은 **TCP +X 를 이 방향에 맞춰** 잡는다. 그래서 걸 때 고리가 항상 같은 쪽에 온다.
 - `cameras.yaml tools.<공구>.grasp_offset_mm` 을 넣으면 `grasp` 대신 **손잡이 끝에서 그 거리**를 잡는다 (선택).
   비워 두면 마스크 길이의 25% 지점을 잡는다. 걸기는 손목 카메라의 `ring_mm`·`pin_mm` 으로 보정하므로 없어도 되지만, 같은 곳을 잡을수록 보정량이 작아진다. 값은 로봇 담당과 맞춘다.
@@ -117,7 +118,7 @@ PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/
 
 ## PR 전에 확인할 것
 - [ ] 모델 클래스 이름을 소문자로 바꾸면 `tools.yaml` 키와 같다 (`Cutter`·`Wrench`·`Screwdriver`·`Hammer`, 걸기 모델은 `pin`·`ring`)
-- [ ] `cli status` 에서 `board_check`, `table_scan` 이 OK (손목을 쓰면 `table_refine` 도)
+- [ ] `cli status` 에서 `board_check`, `table_scan` 이 OK (손목을 쓰면 `table_refine`·`hook_refine`·`hang_check` 도)
 - [ ] 공구 4종을 작업대에 놓고 `LocateTools` 좌표 오차를 쟀다 (몇 mm 인지 PR 에 적는다)
 - [ ] 고리가 보일 때 `heading_known=true`, `yaw_deg` 가 손잡이 → 머리 방향이다 (공구를 180° 돌려서 확인)
 - [ ] 후크 4개를 채우고 비우며 `InspectBoard` 가 맞다. 애매하면 "차 있음 + 종류 모름" 으로 나온다

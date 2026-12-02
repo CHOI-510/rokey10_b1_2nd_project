@@ -1,6 +1,6 @@
 # 공구를 집어서 놓기. 4가지 조합:
-#   HOOK  -> TRAY      : 타공판 공구 꺼내서 건네기. target.point_mm 의 y, z = side_view 로 잰 공구 seg 중앙 (InspectBoard)
-#                        로봇이 판 앞 robot.yaml board.approach_mm 로 가서 손목 depth 로 거리를 재고 들어가 잡아 들어 올려 뺀다
+#   HOOK  -> TRAY      : 타공판 공구 꺼내서 건네기. target = 비전이 공구 앞에서 손목 depth 로 잰 잡을 점 (LocateTools hook_refine)
+#                        로봇은 그 점 앞(robot.yaml board.approach_mm)에서 들어가 잡고 들어 올려 뺀다. 카메라는 쓰지 않는다
 #   TABLE -> TRAY      : 작업대 공구 건네기
 #   TABLE -> HANG_VIEW : 정리 1단계. 집어서 쥔 채 hook_mm(후크 자리) + robot.yaml hang_view 로 계산한 자세에서 멈춘다
 #                        (target.heading_known 필수)

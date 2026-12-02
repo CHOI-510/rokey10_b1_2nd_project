@@ -46,6 +46,7 @@
 | `board_check` | O | 후크 확인 카메라 영상, 공구 모델, 후크 영역(`hook_rois`). side_view 보정이 없으면 WARN (꺼내기·걸기 불가) |
 | `table_scan` | O | 작업대 카메라 영상, 공구 모델, 좌표 보정값, 트레이 영역 |
 | `table_refine` | - | 손목 카메라 영상·depth·보정값. 없으면 그 과정만 못 씀 (WARN) |
+| `hook_refine` | - | 손목 카메라 영상·depth·보정값. 없으면 타공판에서 꺼내지 못함 (WARN. 꺼내기 전에 알리고 HOLD) |
 | `hang_check` | - | 손목 카메라 영상·depth·보정값, 걸기 모델(`ring`·`pin`). 없으면 정리(걸기)를 못 함 (WARN) |
 | `assembly` | - | 조립 판단 자체 점검(API 키, 정답 사진), 조립 사진 카메라. FAIL 이면 `START_ASSEMBLY` 만 막힌다 |
 | `voice` | - | 문장 해석 서비스. 없으면 버튼·CLI 만 (WARN) |
@@ -71,7 +72,7 @@
 | `/work/vision/inspect_board` | `InspectBoard` | 비전 | 카메라 → `HookState[]` (점유·공구 종류·side_view 좌표 `point_mm`) |
 | `/work/vision/capture_image` | `CaptureImage` | 비전 | 카메라 → 요청 이후에 찍힌 사진 1장 |
 | `/work/assembly/judge` | `JudgeAssembly` | 조립 판단 | 제품·단계 ID·사진 → `PASS` / `FAIL` / `UNSURE` + 할 말 |
-| `/work/robot/move_to` | `MoveTo` | 로봇 | 자세 이름 → `reached_posx` |
+| `/work/robot/move_to` | `MoveTo` | 로봇 | 자세 이름 → `reached_posx`. `'board'` + `point_mm` 이면 그 공구 앞 자세를 로봇이 계산 |
 | `/work/robot/pick_place` | `PickPlace` | 로봇 | 공구를 집어서 놓기 |
 | `/work/vision/check` | `CheckVision` | 비전 | 카메라별 영상·depth·보정값·ROI (점검용, 검출 안 함) |
 | `/work/robot/check` · `/work/assembly/check` | `SelfCheck` | 로봇 · 조립 판단 | 움직이지 않는 자체 점검 → `problems` / `warnings` |
@@ -81,7 +82,7 @@
 
 | PickPlace | pick_from | place_to | target / hang |
 |---|---|---|---|
-| 타공판 공구 건네기 | HOOK | TRAY (`place_id` = 빈 칸) | target 필수 (`HookState.point_mm` = 공구 seg 중앙) |
+| 타공판 공구 건네기 | HOOK | TRAY (`place_id` = 빈 칸) | target 필수 (`hook_refine` 에서 손목 depth 로 잰 잡을 점) |
 | 작업대 공구 건네기 | TABLE | TRAY (`place_id` = 빈 칸) | target 필수 |
 | 정리 1단계: 집어서 쥔 채 걸기 촬영 자세로 | TABLE | HANG_VIEW (`place_id` = 후크) | target 필수, `heading_known=true`, `hook_mm` = 빈 후크의 `HookState.point_mm`. 결과 `reached_posx` |
 | 정리 2단계: 쥔 공구를 건다 | HAND | HOOK (`place_id` = 후크) | `has_hang` + `ring_mm`·`pin_mm` (LocateHang 그대로) |
@@ -96,7 +97,7 @@
 - **트레이 칸:** `control.yaml fetch.trays` 순서로 비전이 비었다고 한 첫 칸에 놓는다. 칸 이름은 `poses.yaml` 놓는 자세 이름이고, 영역은 그 자세 x, y ± `cameras.yaml tray_half_mm` 로 계산한다.
   다 차 있으면 **집기 전에** 작업자에게 알리고 그 작업만 HOLD 한다 (겹쳐 놓지 않음). 놓는 자세가 비어 있는(null) 칸은 쓰지 않는다.
 - **후크:** 어느 공구든 빈 후크 아무 데나(`board.yaml hooks` 순서로 첫 빈 후크) 건다. 후크·공구 좌표는 side_view 로 비전이 잰다(`HookState.point_mm`): 차 있으면 공구 seg 중앙, 비었으면 후크 자리. 좌표가 없는 후크로는 꺼내거나 걸지 않는다.
-- **타공판에서 꺼내기:** `PickPlace(HOOK → TRAY)` 의 `target.point_mm` 의 y, z = 공구 seg 중앙 (x 는 판 앞면 기준값. 공구는 판 앞에 떠서 매달려 있다). 로봇이 판 앞 `robot.yaml board.approach_mm` 로 가서 손목 RealSense depth 로 거리를 재고 들어가 잡는다.
+- **타공판에서 꺼내기:** side_view 는 공구 seg 중앙의 y, z 만 잰다 (공구는 판 앞에 떠서 매달려 있다). 관제가 먼저 `MoveTo('board')`(공구 앞: side_view y·z + 판 앞 `board.approach_mm`, 노드가 계산)로 보내고, 비전이 손목 RealSense depth 로 잡을 점(3D)을 잰다(`hook_refine`). 그 점을 `PickPlace(HOOK → TRAY).target` 으로 보내면 로봇은 들어가 잡고 빼기만 한다. **카메라는 비전, 로봇은 동작만.**
 - **걸기 촬영 자세:** `PickPlace(TABLE → HANG_VIEW)` 의 `hook_mm` + `robot.yaml hang_view` 로 로봇이 계산한다 (티칭 자세 없음).
 - **움직이기 전 실패:** `MoveTo`·`PickPlace` 결과의 `motion_started=false`(설정·좌표 검사에서 실패)는 로봇이 움직이지 않은 것이므로 관제를 멈추지 않고 그 작업만 HOLD 한다.
 
@@ -199,6 +200,7 @@
 | `board_check` | 후크 상태·좌표 (side_view 보정) | `side_view` (`home`) |
 | `table_scan` | 작업대 공구 찾기 | `top_view` (`home`) |
 | `table_refine` | 공구 방향을 모를 때 다시 보기 | `robot_view` (`view_table`) |
+| `hook_refine` | 타공판에서 꺼내기 전 잡을 점 (depth) | `robot_view` (`board`: 로봇이 side_view 공구 좌표 + `robot.yaml board` 로 계산) |
 | `hang_check` | 걸기 직전 고리·걸쇠 (`LocateHang`) | `robot_view` (자세는 로봇이 후크 좌표 + `robot.yaml hang_view` 로 계산) |
 | `assembly` | 조립 확인 사진 | `robot_view` (`view_assembly`) |
 

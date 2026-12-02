@@ -16,6 +16,7 @@ def world():
     w = FakeWorld.__new__(FakeWorld)                   # ROS 통신 없이 로직만
     w.cfg, w.lock, w.scenario = Config(), threading.RLock(), 'normal'
     w.hooks, w.table, w.tray, w.pose = {'H01': 'hammer'}, {'cutter': (1.0, 2.0)}, {'tray': '', 'tray_2': ''}, ''
+    w.look_point = None
     w.capture_count, w.no_frame_once, w.judge_once = 0, False, True
     w.safety, w.busy = RobotSafety.NORMAL, False
     w.event, w.now_msg = (lambda *a, **k: None), Time
@@ -37,6 +38,13 @@ def test_every_service_supports_every_camera(world, view):
 
 def test_wrist_camera_needs_capture_pose(world):
     assert not ask(world.locate, LocateTools, view_id='robot_view').success     # 촬영 자세 필요
+
+
+def test_wrist_at_board_sees_that_tool_with_depth(world):
+    world.hooks = {'H01': 'hammer', 'H02': 'wrench'}
+    world.pose, world.look_point = 'board', world._hook_point('H02')
+    r = ask(world.locate, LocateTools, view_id='robot_view', has_capture_posx=True, class_filter=['wrench'])
+    assert [t.class_id for t in r.targets] == ['wrench'] and r.targets[0].point_mm[0] < 818.0
 
 
 def test_board_gives_side_view_points(world):
