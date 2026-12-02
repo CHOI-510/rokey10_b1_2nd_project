@@ -7,7 +7,7 @@ Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목
 
 **팀원은 이 순서로 읽는다:** README → [CONTRIBUTING.md](CONTRIBUTING.md)(브랜치·PR 규칙) → [docs/MERGE.md](docs/MERGE.md)(파트별로 볼 파일과 코드 넣는 법) → [docs/INTERFACES.md](docs/INTERFACES.md)(구조·메시지·좌표)
 
-**파트 담당은 내 패키지 README 부터:** [비전](work_vision/README.md) · [로봇](work_robot/README.md) · [조립 판단](work_assembly/README.md) · [작업자 웹 화면](work_ui/README.md)
+**파트 담당은 내 패키지 README 부터:** [관제](work_control/README.md) · [비전](work_vision/README.md) · [로봇](work_robot/README.md) · [조립 판단](work_assembly/README.md) · [작업자 웹 화면](work_ui/README.md) · [설정값](work_bringup/config/README.md)
 
 | 패키지 | 역할 |
 |---|---|
@@ -21,14 +21,24 @@ Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목
 | `work_ui` | 작업자 웹 화면 (**ROS 패키지 아님**, `COLCON_IGNORE`). rosbridge 로 관제에 붙는다. [work_ui/README.md](work_ui/README.md) |
 | `work_fake` | 장비·API 없이 시험하는 가상 비전 + 로봇 + 조립 판단 |
 
-`*_template.py` 는 팀원 코드로 교체할 파일이고, 나머지는 통신·안전 검사라 그대로 쓴다.
+`*_template.py` 는 팀원 코드로 교체할 파일이고, 나머지는 통신·안전 검사라 그대로 쓴다. 이미 교체한 파트와 template 그대로 쓰는 파트는 아래 표.
 
-**지금 상태**
+**지금 상태** (2026-12-03)
 - fake 모드에서 공구 건네기 → 정리(후크에 다시 걸기) → 3단계 조립 → 자동 정리까지 끝까지 돈다. 건네기 → 걸기는 관제 + fake 통합 테스트(`work_fake/test/test_flow.py`)로 매번 확인한다.
-- 설정: 후크 4곳 위치(`board.yaml`, 실측), side_view 후크 영역, top_view 보정(임시)·작업대 높이, 트레이 범위가 들어 있다. ROI·top_view 보정은 **현장 확인 대기**.
-- 로봇: `DsrMotion`(`work_robot/dsr_motion.py`, M0609·RG2 동작, 안전 상태 읽기, TCP·툴 무게 확인, 큰 이동은 MoveIt 계획 + DSR 실행) **구현 완료, 실물 통합 검증 대기**. 에뮬레이터(`robot_mode:=virtual`)에서 MoveIt 계획·이동 확인.
-- 남은 것: `poses.yaml` `view_assembly` 티칭(지금 `null` → 조립품을 손목 카메라로 찍는 이동은 아직 못 함), `home` 이 top_view·side_view 시야 밖인지 카메라 화면 확인, 걸기 비전 실측(`cameras.yaml hang.validated`), 웹 화면을 관제에 연결.
 - **실제 로봇·카메라·GPT-4o·마이크를 붙인 통합 시험은 아직 하지 않았다.**
+
+| 파트 | 지금 쓰는 코드 | 상태 | 남은 것 |
+|---|---|---|---|
+| 관제 | `work_control` | 완료 | 실물 통합 시험 |
+| 로봇 | `dsr_motion.py`(DsrMotion) + `moveit_planner.py` | 구현 완료. 큰 이동은 MoveIt 계획(PTP) + DSR 실행, goal 마다 TCP·툴 무게 확인. 에뮬레이터에서 계획·이동 확인 | 실물 저속 검증, `poses.yaml view_assembly` 티칭(지금 `null` → 조립품 촬영 이동 불가), `home` 이 카메라 시야 밖인지 확인 |
+| 비전 | 검출 `detector_template.py`(YOLO, 모델 경로만 주면 됨), 축 `pca_grasp.py`, 걸기 `hang_*.py`(Hang V4) | 건네기 · 후크 확인 구현. 걸기는 구현됐지만 **보정 미검증**(`cameras.yaml hang.validated: false` → 정리는 집기 전에 멈춤) | 걸기 실측, `test_vision.py` 걸기 테스트 3개 수정, ROI · top_view 보정 현장 확인 |
+| 조립 판단 | `judge_template.py`(GPT-4o, 정답 사진 비교) | 기본 구현으로 동작 | 실제 제품 `recipe.yaml` · `criteria.yaml` · 정답 사진 |
+| 음성 | 문장 해석 `parser.py`(키워드 + LLM) | 해석 구현. **마이크(`mic_template`) · TTS(`tts_template`)는 미구현** → 문장은 `cli say`·키보드로 | wakeword · STT · TTS |
+| DB | `storage_template.py` (JSONL) | 동작 | MongoDB 로 바꾸기 |
+| 웹 화면 | `work_ui` | 화면만 | 관제 연결(STOP 포함) |
+
+설정: 후크 4곳 위치(`board.yaml`, 실측), side_view 후크 영역, top_view 보정(임시)·작업대 높이, 트레이 범위가 들어 있다. 파트별 설정 상태는 [config/README](work_bringup/config/README.md).
+로그: 관제가 파트에 보낸 요청과 결과가 `[CALL]` 로 한 줄씩 나온다 ([관제 README](work_control/README.md#로그-읽기)).
 
 ## 빌드
 ```bash
