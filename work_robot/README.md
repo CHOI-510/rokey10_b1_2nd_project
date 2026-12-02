@@ -17,11 +17,13 @@
 
 정리는 두 번에 나눠 온다. 1·2단계 사이에 관제가 비전 `LocateHang` 을 불러 고리(`ring_mm`)·걸쇠(`pin_mm`) 위치를 받아 그대로 넘긴다.
 
+> **지금은 `dsr_motion.py` 로 구현돼 있다** (아래 [로봇 담당 구현](#로봇-담당-구현-dsr_motionpy-2026-12-02)). 이 절은 처음 붙일 때의 안내이고, 함수 표는 `DsrMotion` 이 지키는 약속으로 그대로 유효하다.
+
 ## 내가 교체하는 파일 하나
 `robot_node.py`(Action 서버·검사·정지·관제 신호 감시)와 `motion.py`(함수 틀)는 그대로 두고, `dsr_motion_template.py` 를 본뜬 새 파일(예: `dsr_motion.py`)에
 `class DsrMotion(Motion)` 을 만들어 **`motion.py` 의 함수를 전부** 구현한다. 그다음 `robot_node.py` 의 import 한 줄을 바꾼다.
 ```python
-from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 곳
+from .dsr_motion import DsrMotion             # <- 팀원 코드로 교체할 곳 (지금 robot_node.py 31번 줄)
 ```
 참고 구현: 코어 프로젝트 `core_robot/real_fasten.py` (DSR), `robot_control/onrobot.py` (RG2).
 
