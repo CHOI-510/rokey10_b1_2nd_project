@@ -10,7 +10,7 @@
 
 | PickPlace | pick_from → place_to | target | 순서 (노드가 부르는 `Motion` 함수) |
 |---|---|---|---|
-| 타공판 공구 건네기 | HOOK → TRAY | side_view 공구 중앙 (`target.point_mm`, 판 앞면 x) | `approach_board` → `grip` → `leave_board` → `place_tray` → `release` → `retreat` |
+| 타공판 공구 건네기 | HOOK → TRAY | 필수. side_view 공구 seg 중앙 (`target.point_mm` 의 y, z. x 는 판 앞면 기준값) | `approach_board` → `grip` → `leave_board` → `place_tray` → `release` → `retreat` |
 | 작업대 공구 건네기 | TABLE → TRAY | 필수 | `approach_table` → `grip` → `lift` → `place_tray` → `release` → `retreat` |
 | 정리 1단계 | TABLE → HANG_VIEW | 필수, `heading_known=true` | `approach_table` → `grip` → `lift` → `to_hang_view` (쥔 채 멈춤, 결과 `reached_posx`) |
 | 정리 2단계 | HAND → HOOK | `ring_mm`·`pin_mm` 필수 | (쥐고 있는지 폭 확인) → `hang` → `release` → `retreat` |
@@ -32,23 +32,23 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 | `stop()` | 즉시 정지 | **동작 중에 다른 스레드에서 불린다.** 동작과 별도 경로로 바로 멈춘다. 여러 번 불려도 괜찮게, 실패하면 예외 (노드가 0.5초마다 다시 부른다). 노드가 꺼질 때도 불리지만 그때는 ROS 통신이 끊겼을 수 있어 이것만 믿지 않는다 |
 | `move_to(posx)` / `current_posx()` | 이동 / 지금 자세 | posx `[x, y, z, a, b, c]` mm·deg, ZYZ, base, 설정한 TCP 기준 |
 | `grip(command_mm, force_n)` / `grip_width()` | RG2 닫기 / 실측 폭 | 노드가 `robot.yaml grip.<공구>.width_mm ± grip_ok_tolerance_mm` 로 파지 성공을 본다 |
-| `approach_board(target, tool)` · `leave_board(target, tool)` | 공구 앞 → 잡을 자세 / 들어 올려 빼기 | `target.point_mm` 의 y, z = 공구 seg 중앙 (x 는 판 앞면 기준값). y, z 를 맞춰 판 앞 `board.approach_mm` 로 간 뒤 손목 RealSense depth 로 거리를 재고 들어감. `lift_mm` 들어 올려 뺌 |
-| `approach_table(target, tool)` · `lift()` | 작업대 공구 위 → 잡을 자세 / 들기 | `target` = 비전 `GraspTarget` (아래 좌표 약속) |
+| `approach_board(target, tool)` · `leave_board(target, tool)` | 공구 앞 → 잡을 자세 / 들어 올려 빼기 | 다가가기 전 `tool['grip']['open_mm']` 로 벌림. `target.point_mm` 의 y, z = 공구 seg 중앙 (x 는 판 앞면 기준값). y, z 를 맞춰 판 앞 `board.approach_mm` 로 간 뒤 손목 RealSense depth 로 거리를 재고 들어감. `lift_mm` 들어 올려 뺌 |
+| `approach_table(target, tool)` · `lift()` | 작업대 공구 위 → 잡을 자세 / 들기 | 다가가기 전 `tool['grip']['open_mm']` 로 벌림. `target` = 비전 `GraspTarget` (아래 좌표 약속) |
 | `place_tray(posx, tool)` | 트레이에 놓기 | `posx` = `poses.yaml` 트레이 칸 자세 |
 | `to_hang_view(tool, posx)` | 쥔 채 걸기 촬영 자세로 | `posx` = 후크 자리(비전) + `robot.yaml hang_view` (노드가 계산). 고리·걸쇠가 한 화면에 보이게 `hang_view` 를 맞춘다 |
-| `hang(hook, tool, ring_mm, pin_mm)` | 후크에 걸기 | `pin - ring` 만큼 보정해서 건다 (base, mm). 계산과 MoveIt 계획은 여기서 |
+| `hang(tool, ring_mm, pin_mm)` | 후크에 걸기 | `pin - ring` 만큼 보정해서 건다 (base, mm). 계산과 MoveIt 계획은 여기서 |
 | `release()` · `retreat()` | 그리퍼 열기 / 빠지기 | |
 | `self_check()` | `(problems, warnings)` | **움직이지 않고** DSR 서비스·RG2 응답·모드·에러만 본다. 관제 시작 점검에서 불린다 |
 | `recover_safe_off()` | `set_robot_control(3)` | `SAFE_OFF` 일 때만 서보를 켠다. 움직이지 않는다 |
 
 - 각 동작 함수는 **시작할 때 `self.check_abort()`** 를 부른다 (STOP 뒤에 다음 동작이 시작되지 않게).
 - 실패는 `MotionError(단계, 설명, 에러코드)` 로 알린다. 노드가 `failed_stage` 와 함께 관제에 보낸다.
-- `tool` 은 `tools.yaml` 의 그 공구 항목 + `'id'`. 걸 때 고리 위치는 `hang` 이 받는 `ring_mm` 을 쓴다.
+- `tool` 은 `tools.yaml` 의 그 공구 항목 + `'id'` + `'grip'`(`robot.yaml grip.<공구>`: `width_mm`·`open_mm`·`command_mm`·`force_n`). 걸 때 고리 위치는 `hang` 이 받는 `ring_mm` 을 쓴다.
 - `rclpy.init` / `spin`, Action 서버, 취소 처리는 노드에 이미 있다. 팀원 코드에서 만들지 않는다.
 
 ## 노드가 이미 해 주는 것 (건드리지 않는다)
-- **움직이기 전 검사:** 자세·후크 티칭값이 있는지, 좌표가 숫자인지, `robot.yaml workspace_mm` 안인지, 그리퍼 값 범위, TABLE 에 target 이 있는지,
-  정리 1단계에 `heading_known` 인지, 2단계에 `ring_mm`·`pin_mm` 이 숫자이고 작업영역 안인지. 여기서 실패하면 `motion_started=false` → 관제는 그 작업만 보류한다. **이동 경로는 검사하지 않는다.**
+- **움직이기 전 검사:** 자세가 있는지, 좌표가 숫자인지, `robot.yaml workspace_mm` 안인지(타공판 target 은 y, z 만), 그리퍼 값 범위(폭 < `open_mm` ≤ 110), TABLE·HOOK 에 target 이 있는지,
+  정리 1단계에 `heading_known` 인지, 걸기 촬영 자세(후크 자리 + `hang_view`)가 작업영역 안인지, 2단계에 `ring_mm`·`pin_mm` 이 숫자이고 작업영역 안인지. 여기서 실패하면 `motion_started=false` → 관제는 그 작업만 보류한다. **이동 경로는 검사하지 않는다.**
 - **관제 신호 감시:** 관제가 0.1초마다 heartbeat 를 보낸다. 동작 중에 **1초 끊기거나 관제가 다시 켜지면 스스로 `stop()`.** 관제 신호가 없으면 goal 을 받지 않는다.
   → **로봇만 시험할 때도 관제를 켜 둔다.**
 - **안전 상태:** `safety()` 가 정상이 아니면 하던 동작을 끝내고(`ROBOT_SAFETY_STOP`) 새 goal 을 받지 않는다.
@@ -56,7 +56,8 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 
 ## 좌표 약속 (비전 담당과 같이 지킨다)
 - 모두 **base 기준, mm, deg, 두산 posx(ZYZ), 로봇에 설정한 같은 TCP 기준.** 비전의 핸드아이도 이 TCP 기준이다. TCP 설정을 바꾸면 비전 담당에게 알린다.
-- `GraspTarget.point_mm` = 잡을 점, **z 는 공구 윗면.** 접근 높이·TCP 오프셋·내려갈 깊이는 로봇이 정한다.
+- `GraspTarget.point_mm` = 잡을 점. **z:** 손목 카메라는 depth 로 잰 공구 표면, top_view 는 작업대 윗면. 접근 높이·TCP 오프셋·내려갈 깊이는 로봇이 정한다.
+- 타공판 공구(`HOOK → TRAY`)는 side_view 가 y, z 만 잰다. 공구는 판 앞에 떠서 매달려 있으므로 깊이(x)는 손목 RealSense depth 로 잰다.
 - `yaw_deg` = 손잡이 → 머리 방향 (base +X 에서 반시계). **잡을 때 TCP +X 를 이 방향에 맞춘다.**
   그러면 집은 뒤 고리는 항상 같은 쪽에 있다. 남는 오차는 걸기 직전 `ring_mm`·`pin_mm` 으로 보정한다.
 - `heading_known=false` 인 공구는 집어서 건넬 수는 있지만 걸지 않는다 (노드가 막는다).
@@ -68,7 +69,7 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 | `poses.yaml` | `home`, `view_table`, `view_assembly`, `tray` | 티칭값 (후크 앞 자세는 티칭하지 않는다). `home` 은 top_view·side_view 시야 밖. **`view_assembly` 는 조립 내내 머무는 자세**다 (공구를 건네고 나면 다시 돌아온다). 조립 구역이 다 보이고 작업자 손·동선과 겹치지 않게 잡는다. 바꾸면 조립 판단 정답 사진도 다시 찍어야 한다 (조립 담당에게 알린다) |
 | `robot.yaml` | `grip.<공구>.width_mm`, `open_mm`, `command_mm`, `force_n` | 공구 폭(실측), 다가가기 전 벌리는 폭(폭 + 20), 보낼 폭(공구보다 좁게), 힘. **null 이면 그 공구는 집지 않는다** |
 | `robot.yaml` | `board.approach_mm`, `board.lift_mm`, `hang_view.offset_mm`, `hang_view.abc_deg` | 타공판에서 꺼낼 때 앞에서 떨어진 거리·들어 올릴 높이, 걸기 촬영 자세(후크 자리 기준) |
-| `robot.yaml` | `workspace_mm`, `vel`/`acc`, `gripper.host` | 작업영역 (**없으면 움직이지 않음**), 속도, RG2 주소 (**실제 IP 는 커밋하지 않는다**) |
+| `robot.yaml` | `workspace_mm`, `vel`/`acc`, `gripper.host`·`port` | 작업영역 (**없으면 움직이지 않음**), 속도, RG2 툴체인저 Modbus TCP 주소 (기본 `192.168.1.1:502`) |
 
 ## 혼자 시험하기
 **반드시 이 순서로.** 저속, 빈 그리퍼, 펜던트 비상정지를 손에 쥐고 시작한다.
@@ -101,16 +102,16 @@ PYTHONPATH=work_common:work_robot:$PYTHONPATH python3 -m pytest -q work_robot/te
 - [ ] 동작 중 STOP / 펜던트 비상정지 / 관제 강제 종료에서 모두 멈췄다 (위 2~4)
 - [ ] `self_check()` 가 움직이지 않고, DSR·RG2 가 꺼져 있으면 `problems` 를 준다
 - [ ] `poses.yaml`, `robot.yaml grip`·`hang_view`, `workspace_mm` 을 채웠다 (못 채운 것을 PR 에 적는다)
-- [ ] HOOK → TRAY, TABLE → TRAY, TABLE → HOOK 를 각각 몇 번 해 봤는지, 실패한 단계(`failed_stage`)를 PR 에 적는다
+- [ ] HOOK → TRAY, TABLE → TRAY, 정리(TABLE → HANG_VIEW → HOOK) 를 각각 몇 번 해 봤는지, 실패한 단계(`failed_stage`)를 PR 에 적는다
 - [ ] `work_robot/test` 통과
-- [ ] 실제 IP(`gripper.host`, 로봇 주소)를 커밋하지 않았다
+- [ ] 팀 네트워크의 실제 IP 를 커밋하지 않았다 (툴체인저 기본 주소 `192.168.1.1` 은 괜찮다)
 
 ## 자주 생기는 문제
 | 증상 | 원인 / 해결 |
 |---|---|
 | goal 이 거절됨 | 관제가 안 떠 있다(heartbeat 없음), 이미 다른 goal 실행 중, 또는 `safety` 가 정상이 아님 |
 | 관제가 동작을 안 보낸다 | `RobotState` 가 `UNKNOWN`·오래됨(1초)·`HOLDING`. `state()` 구현과 시각을 확인한다 |
-| `CHECK` 단계에서 실패 (`motion_started=false`) | 자세·후크 티칭값이 null, `workspace_mm` 없음 또는 범위 밖, 그리퍼 값 없음. `message` 에 무엇인지 적혀 있다 |
+| `CHECK` 단계에서 실패 (`motion_started=false`) | 자세 또는 `hang_view` 가 null, `workspace_mm` 없음 또는 범위 밖, 그리퍼 값 없음. `message` 에 무엇인지 적혀 있다 |
 | `GRASP` 에서 실패 | 닫힌 폭이 `grip.<공구>.width_mm ± 6mm` 밖. 실측해서 다시 넣는다 |
 | 움직이다 혼자 멈춤 (`CONTROL_LOST`) | 관제 heartbeat 가 1초 끊겼다. 관제 PC 부하·네트워크, 다른 PC 면 같은 `ROS_DOMAIN_ID` 인지 |
 | 펜던트를 풀었는데 재개가 안 됨 | `SAFE_OFF` 상태에서 `cli resume` 해야 서보가 켜진다. 보호 정지(`SAFETY_STOP`)·`NOT_READY` 는 펜던트에서 먼저 해제 |

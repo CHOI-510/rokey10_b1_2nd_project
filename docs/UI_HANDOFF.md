@@ -138,7 +138,7 @@ work_interfaces 를 바꾸므로 **관제 담당만 수정**하고, 바꾼 뒤 �
 목업은 "작업 중" 한 장면만 그린 초안이다. 실제 화면에는 아래가 더 필요하다.
 
 1. **상태 색은 README 기준:** CHECKING `#7F77DD`, READY `#1D9E75`, BUSY `#378ADD`, WAIT_WORKER `#BA7517`, STOPPED `#E24B4A`. (목업은 BUSY 를 주황으로 그렸음 → 파랑으로)
-2. **버튼 영역:** 목업에는 [다 했어]만 있다. `allowed_commands` 에 따라 **조립 시작 / 조립 그만 / 공구 요청(5종) / 요청 취소 / 정리 / 다음 안내 / 재개** 가 켜지고 꺼져야 한다. 공구 요청은 공구 5개 버튼(`tools[].name_ko`, 위치가 `SLOT` 일 때만 강조)으로.
+2. **버튼 영역:** 목업에는 [다 했어]만 있다. `allowed_commands` 에 따라 **조립 시작 / 조립 그만 / 공구 요청(4종) / 요청 취소 / 정리 / 다음 안내 / 재개** 가 켜지고 꺼져야 한다. 공구 요청은 공구 4개 버튼(`tools[].name_ko`, 위치가 `SLOT` 일 때만 강조)으로.
 3. **되묻기:** `confirm_question` 이 있으면 화면 가운데에 질문 + [네] [아니요].
 4. **STOPPED 화면:** `hold_reason` 을 크게, `resume_ready` 면 [재개]. `robot_safety` 가 `NORMAL` 이 아니면 빨갛게 "펜던트 비상정지".
 5. **CHECKING 화면:** "준비 중이에요" + `preflight` 중 FAIL 항목만.

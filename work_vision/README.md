@@ -5,8 +5,8 @@
 
 | 서비스 | 쓰는 곳 | 내가 채울 것 |
 |---|---|---|
-| `InspectBoard` → `HookState[]` | 후크에 공구가 있는지, 무슨 공구인지 (건네기 전·정리 뒤 확인) | 검출 모델, `cameras.yaml side_view.hook_rois`. 후크마다 좌표(`point_mm`: 차 있으면 공구 seg 중앙, 비었으면 후크 자리)는 `board_homography` + `board_x_mm` 가 있을 때 |
-| `LocateTools` → `GraspTarget[]` + `tray_occupied` | 작업대 공구의 잡을 점·방향 (건네기, 정리) | 검출 모델, 축 계산, 보정값, `tools.yaml` 치수, 트레이 영역 |
+| `InspectBoard` → `HookState[]` | 후크에 공구가 있는지, 무슨 공구인지, 후크마다 좌표 (꺼내기·걸기) | 검출 모델, `cameras.yaml side_view.hook_rois`. 좌표(`point_mm` 의 y, z: 차 있으면 공구 seg 중앙, 비었으면 영역 중앙)는 side_view 보정(`board_homography` + `board_x_mm`)이 있을 때 |
+| `LocateTools` → `GraspTarget[]` + `tray_occupied` | 작업대 공구의 잡을 점·방향 (건네기, 정리) | 검출 모델, 축 계산, 보정값, 트레이 칸 크기(`tray_half_mm`) |
 | `LocateHang` → `ring_mm`, `pin_mm` | 정리할 때 걸기 직전. 로봇이 공구를 쥔 채 그 후크 앞 촬영 자세(후크 좌표 + `robot.yaml hang_view`)에 와 있다 | 걸기 모델(`hang_model`: `ring`, `pin`), 손목 핸드아이 |
 | `CaptureImage` → 사진 1장 | 조립 확인 사진 (GPT-4o 는 work_assembly 담당) | 없음 (이미 됨) |
 | `CheckVision` | 관제 시작 점검 (영상·depth·보정값·ROI) | 없음 (노드가 함) |
@@ -50,10 +50,11 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
   `ignore_roi` 는 쓰지 않는다 (공구를 쥔 화면). 하나라도 안 보이면 `HANG_NOT_SEEN`.
 
 ## 좌표 약속 (로봇 담당과 같이 지킨다)
-- **base 기준, mm, deg.** `GraspTarget.point_mm` = 잡을 점, **z 는 공구 윗면.**
+- **base 기준, mm, deg.** `GraspTarget.point_mm` = 잡을 점. **z:** 손목 카메라는 depth 로 잰 공구 표면, top_view 는 작업대 윗면.
+- `HookState.point_mm` (side_view): y, z 만 의미가 있고 x 는 판 앞면 기준값(`board_x_mm`)이다. 공구는 판 앞에 떠서 매달려 있으므로 깊이는 로봇이 손목 depth 로 잰다.
 - `yaw_deg` = 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. 로봇은 **TCP +X 를 이 방향에 맞춰** 잡는다. 그래서 걸 때 고리가 항상 같은 쪽에 온다.
-- `cameras.yaml tools.<공구>.grasp_offset_mm` 을 넣으면 `grasp` 대신 **손잡이 끝에서 그 거리**를 잡는다. **정리(걸기)를 하려면 꼭 채운다.**
-  비워 두면 마스크 길이의 비율로 잡아서 고리와 잡는 점의 거리가 매번 달라지고, 고정 동작으로 건 공구가 후크에서 어긋난다 (시작 점검이 WARN 으로 알려 준다). 값은 로봇 담당과 맞춘다.
+- `cameras.yaml tools.<공구>.grasp_offset_mm` 을 넣으면 `grasp` 대신 **손잡이 끝에서 그 거리**를 잡는다 (선택).
+  비워 두면 마스크 길이의 25% 지점을 잡는다. 걸기는 손목 카메라의 `ring_mm`·`pin_mm` 으로 보정하므로 없어도 되지만, 같은 곳을 잡을수록 보정량이 작아진다. 값은 로봇 담당과 맞춘다.
 - 고정 카메라(`top_view`): 호모그래피(픽셀 → 작업대 XY) + `table_z_mm` (z = 작업대 윗면. 공구 높이는 모르므로 잡는 높이는 로봇이 정한다).
 - 손목 카메라(`robot_view`): 정렬된 depth(`align_depth: true`) + camera_info + 촬영 자세(`capture_posx` = MoveTo 의 `reached_posx`) + 핸드아이 `T_tcp_cam`.
   핸드아이는 **로봇에 설정한 TCP 기준**이다. 플랜지 기준 결과는 `T_tcp_cam = inv(T_flange_tcp) @ T_flange_cam` 으로 바꿔 넣는다.
@@ -64,8 +65,8 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 |---|---|---|
 | `work_bringup/config/calib/top_view_homography.yaml` | `H` | 작업대 마커 4개 이상의 픽셀 ↔ 로봇으로 찍은 base XY, `cv2.findHomography` (`*.example.yaml` 참고) |
 | `work_bringup/config/calib/robot_view_hand_eye.yaml` | `T_tcp_cam` | `cv2.calibrateHandEye`, mm |
-| `cameras.yaml` | `top_view.table_z_mm`, `robot_view.depth_scale_m`, `ignore_roi` | 작업대 높이, cobot_camera 로그의 m/unit, 그리퍼 손가락 영역 |
-| `cameras.yaml` | `side_view.hook_rois` | 후크별 픽셀 영역 `[x0, y0, x1, y1]` (H01~H04) |
+| `cameras.yaml` | `top_view.table_z_mm`, `robot_view.depth_scale_m`, `ignore_roi` | 작업대 윗면 base z(mm, TCP 를 대고 펜던트로 읽음), cobot_camera 로그의 m/unit, 그리퍼 손가락 영역 |
+| `cameras.yaml` | `side_view.hook_rois` | 후크별 픽셀 영역 `[x0, y0, x1, y1]` (H01~H04). 공구 모델이 후크를 찾지 않으므로 어느 후크가 비었는지·빈 후크가 어디인지 이 영역으로 정한다 |
 | `cameras.yaml` | `side_view.board_homography`, `board_x_mm` | 픽셀 → 타공판 앞면 (y, z) mm, 판 앞면 x. 예시 `calib/side_view_board.example.yaml` |
 | `cameras.yaml` | `tray_half_mm` | 트레이 칸 영역 = `poses.yaml` 놓는 자세 x, y ± 이 값. **null 이면 공구를 찾지 않는다** |
 | `cameras.yaml` | `tools.<공구>.grasp_offset_mm`, `handle_end` | 비전만 쓰는 공구 값 |
@@ -89,7 +90,7 @@ for d in ds:
 
 **2. 실제 카메라로.** 비전만 실제, 로봇·조립 판단은 fake.
 ```bash
-ros2 launch work_bringup system.launch.py vision:=true camera_mode:=topic tool_model:=/path/best.pt
+ros2 launch work_bringup system.launch.py vision:=true camera_mode:=topic tool_model:=/path/tool_best.pt hang_model:=/path/hang_best.pt
 ros2 run work_control cli status                    # board_check / table_scan 점검 항목이 OK 인지
 ros2 service call /work/vision/locate_tools work_interfaces/srv/LocateTools "{job_id: t1, view_id: top_view}"
 ros2 service call /work/vision/inspect_board work_interfaces/srv/InspectBoard "{job_id: t2, view_id: side_view}"
@@ -114,20 +115,22 @@ PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/
 - 실패는 이유와 함께: `NO_FRAME`, `NO_DEPTH`, `NO_CALIBRATION`, `VIEW_NOT_SUPPORTED` (노드가 코드를 붙인다).
 
 ## PR 전에 확인할 것
-- [ ] 모델 클래스 이름이 `tools.yaml` 키 + `loop` 와 같다
+- [ ] 모델 클래스 이름을 소문자로 바꾸면 `tools.yaml` 키와 같다 (`Cutter`·`Wrench`·`Screwdriver`·`Hammer`, 걸기 모델은 `pin`·`ring`)
 - [ ] `cli status` 에서 `board_check`, `table_scan` 이 OK (손목을 쓰면 `table_refine` 도)
-- [ ] 공구 5종을 작업대에 놓고 `LocateTools` 좌표 오차를 쟀다 (몇 mm 인지 PR 에 적는다)
+- [ ] 공구 4종을 작업대에 놓고 `LocateTools` 좌표 오차를 쟀다 (몇 mm 인지 PR 에 적는다)
 - [ ] 고리가 보일 때 `heading_known=true`, `yaw_deg` 가 손잡이 → 머리 방향이다 (공구를 180° 돌려서 확인)
-- [ ] 후크 6개를 채우고 비우며 `InspectBoard` 가 맞다. 애매하면 "차 있음 + 종류 모름" 으로 나온다
+- [ ] 후크 4개를 채우고 비우며 `InspectBoard` 가 맞다. 애매하면 "차 있음 + 종류 모름" 으로 나온다
+- [ ] side_view 후크 좌표(y, z)를 로봇으로 찍은 값과 비교했다 (몇 mm 인지 PR 에 적는다)
 - [ ] 트레이 안 공구가 targets 에서 빠지고 `tray_occupied` 에 나온다
 - [ ] 응답 시간이 8초보다 충분히 짧다 (첫 요청 포함)
-- [ ] 모델 파일(.pt)·사진·실제 IP 를 올리지 않았다 (모델은 공용 노트북 경로로 `tool_model:=` 에 준다)
+- [ ] 모델 파일(.pt)·사진·실제 IP 를 올리지 않았다 (모델은 공용 노트북 경로로 `tool_model:=`·`hang_model:=` 에 준다)
 
 ## 자주 생기는 문제
 | 증상 | 원인 / 해결 |
 |---|---|
-| `NOT_IMPLEMENTED tool_model not loaded` | `tool_model:=` 경로를 안 줬거나 파일이 없다 |
-| `NO_CALIBRATION` | 그 카메라의 `homography`+`table_z_mm` / `hand_eye`, `tray_half_mm`, 후크 ROI 중 빠진 것 (`reason` 에 적혀 있다) |
+| `NOT_IMPLEMENTED tool_model not loaded` | `tool_model:=` 경로를 안 줬거나 파일이 없다 (걸기는 `hang_model:=`) |
+| 후크 좌표가 없음 (`has_point=false`) | side_view 보정(`board_homography`)이 없거나, 그 후크의 공구 종류를 모른다 ("차 있음 + 종류 모름") |
+| `NO_CALIBRATION` | 그 카메라의 `homography`+`table_z_mm` / `hand_eye`, `tray_half_mm`, 후크 영역(`hook_rois`) 중 빠진 것 (`reason` 에 적혀 있다) |
 | `NO_FRAME` | 영상이 안 온다. `ros2 topic hz /camera/top_view/image_raw`, 같은 `ROS_DOMAIN_ID`·RMW 인지, 카메라를 두 번 열지 않았는지 (`real` vs `topic`) |
 | `NO_DEPTH` | 손목 depth 가 없거나 color 와 시각이 다르다. `align_depth: true`, udp 모드는 depth 없음 |
 | 공구는 잡히는데 방향이 반대 | 고리 마스크가 공구와 안 겹친다(노드는 마스크를 조금 넓혀서 찾는다), 또는 `handle_end` 규칙이 그 공구에 안 맞는다 |

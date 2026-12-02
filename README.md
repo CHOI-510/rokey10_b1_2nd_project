@@ -37,7 +37,7 @@ OpenAI 와 비전 모델에는 `requirements.txt` 의 패키지도 필요하다.
 ```bash
 ros2 launch work_bringup system.launch.py mode:=fake                        # 전부 fake
 ros2 launch work_bringup system.launch.py mode:=real camera_mode:=real \
-  tool_model:=/path/tool.pt                                                 # 전부 실제, 카메라가 이 PC 에 연결됨
+  tool_model:=/path/tool_best.pt hang_model:=/path/hang_best.pt             # 전부 실제, 카메라가 이 PC 에 연결됨
 ros2 launch work_bringup system.launch.py --show-args                       # 인자 전체 보기
 ```
 | 인자 | 값 (기본값) | 뜻 |
@@ -49,13 +49,14 @@ ros2 launch work_bringup system.launch.py --show-args                       # �
 | `topic_format` | **`raw`** / `compressed` | `topic` 에서 받을 형식 |
 | `udp_port` | **`5000`** | `udp` 시작 포트 (top, side, robot 순서로 +0, +1, +2) |
 | `rosbridge` · `rosbridge_port` | **`true`** · **`9090`** | 작업자 웹 화면용 WebSocket. `rosbridge_server` 가 없으면 알리고 건너뜀 (`sudo apt install ros-jazzy-rosbridge-suite`) |
-| 그 밖 | | `voice_input:=mic`, `use_llm`, `gui`, `db`, `scenario`, `tool_model`, `camera_config`, `config_dir` |
+| `tool_model` · `hang_model` | **`none`** | 공구 모델(작업대·타공판, 클래스는 소문자로 `tools.yaml` 키와 맞춤) · 걸기 모델(손목, `ring`·`pin`) `.pt` 경로. 커밋하지 않는다 |
+| 그 밖 | | `voice_input:=mic`, `use_llm`, `gui`, `db`, `scenario`, `camera_config`, `config_dir` |
 
 모르는 인자나 잘못된 값이 있으면 **아무것도 실행하지 않고** 이유를 알려 준다.
 
 한 파트만 실제로 시험할 때:
 ```bash
-ros2 launch work_bringup system.launch.py vision:=true camera_mode:=udp tool_model:=/path/best.pt   # 실제 비전 (UDP 영상)
+ros2 launch work_bringup system.launch.py vision:=true camera_mode:=udp tool_model:=/path/tool_best.pt   # 실제 비전 (UDP 영상)
 ros2 launch work_bringup system.launch.py vision:=true assembly:=true camera_mode:=topic            # 실제 사진 + GPT-4o (API 비용)
 ros2 launch work_bringup system.launch.py robot:=true                                               # 실제 로봇
 ros2 launch work_bringup system.launch.py mode:=real robot:=false camera_mode:=topic                # 로봇 노드는 다른 PC 에서
@@ -102,7 +103,8 @@ ros2 run work_control cli resume                                   # 다시 점�
 | **손목 카메라 공구 좌표 (Depth)** | ✅ | ✅ | ❌ `NO_DEPTH` |
 | 요청 뒤 쓰는 영상 | 0.2초 이후 | 0.2초 이후 | **2.5초 이후** (촬영 시각이 없어서 더 기다림) |
 
-고정 카메라 좌표에는 보정값, 후크 확인에는 ROI 가 필요하다.
+고정 카메라 좌표에는 보정값, 후크 확인에는 후크 영역(`hook_rois`), 후크 좌표에는 side_view 보정이 필요하다.
+파트별로 채울 설정값과 그 상태는 [work_bringup/config/README.md](work_bringup/config/README.md) 에 있다.
 
 - **real:** 이미 다른 터미널에서 `cobot_camera` 가 실행 중이면 같은 장치를 두 번 열게 되므로 `topic` 을 쓴다.
   웹캠 이름(`/dev/top_view`, `/dev/side_view`)은 `work_bringup/udev` 규칙으로 정한다. 다른 설정은 `camera_config:=<파일>`.
