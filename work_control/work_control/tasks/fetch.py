@@ -1,11 +1,13 @@
 # STATUS: DONE | 관제
 """공구 꺼내서 건네기 (FETCH).
-1. 타공판(board_check) -> 있으면 빈 트레이 칸 확인 -> (선택: hook_refine 재측정) -> PickPlace(HOOK -> 트레이 칸)
+1. 타공판(board_check: 점유 + side_view 로 잰 공구 중앙) -> 있으면 빈 트레이 칸 확인 -> PickPlace(HOOK -> 트레이 칸)
+   로봇이 그 점 앞으로 가서 들어가 잡고 들어 올려 뺀다 (공구 두께는 로봇이 tools.yaml 로)
 2. 작업대(table_scan) -> 있으면 빈 트레이 칸 확인 -> PickPlace(TABLE -> 트레이 칸)
 3. 둘 다 없으면 HANDED 기록 여부에 따라 안내
 순서는 world 의 마지막 기록으로 정한다 (FLOOR 였으면 작업대 먼저).
 트레이 칸이 모두 차 있으면 집기 전에 멈추고 작업자에게 알린다 (겹쳐 놓지 않는다)."""
 from work_common.types import Outcome, ToolLocation
+from work_interfaces.msg import GraspTarget
 
 from .base import hold
 
@@ -32,18 +34,17 @@ def run(ctx):
 
 def _from_board(ctx, tool, cfg):
     hooks = ctx.inspect_board()
-    hook = next((h.hook_id for h in hooks if h.occupied and h.class_id == tool), '')
-    if not hook:
+    state = next((h for h in hooks if h.occupied and h.class_id == tool), None)
+    if state is None:
         return False
+    hook, point = state.hook_id, ctx.hook_point(state)
+    if point is None:                                   # 걸려 있는 건 알지만 어디를 잡을지 모름
+        ctx.announce(f'{ctx.tool_name(tool)}가 타공판에 있는데 위치를 못 쟀어요.')
+        hold(f'no_board_point:{hook}')
     tray = ctx.free_tray(tool)                          # 집기 전에 놓을 곳부터 정한다
-    target = None
-    if cfg['refine_with_wrist']:
-        found = ctx.locate('hook_refine', [tool], ctx.cfg.hooks[hook]['view_pose'])
-        if found:
-            target = found[0]
-        else:
-            ctx.event('재측정 실패 -> 후크 기본 파지 자세 사용', 'WARN')
-    ctx.event(f'{tool} @ {hook} 꺼내기')
+    target = GraspTarget(class_id=tool, point_mm=point, yaw_deg=0.0, heading_known=False,
+                         confidence=float(state.confidence))
+    ctx.event(f'{tool} @ {hook} 꺼내기 {[round(v) for v in point]}')
     ctx.pick_place(tool, 'HOOK', 'TRAY', tray, pick_hook_id=hook, target=target)
     ctx.world.set_tool(tool, ToolLocation.HANDED, tray)  # 동작 결과는 확인 단계와 따로 기록
     if cfg['verify_board_after']:

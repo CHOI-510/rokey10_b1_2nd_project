@@ -96,7 +96,7 @@ class ControlNode(WorkNode):
             raise ValueError('설정 오류:\n- ' + '\n- '.join(problems))
         ctl = self.cfg.control
         self.sched = Scheduler()                # 우선순위는 work_common/types.PRIORITY 한 곳
-        self.world = World(self.cfg.tools.keys(), self.cfg.hooks.keys())
+        self.world = World(self.cfg.tools.keys(), self.cfg.hooks)
         self.session = AssemblySession()
         self.stopped = False
         self.stop_seq = 0              # STOP 마다 증가. 작업은 시작할 때의 번호와 비교 (바로 RESUME 해도 중단됨)

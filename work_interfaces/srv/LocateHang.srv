@@ -1,8 +1,8 @@
 # 걸기 직전 손목 카메라로 공구 고리(ring)와 타공판 걸쇠(pin) 위치 재기. 비전 -> 관제 -> 로봇 (관제는 그대로 전달)
-# 로봇이 공구를 쥔 채 PickPlace(TABLE -> HANG_VIEW) 로 그 후크의 hang_view_pose 에 와 있을 때 부른다
+# 로봇이 공구를 쥔 채 PickPlace(TABLE -> HANG_VIEW) 로 그 후크 앞 촬영 자세에 와 있을 때 부른다
 # 두 점은 같은 프레임 한 장에서 잰다 (카메라 보정 오차가 차이에서 상쇄되게)
 string     job_id
-string     hook_id           # 걸 후크 (board.yaml hooks 키)
+string     hook_id           # 걸 후크 (board.yaml hooks, 기록용)
 string     view_id           # 손목 카메라 (control.yaml views.hang_check)
 float64[6] capture_posx      # PickPlace(HANG_VIEW) 결과 reached_posx 그대로
 ---

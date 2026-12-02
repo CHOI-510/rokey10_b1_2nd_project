@@ -79,3 +79,18 @@ class DepthGeometry:
 
     def plane_projector(self, det, frame):
         return self.projector(det, frame, {})
+
+
+class BoardGeometry:
+    """side_view: 픽셀 -> 타공판 앞면 위의 점 (base). 호모그래피가 (y, z) mm 를 주고 x 는 판 앞면으로 고정.
+    공구 두께는 반영하지 않는다 (로봇이 tools.yaml thickness_mm 로 잡는 깊이를 정한다)."""
+
+    def __init__(self, H, board_x_mm):
+        self.H, self.x = np.asarray(H, dtype=float), float(board_x_mm)
+
+    def point(self, uv):
+        y, z = g.homography_apply(self.H, *uv)
+        p = np.array([self.x, y, z], dtype=float)
+        if not np.all(np.isfinite(p)):
+            raise ValueError('타공판 좌표가 유효하지 않음')
+        return p

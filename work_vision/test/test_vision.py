@@ -13,7 +13,8 @@ from work_interfaces.msg import HookState  # noqa: E402
 from work_vision.board import hook_state  # noqa: E402
 from work_vision.cameras import CameraHub, FrameError  # noqa: E402
 from work_vision.data import AxisResult, Detection  # noqa: E402
-from work_vision.geometry import DepthGeometry, HomographyGeometry, to_target  # noqa: E402
+from work_vision.board import hook_pixel  # noqa: E402
+from work_vision.geometry import BoardGeometry, DepthGeometry, HomographyGeometry, to_target  # noqa: E402
 from work_vision.vision_node import Detector, VisionNode, analyze  # noqa: E402
 from work_interfaces.srv import CaptureImage, InspectBoard, LocateHang, LocateTools  # noqa: E402
 from work_common.config import Config  # noqa: E402
@@ -43,6 +44,22 @@ def test_hook_state_and_serialization(dets, expected):
     assert (occupied, class_id) == expected
     msg = HookState(hook_id='H01', occupied=occupied, class_id=class_id, confidence=conf)
     assert deserialize_message(serialize_message(msg), HookState).occupied == occupied
+
+
+def test_board_point_is_tool_center_or_hook_center():
+    tool = det('hammer', 120, 140, 150, 170)
+    assert hook_pixel(ROI, [tool], 'hammer') == (159.5, 129.5)                 # 공구 seg 중앙
+    assert hook_pixel(ROI, [tool], '') == (150.0, 150.0)                       # 빈 후크: ROI 중앙
+    assert list(BoardGeometry(np.eye(3), 818.0).point((159.5, 129.5))) == [818.0, 159.5, 129.5]
+
+
+def test_board_point_for_empty_and_unknown_hooks(vision):
+    vision.dets = []
+    empty = vision.inspect_board(InspectBoard.Request(view_id='side_view'), InspectBoard.Response()).hooks[0]
+    assert not empty.occupied and empty.has_point and list(empty.point_mm) == [818.0, 150.0, 150.0]
+    vision.dets = [det('hammer', 100, 300, 180, 260)]                         # 옆 공구가 가림 -> 종류 모름
+    blocked = vision.inspect_board(InspectBoard.Request(view_id='side_view'), InspectBoard.Response()).hooks[0]
+    assert blocked.occupied and blocked.class_id == '' and not blocked.has_point
 
 
 # ---------------- 좌표
@@ -153,8 +170,9 @@ def vision():
     n.cfg = Config()
     for tool in n.cfg.tools.values():
         tool['thickness_mm'] = 20
-    n.cfg.load('board')['tray_areas_mm'] = []
-    n.cfg.hooks['H01']['rois'] = {v: ROI for v in n.cfg.cameras}
+    n.cfg.tray_areas = lambda: []                                      # 트레이 칸 영역 (poses.yaml 놓는 자세에서 계산)
+    for v in n.cfg.cameras.values():
+        v['hook_rois'] = {'H01': ROI}
     # n.dets = [det('hammer', 110, 130, 110, 190)]  # 기존 대칭 직사각형
     n.dets = [_hammer()]
     n.tool_det = NS(ready=True, run=lambda bgr: [Detection(d.class_id, d.confidence, d.mask.copy()) for d in n.dets])
@@ -163,6 +181,7 @@ def vision():
                                                  for d in n.hang_dets])
     flat = HomographyGeometry(np.eye(3), 10.0)
     n.geometry = {'top_view': flat, 'side_view': flat, 'robot_view': DepthGeometry(np.eye(4))}
+    n.board_geometry = {'side_view': BoardGeometry(np.eye(3), 818.0)}     # 픽셀 (u, v) -> (818, u, v)
     n.depth_asked = []
 
     def frame(view, depth=False):
@@ -185,6 +204,7 @@ def test_all_services_work_with_every_camera(vision, view):
     assert r.success and [t.class_id for t in r.targets] == ['hammer'] and vision.depth_asked == [wrist]
     board = vision.inspect_board(InspectBoard.Request(view_id=view), InspectBoard.Response())
     assert [(h.hook_id, h.class_id) for h in board.hooks] == [('H01', 'hammer')]
+    assert board.hooks[0].has_point is (view == 'side_view')             # 타공판 보정값이 있는 카메라만 좌표
     photo = vision.capture_image(CaptureImage.Request(view_id=view), CaptureImage.Response())
     assert photo.success and bytes(photo.image.data[:2]) == b'\xff\xd8' and photo.image.header.stamp.nanosec == 7
     deserialize_message(serialize_message(photo), CaptureImage.Response)
@@ -193,11 +213,11 @@ def test_all_services_work_with_every_camera(vision, view):
 def test_missing_calibration_or_pose_is_reported(vision):
     assert find(vision, 'robot_view').error_code == ErrorCode.INVALID_REQUEST      # 촬영 자세 없음
     assert find(vision, 'no_view').error_code == ErrorCode.VIEW_NOT_SUPPORTED
-    vision.cfg.load('board')['tray_areas_mm'] = None
+    vision.cfg.tray_areas = lambda: None
     assert find(vision).error_code == ErrorCode.NO_CALIBRATION
     del vision.geometry['side_view']
     assert find(vision, 'side_view').error_code == ErrorCode.NO_CALIBRATION
-    vision.cfg.hooks['H01']['rois'] = {}
+    vision.cfg.cameras['top_view']['hook_rois'] = {}
     r = vision.inspect_board(InspectBoard.Request(view_id='top_view'), InspectBoard.Response())
     assert r.error_code == ErrorCode.NO_CALIBRATION
 
@@ -236,7 +256,7 @@ def test_locate_hang_needs_wrist_camera_and_known_hook(vision):
     ([{'x': [140, 160], 'y': [100, 200]}], False),                     # 경계에 걸침: 중심이 안
     ([{'x': [500, 600], 'y': [100, 200]}], True)])
 def test_tools_in_tray_are_not_picked(vision, tray, seen):
-    vision.cfg.load('board')['tray_areas_mm'] = tray
+    vision.cfg.tray_areas = lambda: tray
     r = find(vision)
     assert r.success and bool(r.targets) is seen
 
@@ -309,8 +329,8 @@ def test_no_signal_screen_is_dropped():
 
 # ---------------- 트레이 칸 · 두께 보정 · 시작 점검
 def test_tray_occupancy_is_reported_for_any_class(vision):
-    vision.cfg.load('board')['tray_areas_mm'] = [{'id': 'tray', 'x': [100, 200], 'y': [100, 200]},
-                                                 {'id': 'tray_2', 'x': [500, 600], 'y': [100, 200]}]
+    vision.cfg.tray_areas = lambda: [{'id': 'tray', 'x': [100, 200], 'y': [100, 200]},
+                                     {'id': 'tray_2', 'x': [500, 600], 'y': [100, 200]}]
     r = find(vision, class_filter=['screwdriver'])                     # 찾는 공구와 상관없이
     assert r.success and list(r.tray_occupied) == ['tray'] and r.targets == []
 

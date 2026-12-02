@@ -65,7 +65,8 @@ class Config:
 
     @property
     def hooks(self):
-        return self.load('board')['hooks']
+        """후크 이름 목록 (H01~). 좌표는 config 에 없다 (비전 InspectBoard point_mm)."""
+        return list(self.load('board')['hooks'] or [])
 
     @property
     def poses(self):
@@ -82,6 +83,28 @@ class Config:
     @property
     def control(self):
         return self.load('control')
+
+    def grip(self, tool_id):
+        """robot.yaml grip.<공구> -> {command_mm, width_mm, force_n} (없으면 빈 dict)"""
+        return dict((self.load('robot').get('grip') or {}).get(tool_id) or {})
+
+    def vision_tool(self, tool_id):
+        """tools.yaml 공용 값 + cameras.yaml tools.<공구> (비전 전용 값)"""
+        own = (self.load('cameras').get('tools') or {}).get(tool_id) or {}
+        return {**self.tools.get(tool_id, {}), **own}
+
+    def tray_areas(self):
+        """트레이 칸 영역 (base, mm) = poses.yaml 놓는 자세 x, y +- cameras.yaml tray_half_mm.
+        위치를 한 곳(poses.yaml)에만 적기 위해 계산한다. tray_half_mm 이 없으면 None, 자세가 없는 칸은 뺀다."""
+        half = self.load('cameras').get('tray_half_mm')
+        if half is None:
+            return None
+        out = []
+        for t in self.control['fetch'].get('trays') or []:
+            p = self.poses.get(t)
+            if p:
+                out.append({'id': t, 'x': [p[0] - half, p[0] + half], 'y': [p[1] - half, p[1] + half]})
+        return out
 
     def is_wrist(self, view):
         """손목 카메라는 좌표 계산에 촬영 자세가 필요하다."""

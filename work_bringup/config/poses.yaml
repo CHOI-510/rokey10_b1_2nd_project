@@ -1,19 +1,7 @@
-# 이름 붙인 자세 (posx: mm, deg, ZYZ). null 은 티칭 후 채움.
+# [로봇 담당] 고정 자세만 둔다 (posx: mm, deg, ZYZ). null 은 티칭 후 채움 (비어 있으면 그 자세로 가는 요청을 움직이기 전에 거절).
+# 후크 앞 자세는 티칭하지 않는다: 비전이 준 후크·공구 좌표 + robot.yaml board / hang_view 로 로봇이 계산한다.
 poses:
   home:          null     # top_view·side_view 시야 밖 자세 (확인 전에 여기로 비킨다). 설치 후 카메라 화면으로 확인
-  view_table:    null     # robot_view 로 작업대 정밀 확인 (정리할 때 위/아래 모르면 사용)
+  view_table:    null     # robot_view 로 작업대 다시 보기 (top_view 가 공구 위/아래를 모를 때만, control.yaml views.table_refine)
   view_assembly: null     # robot_view 로 조립품 확인
-  tray:          null     # 트레이 첫 번째 칸에 놓는 자세 (control.yaml fetch.trays)
-  tray_2:        null     # 트레이 두 번째 칸
-  board_H01:     null     # 후크 정면 촬영 자세
-  board_H02:     null
-  board_H03:     null
-  board_H04:     null
-  board_H05:     null
-  board_H06:     null
-  hang_H01:      null     # 공구를 쥔 채 고리·걸쇠를 같이 보는 자세 (board.yaml hang_view_pose)
-  hang_H02:      null
-  hang_H03:      null
-  hang_H04:      null
-  hang_H05:      null
-  hang_H06:      null
+  tray:          [487.06, 7.69, 52.67, -90.965, 180.0, 0.0]   # 공구를 놓는 자리 (control.yaml fetch.trays). 매트 위 실측 (TCP Z 208.4, 그리퍼 아래)

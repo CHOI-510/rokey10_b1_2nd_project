@@ -7,8 +7,9 @@
 - state() 는 5Hz 로 불린다 -> 막히지 않아야 하고, 실제 상태를 읽어야 한다. 모르면 UNKNOWN
   세 번째 값은 장비에서 상태를 읽은 순간의 time.monotonic(). 저장해 둔 값을 주면 저장할 때의 시각을 준다
 - 실패는 MotionError(단계, 설명, 에러코드) 로 알린다
-- tool 은 tools.yaml 의 공구 항목(dict) + 'id'. 걸 때 고리 위치는 LocateHang 의 ring_mm 으로 받는다
-- 후크 자세(board.yaml default_grasp_posx)는 그 후크의 기본 공구 기준이다. 다른 공구를 걸거나 꺼낼 때는 tool 로 보정한다
+- tool 은 tools.yaml 의 공구 항목(dict, thickness_mm 포함) + 'id' + 'grip'(robot.yaml grip.<공구>)
+- 후크 앞 자세는 티칭하지 않는다. 꺼낼 때는 비전이 side_view 로 잰 공구 중앙(target.point_mm, x = 판 앞면),
+  걸 때는 robot_node 가 후크 자리 + robot.yaml hang_view 로 계산한 자세를 받는다. 걸 때 고리 위치는 LocateHang 의 ring_mm
 - safety() 는 5Hz 로 불린다 (state() 처럼 막히지 않게). 펜던트 비상정지를 관제가 알아차리는 유일한 길이다"""
 import threading
 import time
@@ -64,17 +65,19 @@ class Motion:
     # 그리퍼
     def grip(self, command_mm, force_n): raise NotImplementedError('grip')
     def grip_width(self): raise NotImplementedError('grip_width')
-    # 집기 (grip 직전까지) / 들기 / 놓기. target 은 GraspTarget 또는 None (후크는 default_grasp_posx 사용)
-    def approach_hook(self, hook, tool, target): raise NotImplementedError('approach_hook')
-    def leave_hook(self, hook, tool): raise NotImplementedError('leave_hook')
+    # 집기 (grip 직전까지) / 들기 / 놓기. target 은 GraspTarget
+    # approach_board: target.point_mm(판 앞면의 공구 중앙) 앞 robot.yaml board.approach_mm 로 갔다가 두께(tool['thickness_mm'])만큼 들어간다
+    # leave_board: board.lift_mm 들어 올려 걸쇠에서 빼고 앞으로(-x) 나온다
+    def approach_board(self, target, tool): raise NotImplementedError('approach_board')
+    def leave_board(self, target, tool): raise NotImplementedError('leave_board')
     def approach_table(self, target, tool): raise NotImplementedError('approach_table')
     def lift(self): raise NotImplementedError('lift')
     def place_tray(self, posx, tool): raise NotImplementedError('place_tray')
     # 정리 2단계 (공구를 쥔 채). ring_mm/pin_mm: LocateHang 이 같은 프레임에서 잰 고리·걸쇠 중심 (base, mm)
-    # to_hang_view: 들어 올린 뒤 그 후크의 hang_view_pose(posx) 로. 쥔 공구가 부딪히지 않게 경로를 잡는다
+    # to_hang_view: 들어 올린 뒤 촬영 자세(posx, robot_node 가 후크 좌표로 계산)로. 쥔 공구가 부딪히지 않게 경로를 잡는다
     # hang: (pin - ring) 만큼 보정한 자세로 고리를 걸쇠에 건다. 계산·MoveIt 계획은 여기서 한다
-    def to_hang_view(self, hook, tool, posx): raise NotImplementedError('to_hang_view')
-    def hang(self, hook, tool, ring_mm, pin_mm): raise NotImplementedError('hang')
+    def to_hang_view(self, tool, posx): raise NotImplementedError('to_hang_view')
+    def hang(self, tool, ring_mm, pin_mm): raise NotImplementedError('hang')
     def release(self): raise NotImplementedError('release')
     def retreat(self): raise NotImplementedError('retreat')
 

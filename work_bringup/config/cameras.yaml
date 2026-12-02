@@ -1,5 +1,6 @@
-# cobot_camera 토픽 연결. 과정별로 어떤 카메라를 쓸지는 control.yaml views 에서 정한다.
-# 좌표를 구하려면 고정 카메라는 homography + table_z_mm, 손목 카메라는 hand_eye 가 필요하다. 코드에 토픽 문자열 직접 쓰지 말 것.
+# [비전 담당] 카메라 연결·보정과 비전만 쓰는 값. 과정별로 어떤 카메라를 쓸지는 control.yaml views 에서 정한다.
+# 좌표를 구하려면 top_view 는 homography + table_z_mm, side_view 는 board_homography + board_x_mm,
+# 손목 카메라는 hand_eye 가 필요하다. 코드에 토픽 문자열 직접 쓰지 말 것.
 cameras:
   top_view:
     color: /camera/top_view/image_raw
@@ -11,8 +12,13 @@ cameras:
     color: /camera/side_view/image_raw
     compressed: /camera/side_view/image_raw/compressed
     depth: null
-    homography: null                             # 작업대 공구를 찾는 데 쓸 때만
-    table_z_mm: null
+    board_homography: null                       # 픽셀 -> 타공판 앞면의 (y, z) mm, 3x3. 예) calib/side_view_board.yaml
+    board_x_mm: 818                              # 타공판 앞면 x (base, mm). 로봇 담당 셀 실측
+    hook_rois:                                   # 후크마다 볼 영역 (픽셀 [x0, y0, x1, y1]). 점유 판단 + 빈 후크 자리 = 영역 중앙
+      H01: null
+      H02: null
+      H03: null
+      H04: null
   robot_view:
     mount: wrist                                  # 손목 카메라: 촬영 자세가 필요
     color: /camera/robot_view/image_raw
@@ -29,3 +35,12 @@ udp:                          # camera_mode:=udp (송신 쪽 cobot_camera 는 ud
   # UDP 에는 촬영 시각이 없고, 송신 쪽은 카메라가 멈춰도 마지막 화면을 stale_seconds(2초)까지 다시 보낸다.
   # 그래서 요청 뒤 stale_seconds + 전송 지연이 지나서 받은 프레임부터 쓴다. 송신 설정을 바꾸면 같이 바꿀 것
   settle_s: 2.5
+min_confidence: 0.5           # 검출 모델 신뢰도 하한 (관제가 받아들이는 기준은 control.yaml vision.min_confidence)
+tray_half_mm: 100             # 트레이 칸 영역 = poses.yaml 놓는 자세 x, y +-이 값. 이 안의 공구는 집지 않고, 차 있으면 놓지 않음
+# 공구 축 계산용 (비전만 씀). 키는 tools.yaml 과 같게
+tools:
+  screwdriver: {handle_end: wide,   grasp_offset_mm: null}   # handle_end: PCA 폭 비교 보조 규칙 (wide | narrow)
+  hammer:      {handle_end: narrow, grasp_offset_mm: null}   # grasp_offset_mm: 손잡이 끝에서 잡을 거리 (없으면 마스크 길이의 25%)
+  wrench:      {handle_end: narrow, grasp_offset_mm: null}
+  spanner:     {handle_end: narrow, grasp_offset_mm: null}
+  cutter:      {handle_end: wide,   grasp_offset_mm: null}

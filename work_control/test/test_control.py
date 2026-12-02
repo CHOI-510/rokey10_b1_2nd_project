@@ -75,7 +75,7 @@ class Robot:
 def node():
     n = cn.ControlNode.__new__(cn.ControlNode)     # ROS 통신 없이 로직만
     n.cfg, n.sched, n.io = Config(), Scheduler(), Io()
-    n.world = World(n.cfg.tools.keys(), n.cfg.hooks.keys())
+    n.world = World(n.cfg.tools.keys(), n.cfg.hooks)
     n.session, n.lock = assembly.AssemblySession(), threading.RLock()
     n.stopped, n.stop_seq, n.last_reason = False, 0, ''
     n.hold_reason, n.pending, n.robot, n.mode = '', None, Robot(), 'fake'
@@ -207,9 +207,15 @@ def test_stop_after_llm_reply_does_not_commit(node):
 
 
 # ---------------- 작업 검증
-def _board(**hooks):
+def _point(hook):
+    return [818.0, 100.0 * int(hook[1:]), 400.0]
+
+
+def _board(no_point=(), **hooks):
+    """side_view 결과. 모든 후크에 좌표가 있고, no_point 에 든 후크만 좌표를 못 구한 것으로."""
     return InspectBoard.Response(success=True, origin='FAKE', hooks=[
-        HookState(hook_id=h, occupied=bool(c), class_id=c) for h, c in hooks.items()])
+        HookState(hook_id=h, occupied=bool(c), class_id=c, has_point=h not in no_point, point_mm=_point(h))
+        for h, c in hooks.items()])
 
 
 def _targets(*targets, origin='FAKE'):
@@ -251,6 +257,7 @@ def test_stow_hangs_in_two_steps_with_ring_and_pin(node):
     assert tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))[0] == Outcome.PASS
     first, second = node.io.picks
     assert (first.pick_from, first.place_to, first.place_id) == ('TABLE', 'HANG_VIEW', 'H01')
+    assert list(first.hook_mm) == _point('H01')                    # 촬영 자세는 로봇이 후크 좌표로 계산
     assert (second.pick_from, second.place_to, second.has_hang) == ('HAND', 'HOOK', True)
     assert list(second.ring_mm) == [300.0, 448.0, 395.0] and list(second.pin_mm) == [302.0, 450.0, 400.0]
     hang_req = node.io.requests[2]
@@ -265,6 +272,35 @@ def test_stow_hang_not_seen_pauses_holding_tool(node, hang):
         tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))
     assert e.value.pause and len(node.io.picks) == 1               # 걸지 않고 쥔 채 멈춤
     assert node.world.location('hammer') == ToolLocation.UNKNOWN and node.said
+
+
+def test_stow_picks_any_empty_hook_with_point(node):
+    node.io.responses = [_board(H01='wrench', H02='', H03='', no_point=('H02',)), _targets(_hammer()), _hang(),
+                         _board(H03='hammer')]
+    assert tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))[1] == 'stowed:H03'
+    assert node.io.picks[0].place_id == 'H03' and list(node.io.picks[0].hook_mm) == _point('H03')
+
+
+def test_stow_without_empty_hook_holds(node):
+    node.io.responses = [_board(H01='wrench', H02='', no_point=('H02',))]
+    with pytest.raises(TaskEnd) as e:
+        tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))
+    assert e.value.reason == 'no_empty_hook' and node.io.picks == [] and node.said
+
+
+def test_fetch_from_board_sends_side_view_point(node):
+    node.io.responses = [_board(H02='hammer'), _targets(), _board(H02='')]
+    assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))[0] == Outcome.PASS
+    goal = node.io.picks[0]
+    assert (goal.pick_from, goal.pick_hook_id, goal.place_to, goal.has_target) == ('HOOK', 'H02', 'TRAY', True)
+    assert list(goal.target.point_mm) == _point('H02') and goal.target.class_id == 'hammer'
+
+
+def test_fetch_from_board_without_point_holds(node):
+    node.io.responses = [_board(H02='hammer', no_point=('H02',))]
+    with pytest.raises(TaskEnd) as e:
+        fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
+    assert e.value.reason == 'no_board_point:H02' and not e.value.pause and node.io.picks == []
 
 
 def test_fetch_verify_error_blocks_but_keeps_handed(node):
@@ -531,29 +567,29 @@ def test_any_process_can_use_any_camera(node, process, view):
         ctx.capture(process)
     else:
         node.io.responses = [_targets(_hammer())]
-        ctx.locate(process, ['hammer'], 'board_H01')
+        ctx.locate(process, ['hammer'])
         assert node.io.requests[0].has_capture_posx is wrist
     assert node.io.requests[0].view_id == view and node.io.poses == (['view_table'] if wrist else [])
 
 
 @pytest.mark.parametrize('view', ['top_view', 'side_view'])
 def test_hang_check_needs_wrist_camera(node, view):
-    node.cfg.control['views']['hang_check'] = {'view': view, 'pose': 'hang'}
+    node.cfg.control['views']['hang_check'] = {'view': view}
     assert any('hang_check' in p for p in config_problems(node.cfg))
 
 
-def test_hang_check_needs_hang_view_pose(node):
+def test_hang_check_has_no_pose(node):
     assert config_problems(node.cfg) == []
-    node.cfg.hooks['H01']['hang_view_pose'] = 'no_pose'
-    assert any('no_pose' in p for p in config_problems(node.cfg))
+    node.cfg.control['views']['hang_check'] = {'view': 'robot_view', 'pose': 'view_table'}
+    assert any('hang_check' in p for p in config_problems(node.cfg))  # 자세는 로봇이 후크 좌표로 계산
 
 
-def test_hook_pose_and_fixed_camera_with_pose(node):
+def test_fixed_camera_with_pose(node):
     ctx = TaskContext(node, Job(JobKind.FETCH, 'hammer'))
-    assert ctx.look('hook_refine', 'board_H03')[0] == 'robot_view'
+    assert ctx.look('table_refine')[0] == 'robot_view'
     node.cfg.control['views']['board_check'] = {'view': 'side_view', 'pose': 'home'}    # 로봇이 비켜 준다
-    assert ctx.look('board_check') == ('side_view', None) and node.io.poses == ['board_H03', 'home']
-    assert ctx.look('board_check') == ('side_view', None) and node.io.poses == ['board_H03', 'home']  # 이미 home
+    assert ctx.look('board_check') == ('side_view', None) and node.io.poses == ['view_table', 'home']
+    assert ctx.look('board_check') == ('side_view', None) and node.io.poses == ['view_table', 'home']  # 이미 home
 
 
 @pytest.mark.parametrize('views', [
@@ -716,18 +752,16 @@ def test_config_warnings_name_what_to_fill(node):
     check.vision_origin = 'REAL'
     warn = check.config()
     assert warn.level == 'WARN' and 'thickness_mm' in warn.detail and not warn.required
-    assert 'grasp_offset_mm' in warn.detail                 # 잡는 위치가 일정해야 걸기가 맞는다
     for t in node.cfg.tools.values():
-        t['thickness_mm'], t['grasp_offset_mm'] = 20, 40
+        t['thickness_mm'] = 20
     assert check.config().level == 'OK'
 
 
 def test_used_poses_follow_views_and_trays():
     cfg = Config()
-    hang = {f'hang_H0{i}' for i in range(1, 7)}                    # 정리(걸기)는 항상 쓴다
-    assert set(used_poses(cfg)) == {'home', 'tray', 'tray_2', 'view_table', 'view_assembly'} | hang
-    cfg.control['fetch']['refine_with_wrist'] = True
-    assert 'board_H01' in used_poses(cfg)
+    assert set(used_poses(cfg)) == {'home', 'tray', 'view_table', 'view_assembly'}   # 후크 앞 자세는 로봇이 계산
+    cfg.control['fetch']['trays'] = ['tray', 'tray_2']
+    assert 'tray_2' in used_poses(cfg)
 
 
 # ---------------- 트레이 칸
@@ -735,7 +769,13 @@ def _locate_with(*targets, trays=()):
     return LocateTools.Response(success=True, origin='FAKE', targets=list(targets), tray_occupied=list(trays))
 
 
+def _two_trays(node):
+    node.cfg.control['fetch']['trays'] = ['tray', 'tray_2']
+    node.cfg.poses['tray_2'] = [487.0, 180.0, 52.0, -91.0, 180.0, 0.0]
+
+
 def test_fetch_uses_free_tray_slot(node):
+    _two_trays(node)
     node.io.responses = [_board(H01=''), _locate_with(_hammer(), trays=['tray'])]
     assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))[0] == Outcome.PASS
     assert node.io.picks[-1].place_id == 'tray_2'
@@ -745,6 +785,7 @@ def test_fetch_uses_free_tray_slot(node):
 
 @pytest.mark.parametrize('on_board', [True, False])
 def test_full_tray_stops_before_picking(node, on_board):
+    _two_trays(node)
     full = ['tray', 'tray_2']
     node.io.responses = ([_board(H01='hammer'), _locate_with(trays=full)] if on_board
                          else [_board(H01=''), _locate_with(_hammer(), trays=full)])
@@ -755,12 +796,11 @@ def test_full_tray_stops_before_picking(node, on_board):
 
 
 # ---------------- 후크 고르기
-@pytest.mark.parametrize('any_hook, hook', [(False, ''), (True, 'H06')])
-def test_tool_goes_only_to_its_own_hook_unless_allowed(node, any_hook, hook):
-    node.cfg.control['tidy']['any_hook'] = any_hook
-    empty = ['H06']                                         # 망치 자리(H01)는 차 있음
-    assert tidy._choose_hook(NS(cfg=node.cfg), 'hammer', empty) == hook
-    assert tidy._choose_hook(NS(cfg=node.cfg), 'hammer', ['H01', 'H06']) == 'H01'
+def test_choose_hook_follows_board_order(node):
+    ctx = NS(cfg=node.cfg, hook_point=TaskContext.hook_point)
+    hooks = _board(H04='', H01='wrench', H02='').hooks            # 응답 순서와 상관없이 board.yaml 순서
+    assert tidy._choose_hook(ctx, hooks) == ('H02', _point('H02'))
+    assert tidy._choose_hook(ctx, _board(H05='').hooks) == ('', None)   # board.yaml 에 없는 후크는 쓰지 않음
 
 
 # ---------------- 움직이기 전 실패
@@ -794,12 +834,12 @@ def test_pose_memory_is_dropped_when_robot_moved_or_stopped(node):
 # ---------------- 설정 교차 검사
 @pytest.mark.parametrize('change', [
     lambda c: c.recipe['steps'][0].update(tools=['driver']),
-    lambda c: c.hooks['H01'].update(default_tool='hamer'),
-    lambda c: c.hooks['H01'].update(view_pose='no_pose'),
+    lambda c: c.load('board').update(hooks=[]),
     lambda c: c.control['fetch'].update(trays=['tray', 'tray_3']),
     lambda c: c.control['fetch'].update(trays=[]),
-    lambda c: c.load('board').update(tray_areas_mm=[{'id': 'tray', 'x': [0, 1], 'y': [0, 1]}]),
-    lambda c: c.load('board').update(tray_areas_mm=[{'x': [0, 1], 'y': [0, 1]}, {'id': 'tray_2', 'x': [0, 1], 'y': [0, 1]}]),
+    lambda c: c.load('robot')['grip'].update(hamer={}),
+    lambda c: c.load('cameras')['tools'].update(hamer={}),
+    lambda c: c.cameras['side_view']['hook_rois'].update(H05=[0, 0, 1, 1]),
     lambda c: c.control['timeouts_s'].update(service=4.0),                    # udp 영상 대기보다 짧음
     lambda c: c.load('cameras').update(frame_timeout_s=3.0)])
 def test_names_must_match_across_config(change):

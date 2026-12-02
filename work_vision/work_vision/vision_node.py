@@ -1,6 +1,7 @@
 # STATUS: DONE | 관제 | 통신·검사 (교체하지 않음). 검출은 detector_template.py, 축 계산은 pca_template.py
 """비전 노드 (real). 카메라는 요청의 view_id 로 고른다. 세 서비스 모두 어떤 카메라든 쓸 수 있다.
-  InspectBoard : 후크 ROI 별 점유·공구 종류 (board.yaml rois.<카메라> 필요)
+  InspectBoard : 후크 ROI 별 점유·공구 종류 (cameras.yaml <카메라>.hook_rois 필요)
+                 + 타공판 좌표 (차 있으면 공구 seg 중앙, 비었으면 후크 자리. board_homography 가 있을 때)
   LocateTools  : 검출 -> 축 계산 -> base 좌표 -> 트레이 제외 -> GraspTarget[] + 공구가 든 트레이 칸 (그 카메라의 좌표 보정값 필요)
   LocateHang   : 걸기 직전 손목 카메라. 걸기 모델(ring·pin) -> 같은 프레임의 고리·걸쇠 중심 -> base 좌표
   CaptureImage : 요청 이후에 찍힌 사진 1장
@@ -21,11 +22,11 @@ from work_common.types import Origin
 from work_interfaces.msg import HookState, ViewCheck
 from work_interfaces.srv import CaptureImage, CheckVision, InspectBoard, LocateHang, LocateTools
 
-from .board import hook_state
+from .board import hook_pixel, hook_state
 from .cameras import CameraHub, FrameError
 from .data import LOOP_CLASS, PIN_CLASS, RING_CLASS
 from .detector_template import Detector      # <- 팀원 코드로 교체할 곳
-from .geometry import DepthGeometry, HomographyGeometry, MissingCalibration, areas_at, to_target
+from .geometry import BoardGeometry, DepthGeometry, HomographyGeometry, MissingCalibration, areas_at, to_target
 from .pca_grasp import analyze            # <- 팀원 코드로 교체할 곳
 
 
@@ -33,7 +34,7 @@ class VisionNode(WorkNode):
     def __init__(self):
         super().__init__('work_vision')
         self.declare_parameter('tool_model', '')       # 공구 seg 모델 (.pt)
-        conf = self.cfg.control['vision']['min_confidence']
+        conf = self.cfg.load('cameras')['min_confidence']
         self.tool_det = Detector(self.get_parameter('tool_model').value, conf)
         self.declare_parameter('hang_model', '')       # 걸기 seg 모델 (.pt): ring, pin 두 클래스
         self.hang_det = Detector(self.get_parameter('hang_model').value, conf)   # <- 팀원 검출기로 바꿔도 됨
@@ -44,7 +45,7 @@ class VisionNode(WorkNode):
         self.settle_s = ccfg['udp']['settle_s'] if mode == 'udp' else ccfg['settle_s']
         self.frame_timeout_s = ccfg['frame_timeout_s']
         self.hub = CameraHub(self, camera_topics(cams, mode, fmt))
-        self.geometry = {}
+        self.geometry, self.board_geometry = {}, {}
         self._load_geometry(cams)
 
         g = ReentrantCallbackGroup()
@@ -74,6 +75,10 @@ class VisionNode(WorkNode):
                 H = self._calib(c['homography'])
                 if H is not None:
                     self.geometry[view] = HomographyGeometry(H['H'], c['table_z_mm'])
+            if c.get('board_homography') and c.get('board_x_mm') is not None:
+                H = self._calib(c['board_homography'])
+                if H is not None:
+                    self.board_geometry[view] = BoardGeometry(H['H'], c['board_x_mm'])
 
     # ------------------------------------------------------------
     def _fail(self, res, code, reason):
@@ -105,26 +110,39 @@ class VisionNode(WorkNode):
             return self._fail(res, ErrorCode.VIEW_NOT_SUPPORTED, req.view_id)
         if not self.tool_det.ready:
             return self._fail(res, ErrorCode.NOT_IMPLEMENTED, 'tool_model not loaded')
-        rois = {h: c['rois'][req.view_id] for h, c in self.cfg.hooks.items() if (c.get('rois') or {}).get(req.view_id)}
+        rois = self._hook_rois(req.view_id)
         if not rois:
-            return self._fail(res, ErrorCode.NO_CALIBRATION, f'board.yaml rois.{req.view_id}')
+            return self._fail(res, ErrorCode.NO_CALIBRATION, f'cameras.yaml {req.view_id}.hook_rois')
+        board = self.board_geometry.get(req.view_id)
         try:
             dets = self._ignore(req.view_id, self.tool_det.run(self._frame(req.view_id).color))
         except FrameError as e:
             return self._fail(res, e.code, e.reason)
         for hook_id, roi in rois.items():      # ROI 를 안 정한 후크는 보고하지 않음 -> 관제가 쓰지 않음
             occupied, class_id, conf = hook_state(roi, dets, LOOP_CLASS)
-            res.hooks.append(HookState(hook_id=hook_id, occupied=occupied, class_id=class_id, confidence=conf))
+            state = HookState(hook_id=hook_id, occupied=occupied, class_id=class_id, confidence=conf)
+            if board is not None and (class_id or not occupied):      # 종류를 모르는 공구는 잡지 않으므로 좌표 없음
+                try:
+                    state.point_mm = [float(v) for v in board.point(hook_pixel(roi, dets, class_id))]
+                    state.has_point = True
+                except ValueError as e:
+                    self.event(f'{hook_id} 좌표 실패: {e}', 'WARN', 'VISION', req.job_id)
+            res.hooks.append(state)
         return self._ok(res)
 
+    def _hook_rois(self, view):
+        """cameras.yaml <view>.hook_rois 중 board.yaml hooks 에 있고 값이 있는 것."""
+        rois = self.cfg.cameras.get(view, {}).get('hook_rois') or {}
+        return {h: rois[h] for h in self.cfg.hooks if rois.get(h)}
+
     def locate(self, req, res):
-        view, tray = req.view_id, self.cfg.load('board').get('tray_areas_mm')
+        view, tray = req.view_id, self.cfg.tray_areas()
         if view not in self.cfg.cameras:
             return self._fail(res, ErrorCode.VIEW_NOT_SUPPORTED, view)
         if view not in self.geometry:
             return self._fail(res, ErrorCode.NO_CALIBRATION, f'{view} 좌표 보정값')
         if tray is None:
-            return self._fail(res, ErrorCode.NO_CALIBRATION, 'board.yaml tray_areas_mm (트레이가 없으면 [])')
+            return self._fail(res, ErrorCode.NO_CALIBRATION, 'cameras.yaml tray_half_mm')
         if not self.tool_det.ready:
             return self._fail(res, ErrorCode.NOT_IMPLEMENTED, 'tool_model not loaded')
         geo = self.geometry[view]
@@ -161,7 +179,7 @@ class VisionNode(WorkNode):
                 continue
             if want and d.class_id not in want:
                 continue
-            tool = self.cfg.tools[d.class_id]
+            tool = self.cfg.vision_tool(d.class_id)
             near = _dilate(d.mask)
             loop = next((lp.mask for lp in loops if (lp.mask & near).any()), None)
             try:
@@ -181,7 +199,7 @@ class VisionNode(WorkNode):
 
     def locate_hang(self, req, res):
         """고리(ring)·걸쇠(pin) 중심을 같은 프레임에서 base 좌표로. 로봇이 둘의 차이로 걸기 자세를 보정한다.
-        고르는 규칙: ring = 신뢰도 최고, pin = 화면 가운데에 가장 가까운 것 (hang_view_pose 가 그 후크를 보게 티칭)."""
+        고르는 규칙: ring = 신뢰도 최고, pin = 화면 가운데에 가장 가까운 것 (촬영 자세가 그 후크를 보게 robot.yaml hang_view 를 맞춤)."""
         view = req.view_id
         if req.hook_id not in self.cfg.hooks:
             return self._fail(res, ErrorCode.INVALID_REQUEST, f'unknown hook {req.hook_id}')
@@ -233,7 +251,7 @@ class VisionNode(WorkNode):
         """관제 시작 점검. 카메라마다 최근 영상(1초 이내)이 오는지, 손목 카메라는 depth 까지, 보정값·ROI 가 있는지."""
         res.model_ready = self.tool_det.ready
         res.hang_model_ready = self.hang_det.ready
-        res.tray_areas_set = self.cfg.load('board').get('tray_areas_mm') is not None
+        res.tray_areas_set = self.cfg.tray_areas() is not None
         recent = max(1.0, self.settle_s + 0.5)                     # udp 는 받은 시각이라 조금 더 넓게
         for view in list(req.view_ids) or list(self.cfg.cameras):
             v = ViewCheck(view_id=view, depth_ok=True)
@@ -241,8 +259,8 @@ class VisionNode(WorkNode):
                 v.detail = 'cameras.yaml 에 없는 카메라'
                 res.views.append(v)
                 continue
-            v.calibrated = view in self.geometry
-            v.hook_rois = sum(1 for c in self.cfg.hooks.values() if (c.get('rois') or {}).get(view))
+            v.calibrated = view in self.geometry or view in self.board_geometry
+            v.hook_rois = len(self._hook_rois(view))
             after = self.get_clock().now().nanoseconds - int(recent * 1e9)
             try:
                 self.hub.wait(view, after, self.frame_timeout_s)
