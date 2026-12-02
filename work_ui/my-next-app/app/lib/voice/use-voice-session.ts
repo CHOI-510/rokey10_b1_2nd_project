@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getConversations, saveConversation } from "./conversation-store";
 import type { Conversation } from "./conversation";
 import { WhisperSession, type VoiceSnapshot } from "./whisper-session";
+import { createVoiceInputBuffer, type VoiceInputUpdate } from "./voice-draft";
 
-const initialSnapshot: VoiceSnapshot = { status: "off", transcript: "", remaining: 5, pending: 0 };
+const initialSnapshot: VoiceSnapshot = { conversationId: null, status: "off", transcript: "", remaining: 5, pending: 0 };
 
 // 대시보드에서 한 번만 호출하며, 데스크톱과 모바일 표시가 같은 마이크 세션을 공유한다.
 export function useVoiceSession() {
@@ -16,6 +17,12 @@ export function useVoiceSession() {
   const session = useRef<WhisperSession | null>(null);
   const status = useRef(snapshot.status);
   const mounted = useRef(false);
+  const inputBuffer = useRef(createVoiceInputBuffer());
+  const [inputUpdates, setInputUpdates] = useState<VoiceInputUpdate[]>([]);
+  const acknowledgeInput = useCallback((ids: number[]) => {
+    const consumed = new Set(ids);
+    setInputUpdates((current) => current.filter((update) => !consumed.has(update.id)));
+  }, []);
 
   useEffect(() => {
     mounted.current = true;
@@ -55,7 +62,11 @@ export function useVoiceSession() {
       onChange: (value) => {
         if (session.current === next) {
           status.current = value.status;
-          if (mounted.current) setSnapshot(value);
+          if (mounted.current) {
+            const update = inputBuffer.current.capture(value);
+            if (update) setInputUpdates((current) => [...current, update]);
+            setSnapshot(value);
+          }
         }
       },
       onError: (message) => { if (mounted.current && session.current === next) setError(message); },
@@ -71,6 +82,8 @@ export function useVoiceSession() {
 
   return {
     ...snapshot,
+    inputUpdates,
+    acknowledgeInput,
     error,
     saveStatus,
     lastRecord,

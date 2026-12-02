@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import VoiceCommand from "./voice-command";
 import CameraPanel from "./camera-panel";
+import WorkFooter from "./work-footer";
 import { useVoiceSession } from "../lib/voice/use-voice-session";
 
 const steps = [
@@ -65,20 +65,23 @@ export default function WorkDashboard() {
   return (
     <main className="mx-auto flex min-h-svh w-full max-w-[1920px] flex-col gap-3 p-3 sm:gap-4 sm:p-5 lg:gap-4 lg:p-6">
       <h1 className="sr-only">협동로봇 작업 대시보드</h1>
-      <header className="flex min-h-[78px] items-center gap-3 rounded-2xl bg-[#111827] px-4 py-3 text-white sm:gap-4 lg:min-h-[82px] lg:px-6">
+      <header className="flex flex-wrap min-h-[78px] items-center gap-3 rounded-2xl bg-[#111827] px-4 py-3 text-white sm:gap-4 lg:min-h-[82px] lg:px-6">
         <Clock />
         <span className={`flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-bold lg:px-4 lg:text-base ${stopped ? "bg-red-100 text-red-800" : completed ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"}`}>
           <span className={`size-2.5 rounded-full ${stopped ? "bg-red-600" : completed ? "bg-emerald-600" : "bg-amber-700"}`} />
           {stopped ? "중지됨" : completed ? "완료" : "작업 중"}<span className="hidden xl:inline"> · {stopped ? "STOPPED" : completed ? "DONE" : "BUSY"}</span>
         </span>
-        <div className="ml-auto flex min-w-0 items-center gap-4">
-          <VoiceCommand compact voice={voice} />
+        <div className="order-last grid w-full grid-cols-2 gap-2.5 lg:order-none lg:ml-auto lg:flex lg:w-auto lg:gap-3">
+          <button type="button" onClick={advanceStep} disabled={stopped || completed} className="min-h-14 rounded-xl bg-blue-600 px-6 text-lg font-bold text-white transition-colors hover:bg-blue-700 disabled:bg-gray-500 lg:min-w-28">{completed ? "완료했어요" : "작업 완료"}</button>
+          <button type="button" onClick={() => setAdminRequested(!adminRequested)} aria-pressed={adminRequested} className="min-h-14 rounded-xl border-2 border-gray-300 bg-white px-4 text-lg font-bold text-gray-900 transition-colors hover:bg-gray-100 lg:min-w-36">{adminRequested ? "호출 취소" : "관리자 호출"}</button>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center lg:ml-0">
           <button onClick={() => setStopped(!stopped)} aria-label={stopped ? "UI 작업 다시 시작" : "UI 작업 중지"} className={`min-h-14 min-w-[96px] shrink-0 rounded-xl border-[3px] px-4 text-[23px] font-black tracking-wider transition-colors sm:min-w-[120px] lg:min-w-[140px] ${stopped ? "border-emerald-300 bg-emerald-600 hover:bg-emerald-700" : "border-red-300 bg-red-600 hover:bg-red-700"}`}>
             {stopped ? "재시작" : "STOP"}
           </button>
         </div>
       </header>
-      <VoiceCommand voice={voice} />
+
       <div className="grid flex-1 gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1.53fr)_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr]">
         <div className="lg:col-start-2 lg:row-start-1"><TaskCard stopped={stopped} completed={completed} /></div>
         <CameraPanel stopped={stopped} />
@@ -101,16 +104,12 @@ export default function WorkDashboard() {
           <p className="mt-3 text-base font-bold text-blue-800 lg:text-sm">필요 공구: {steps[step - 1].tool}</p>
         </section>
       </div>
-      <footer className="mt-12 rounded-2xl bg-white p-3.5 shadow-[0_-8px_40px_-20px_rgba(15,23,42,0.15)] lg:mt-0 lg:flex lg:items-center lg:gap-4 lg:px-5 lg:py-3 lg:shadow-none">
-        <div className="flex flex-1 items-start gap-3 lg:items-center">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#111827] text-base font-extrabold text-amber-400 lg:size-11">AI</span>
-          <p role="status" className="text-base leading-relaxed lg:text-lg lg:font-medium">{adminRequested ? "관리자 호출 요청을 화면에 표시했어요. (연결 전 예시)" : instruction}</p>
-        </div>
-        <div className="mt-4 grid grid-cols-2 gap-2.5 lg:mt-0 lg:flex lg:shrink-0 lg:gap-3">
-          <button onClick={advanceStep} disabled={stopped || completed} className="min-h-14 rounded-xl bg-blue-600 px-6 text-lg font-bold text-white transition-colors hover:bg-blue-700 disabled:bg-gray-300 lg:min-w-28">{completed ? "완료했어요" : "다 했어"}</button>
-          <button onClick={() => setAdminRequested(!adminRequested)} aria-pressed={adminRequested} className="min-h-14 rounded-xl border-2 border-gray-300 px-4 text-lg font-bold transition-colors hover:bg-gray-50 lg:min-w-36">{adminRequested ? "호출 취소" : "관리자 호출"}</button>
-        </div>
-      </footer>
+      <WorkFooter
+        instruction={instruction}
+        context={{ step, title: steps[step - 1].title, stopped, completed }}
+        adminRequested={adminRequested}
+        voice={voice}
+      />
     </main>
   );
 }

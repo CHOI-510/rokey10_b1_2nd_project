@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { cameraInfo, type Camera } from "../lib/camera-config";
+import type { Camera } from "../lib/camera-config";
 
 export default function CameraFeed({ camera, main = false }: { camera: Camera; main?: boolean }) {
   const [frame, setFrame] = useState<{ url: string; camera: Camera } | null>(null);
@@ -53,15 +53,15 @@ export default function CameraFeed({ camera, main = false }: { camera: Camera; m
   return (
     <div className={`relative overflow-hidden rounded-[10px] bg-[#202b39] ${main ? "aspect-[4/3] w-full lg:aspect-[8/5]" : "h-20 w-24 shrink-0 xl:h-24 xl:w-32"}`}>
       {visibleFrame ? (
-        // 실시간 JPEG 데이터는 계속 바뀌므로 Next.js 이미지 최적화를 적용하지 않는다.
+        // Live JPEG blobs change continuously; the Next.js image optimizer isn't applicable.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={visibleFrame.url} alt={`${cameraInfo[camera].title} 실시간 카메라 화면`} className="absolute inset-0 h-full w-full object-contain" />
+        <img src={visibleFrame.url} alt={`${camera} 실시간 카메라 화면`} className="absolute inset-0 h-full w-full object-contain" />
       ) : (
         <div role="status" className={`absolute inset-0 flex items-center justify-center text-center text-gray-300 ${main ? "text-sm" : "px-1 text-xs"}`}>
           {frame?.camera !== camera && frame ? "연결 중" : status}
         </div>
       )}
-      {main && visibleFrame && <span className="absolute bottom-3 left-3 rounded bg-black/60 px-2 py-1 text-xs text-white">● 실시간 · {cameraInfo[camera].title}</span>}
+      {main && visibleFrame && <span className="absolute bottom-3 left-3 rounded bg-black/60 px-2 py-1 text-xs text-white">● 실시간 · {camera}</span>}
     </div>
   );
 }
