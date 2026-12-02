@@ -19,6 +19,8 @@
 | `control.yaml` | 관제 | 작업 순서, 과정별 카메라, 대기 시간 |
 | `recipe.yaml`, `../../work_assembly/config/criteria.yaml` | 조립 | 조립 순서, 판단 기준 |
 | `voice.yaml`, `llm.yaml` | 음성 | 키워드, 모델 |
+| `moveit/joint_limits.yaml` | 로봇 | MoveIt 계획 관절 한계 (`dsr_motion.py JOINT_LIMIT_DEG` 와 같게) |
+| `moveit/moveit.rviz` | 관제 | `moveit.launch.py rviz:=true` 화면 (Move Group Namespace `/dsr01`) |
 
 상태: ✅ 채움 · ⚠️ 가정값 (실측 후 확인) · ⬜ 비어 있음
 
@@ -99,6 +101,13 @@
 ## 관제
 채울 값 없음. `tidy.pin_match_mm`(60): 손목으로 잰 걸쇠가 `board.yaml` 후크 위치와 y, z 로 이만큼 안이어야 그 후크에 건다 (후크 간격보다 작게). 바꿀 때만: `fetch.trays`(칸을 늘리면 `poses.yaml` 에 같은 이름 자세 추가), `views`(과정별 카메라), `timeouts_s`.
 
+### MoveIt (`moveit.launch.py`, 계획 전용)
+- 로봇 노드(DsrMotion)가 큰 이동 경로를 `/dsr01/move_action` 으로 계획하고 DSR `movej`/`movesj` 로 실행한다. move_group 은 궤적을 실행하지 않는다.
+- 계획 모델은 config 에 없다: `m0609_gz` 패키지(github.com/CHOI-510/m0609-rg2-simulation, 작업공간 `src/` 에 clone)의 URDF·SRDF 를 `rg2:=true camera:=true` 로 읽는다 (M0609 + RG2 + 손목 브라켓·D435). 장착·충돌 쌍은 그 저장소에서 고친다.
+- kinematics · OMPL · Pilz 설정은 두산 `dsr_moveit_config_m0609` 그대로. Pilz 에는 결과 검증·RViz 표시 어댑터만 더한다.
+- `joint_limits.yaml` 을 바꾸면 `dsr_motion.py JOINT_LIMIT_DEG` 도 같이 (계획이 로봇 코드가 고른 관절해를 거절하지 않게). ⚠️ URDF 보다 넓힌 한계가 실제로 먹는지 J4 > 180° 목표로 확인 필요.
+- RViz 로 볼 때 Context 탭에서 Pilz **PTP** 를 한 번 골라야 한다 (안 고르면 `planner ID ''` 로 거절). 로봇 코드는 PTP 를 직접 지정한다.
+
 ## 조립·음성
 | 값 | 상태 | 무엇 |
 |---|---|---|
@@ -112,6 +121,7 @@
 | 공구 모델 | `tool_model:=<경로>/tool_best.pt` |
 | 걸기 모델 | `hang_model:=<경로>/hang_best.pt` |
 | OpenAI 키, MongoDB | 저장소 루트 `.env` (`.env.example` 참고) |
+| 로봇 · MoveIt | `robot:=true` 면 `bringup`·`moveit` 이 같이 켜짐. `robot_mode:=real\|virtual`, `robot_host:=<IP>` ([README](../../README.md)) |
 
 `.pt`, `.env` 는 git 에 올리지 않는다.
 
