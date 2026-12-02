@@ -87,11 +87,13 @@ table:
 moveit:
   enabled: true
   required: true              # true: move_group 이 없으면 큰 이동을 하지 않고 실패 (false: 예전처럼 충돌 검사 없는 movej)
-  vel_scale: 0.2              # 계획 속도 비율 (실행 속도는 robot.vel/acc)
-  acc_scale: 0.2
+  vel_scale: 0.2              # 계획 요청에만 들어감. 실물 속도에는 영향 없음 (실물은 경유 관절값만 받고 robot.vel/acc 로 감)
+  acc_scale: 0.2              # 실물을 느리게 하려면 robot.vel/acc 를 바꾼다
   planning_time: 5.0
   attempts: 3
-  ik_candidates: 3            # 관절해를 덜 도는 것부터 몇 개까지 계획해 볼지
+  ik_candidates: 3            # 관절해를 덜 도는 것부터 몇 개까지 계획해 볼지 (전부 PTP 먼저, 다 막히면 OMPL)
+  ompl_execute: false         # OMPL 우회 경로를 실물로 보낼지. 경유점을 솎아 movesj(스플라인)로 보내 검사한 경로와
+                              # 달라질 수 있어 꺼 둠 -> PTP 가 다 막히면 움직이지 않고 실패. 보낼 경로 재검사를 만든 뒤 켠다
   held_tool_box_mm: [40, 250, 40]   # 쥔 공구 상자 (tool0 기준 x · y · z 크기, y = 공구 길이) - 가정값
   held_tool_offset_mm: [0, 0, 0]    # 상자 중심 = tool0 (tcp_z_mm + x, y, z). tool0 +x = 플랜지 정면, z = 손가락 벌림
   scene:                      # 충돌 장면 상자 (base, mm). 셀 실측 (core_project pegboard.yaml)

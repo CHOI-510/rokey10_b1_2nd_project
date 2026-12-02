@@ -46,6 +46,7 @@ DEFAULTS = {
     'table': {'approach_mm': 100.0, 'grasp_dz_mm': 25.0, 'lift_mm': 100.0, 'yaw_offset_deg': -90.0},
     'moveit': {'enabled': True, 'required': True, 'group': 'manipulator', 'vel_scale': 0.2, 'acc_scale': 0.2,
                'planning_time': 5.0, 'attempts': 3, 'max_points': 12, 'ik_candidates': 3, 'settle_s': 3.0,
+               'ompl_execute': False,
                'held_tool_box_mm': [40.0, 250.0, 40.0], 'held_tool_offset_mm': [0.0, 0.0, 0.0],
                'scene': {'desk_z_mm': 7.2, 'desk_x_mm': [-400.0, 818.0], 'desk_half_width_mm': 321.0,
                          'board_thick_mm': 20.0, 'board_half_width_mm': 277.5, 'board_center_y_mm': -8.5,
@@ -131,6 +132,15 @@ def unwrap_joints(q, cur):
     return out
 
 
+def joint_gap(a, b):
+    """두 관절값의 최대 차이 (deg)."""
+    return max(abs(float(x) - float(y)) for x, y in zip(a, b))
+
+
+SAME_JOINT_DEG = 0.5      # 이 안이면 이미 목표에 있음 (명령 안 보냄)
+REACHED_JOINT_DEG = 1.0   # 이 안이면 도착
+MOVED_JOINT_DEG = 1.0     # 출발점에서 이보다 움직였으면 '가다가 멈춤' (지나온 경로를 다시 보내지 않음)
+
 _EXECUTORS = {}
 
 
@@ -197,6 +207,7 @@ class DsrMotion(Motion):
         self.log = node.get_logger() if node is not None else None
         self.dr, self.rg = dr, gripper
         self.planner, self._scene_done = planner, False   # MoveIt 계획기 (move_group 이 없으면 None 또는 준비 안 됨)
+        self._held_attached = False   # 쥔 공구 상자가 MoveIt 장면에 붙어 있는지 (공구를 쥐었으면 붙어야 큰 이동)
         self._dr_lock, self._stop_lock = threading.RLock(), threading.Lock()
         self._cache = {'robot_state': None, 'motion': None, 'busy': None, 'grip': None, 'raw': None, 't': 0.0,
                        'error': '연결 전'}
@@ -525,73 +536,134 @@ class DsrMotion(Motion):
 
     # ------------------------------------------------------------ MoveIt
     def _planner(self):
-        """준비된 MoveIt 계획기 또는 None. 처음 준비됐을 때 책상 · 판 · 매트를 장면에 넣는다."""
+        """준비된 MoveIt 계획기 또는 None.
+        준비될 때마다(처음 · move_group 이 다시 떴을 때) 책상 · 판 · 매트를 장면에 넣고, 공구를 쥐고 있으면 다시 붙인다.
+        move_group 이 내려가 있는 걸 본 적이 있으면 장면이 비었다고 보고 다시 넣는다."""
         p = self.planner
-        if p is None or not self.p['moveit']['enabled'] or not p.ready():
+        if p is None or not self.p['moveit']['enabled']:
+            return None
+        if not p.ready():
+            self._scene_done = self._held_attached = False
             return None
         if not self._scene_done:
             m = self.p['moveit']
             front = self.p['board'].get('front_x_mm') or 818.0
             p.set_world(scene_boxes(m['scene'], front, self.cfg.poses.get('tray')))
             p.detach_tool(quiet=True)
-            self._scene_done = True
+            self._scene_done, self._held_attached = True, False
+            if self.held is not None:
+                self._attach_to(p)
         return p
 
-    def _attach_held(self):
-        p = self._planner()
-        if p is None:
-            return
+    def _attach_to(self, p):
         m = self.p['moveit']
         off = [float(v) for v in m['held_tool_offset_mm']]
         try:
             # tool0 은 두산 원본대로 link_6 에서 rpy(pi, -pi/2, 0): +x = 플랜지 정면(TCP 쪽), y = 공구 길이 축, z = 손가락 벌림.
             # 그래서 TCP 까지 거리(tcp_z_mm)는 tool0 의 x 다 (z 에 두면 상자가 손목 옆 약 20 cm 에 붙음)
             p.attach_tool(m['held_tool_box_mm'], [float(self.p['robot']['tcp_z_mm']) + off[0], off[1], off[2]])
+            self._held_attached = True
         except MotionError as e:
-            self._warn(f'{e.message} (쥔 공구 없이 계획함)')
+            self._held_attached = False
+            self._warn(f'{e.message} -> 공구를 쥔 채 큰 이동은 다시 붙인 뒤에만')
+
+    def _attach_held(self):
+        """쥔 직후. 실패해도 여기서는 멈추지 않는다 (판 앞 직선 빼기는 MoveIt 을 안 씀) -> 다음 큰 이동이 확인한다."""
+        self._held_attached = False
+        p = self._planner()
+        if p is not None and self.held is not None and not self._held_attached:
+            self._attach_to(p)
 
     def _detach_held(self):
+        self._held_attached = False
         p = self._planner()
         if p is not None:
             p.detach_tool(quiet=True)
 
     def _wait_idle(self, timeout=3.0, stable=3):
+        """check_motion 이 stable 번 연속 0(정지) 이면 True, timeout 이면 False. 기다리는 중에도 STOP 이면 바로 CANCELLED."""
         end, n = time.monotonic() + timeout, 0
         while time.monotonic() < end:
+            self.check_abort()
             n = n + 1 if self.dr.check_motion() == 0 else 0
             if n >= stable:
                 return True
             time.sleep(0.03)
         return False
 
+    def _posj(self):
+        return [float(v) for v in self.dr.get_current_posj()]
+
     def _run_planned(self, stage, name, q, wps, kind):
         """계획된 경유 관절값을 DSR 로 실행: PTP(관절 직선) 면 movej 한 번, OMPL 이면 movesj.
-        바로 앞 명령 직후에 보내면 컨트롤러가 받지 않는 일이 있어(core_project 2026-12-01) 정지 확인 뒤 보내고,
-        안 움직였으면 한 번 더 보낸다."""
+        바로 앞 명령 직후에 보내면 컨트롤러가 받지 않는 일이 있어(core_project 2026-12-01) 정지를 확인한 뒤 보낸다.
+        결과는 넷 중 하나: 도착 -> 끝 / 취소(STOP) -> CANCELLED, 명령은 더 안 보냄 / 정지 확인 실패 -> 실패, 명령 안 보냄 /
+        미도착 -> 출발점에서 안 움직였으면(명령을 안 받음) 한 번만 다시 보내고, 조금이라도 움직였으면(가다가 멈춤)
+        지나온 경로를 다시 보내지 않고 실패 (다음 명령이 지금 자세에서 다시 계획한다)."""
         dr, r = self.dr, self.p['robot']
-        if max(abs(a - b) for a, b in zip([float(v) for v in dr.get_current_posj()], q)) <= 0.5:
+        start = self._posj()
+        if joint_gap(start, q) <= SAME_JOINT_DEG:
             return
+        what = 'movej' if kind == 'ptp' or len(wps) == 1 else 'movesj'
         err = 0.0
         for attempt in range(2):
-            self.check_abort()
-            self._wait_idle()
-            if kind == 'ptp' or len(wps) == 1:
+            if not self._wait_idle():
+                raise MotionError(stage, f'{name}: 로봇이 멈춘 걸 확인하지 못해 {what} 를 보내지 않음 - 펜던트 확인',
+                                  ErrorCode.MOTION_FAILED)
+            self.check_abort()                       # 보내기 바로 앞: 기다리는 동안 들어온 STOP
+            if what == 'movej':
                 ret = dr.movej(list(q), vel=r['vel'], acc=r['acc'])
             else:
                 ret = dr.movesj([dr.posj(list(w)) for w in wps], vel=r['vel'], acc=r['acc'])
-            self._ok(stage, f'{name} {"movej" if kind == "ptp" or len(wps) == 1 else "movesj"}', ret)
+            self._ok(stage, f'{name} {what}', ret)
             self.check_abort()
-            self._wait_idle(timeout=60.0)
-            err = max(abs(a - b) for a, b in zip([float(v) for v in dr.get_current_posj()], q))
-            if err <= 1.0:
+            if not self._wait_idle(timeout=60.0):
+                raise MotionError(stage, f'{name}: {what} 뒤 60 초 안에 멈추지 않음 - 펜던트 확인', ErrorCode.TIMEOUT)
+            now = self._posj()
+            err = joint_gap(now, q)
+            if err <= REACHED_JOINT_DEG:
                 return
+            moved = joint_gap(now, start)
+            if moved > MOVED_JOINT_DEG:
+                raise MotionError(stage, f'{name}: 가다가 멈춤 (출발점에서 {moved:.1f}°, 목표와 {err:.1f}°) - '
+                                  '지나온 경로를 다시 보내지 않음. 펜던트 확인 후 다시 명령', ErrorCode.MOTION_FAILED)
             if attempt == 0:
-                self._warn(f'{name}: 목표 관절과 {err:.1f}° 차이 -> 명령이 실행되지 않은 것으로 보고 다시 보냄')
-        raise MotionError(stage, f'{name}: 목표 관절과 최대 {err:.1f}° 차이 - 펜던트 메시지 확인')
+                self._warn(f'{name}: 목표 관절과 {err:.1f}° 차이, 출발점 그대로 -> 명령을 받지 않은 것으로 보고 한 번 더 보냄')
+        raise MotionError(stage, f'{name}: {what} 를 두 번 보냈지만 움직이지 않음 (목표와 {err:.1f}°) - 펜던트 메시지 확인',
+                          ErrorCode.MOTION_FAILED)
+
+    def _plan_free(self, stage, name, planner, cands):
+        """관절해 후보 전부에 PTP 먼저 -> 다 막혔을 때만 OMPL.
+        PTP 는 DSR movej 와 같은 관절 직선이라 MoveIt 이 검사한 경로 그대로 간다. OMPL 은 경유점을 솎아 movesj(스플라인)로
+        보내 검사한 경로와 달라질 수 있어 moveit.ompl_execute: true 일 때만 실물로 보낸다 (보낼 경로를 다시 검사하기 전까지)."""
+        m = self.p['moveit']
+        cands = cands[:int(m['ik_candidates'])]
+        last = None
+        for q in cands:
+            try:
+                wps, kind = planner.plan_joints(q, name, int(m['max_points']), kinds=('ptp',))
+                return q, wps, kind
+            except MotionError as e:
+                last = e
+                self._warn(f'{name}: 이 관절해로는 직선(PTP) 경로 없음 -> 다음 관절해 ({e.message})')
+        if not m.get('ompl_execute'):
+            raise MotionError(stage, f'{name}: MoveIt 직선(PTP) 경로가 관절해 {len(cands)} 개 모두 막혀 움직이지 않음 '
+                              f'({last.message}). OMPL 우회 경로는 실물 실행을 꺼 둠 (robot.yaml moveit.ompl_execute)',
+                              last.code)
+        for q in cands:
+            try:
+                wps, kind = planner.plan_joints(q, name, int(m['max_points']), kinds=('ompl',))
+                self._warn(f'{name}: OMPL 우회 경로로 실행 (경유점 {len(wps)} 개, movesj)')
+                return q, wps, kind
+            except MotionError as e:
+                last = e
+                self._warn(f'{name}: 이 관절해로는 우회 경로도 없음 -> 다음 관절해 ({e.message})')
+        raise MotionError(stage, f'{name}: MoveIt 이 충돌 없는 경로를 찾지 못해 움직이지 않음 ({last.message})', last.code)
 
     def _move_free(self, stage, name, pose):
-        """방향이 크게 바뀌는 이동. MoveIt 으로 충돌 없는 경로를 **계획**(Pilz PTP -> OMPL)하고 DSR 로 실행한다.
-        관절해는 덜 도는 것부터 ik_candidates 개까지 시도. MoveIt 이 없으면 moveit.required 면 움직이지 않고 실패,
+        """방향이 크게 바뀌는 이동. MoveIt 으로 충돌 없는 경로를 **계획**하고 DSR 로 실행한다.
+        관절해는 덜 도는 것부터 ik_candidates 개, 전부 PTP 먼저 -> OMPL 은 ompl_execute 일 때만 (_plan_free).
+        MoveIt 이 없으면 moveit.required 면 움직이지 않고 실패,
         아니면 예전처럼 가장 가까운 관절해로 movej (충돌 검사 없음)."""
         self._need()
         pose = self.check_pose(name, pose)
@@ -609,17 +681,12 @@ class DsrMotion(Motion):
                                       ErrorCode.MOTION_FAILED)
                 self._ok(stage, f'{name} movej', self.dr.movej(cands[0], vel=r['vel'], acc=r['acc']))
             else:
-                last = None
-                for q in cands[:int(m['ik_candidates'])]:
-                    try:
-                        wps, kind = planner.plan_joints(q, name, int(m['max_points']))
-                        break
-                    except MotionError as e:
-                        last = e
-                        self._warn(f'{name}: 이 관절해로는 경로 없음 -> 다음 관절해 ({e.message})')
-                else:
-                    raise MotionError(stage, f'{name}: MoveIt 이 충돌 없는 경로를 찾지 못해 움직이지 않음 ({last.message})',
-                                      last.code)
+                if self.held is not None and not self._held_attached:
+                    self._attach_to(planner)             # 쥔 직후 못 붙였으면 한 번 더
+                    if not self._held_attached:
+                        raise MotionError(stage, f'{name}: 쥔 공구를 MoveIt 장면에 붙이지 못해 움직이지 않음 '
+                                          '(빈손 모델로 계획하면 공구가 판 · 책상에 부딪힐 수 있음)', ErrorCode.MOTION_FAILED)
+                q, wps, kind = self._plan_free(stage, name, planner, cands)
                 self._run_planned(stage, name, q, wps, kind)
         self.check_abort()
         end = time.monotonic() + float(m['settle_s'])

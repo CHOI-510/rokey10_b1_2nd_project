@@ -102,7 +102,8 @@
 채울 값 없음. `tidy.pin_match_mm`(60): 손목으로 잰 걸쇠가 `board.yaml` 후크 위치와 y, z 로 이만큼 안이어야 그 후크에 건다 (후크 간격보다 작게). 바꿀 때만: `fetch.trays`(칸을 늘리면 `poses.yaml` 에 같은 이름 자세 추가), `views`(과정별 카메라), `timeouts_s`.
 
 ### MoveIt (`moveit.launch.py`, 계획 전용)
-- 로봇 노드(DsrMotion)가 큰 이동 경로를 `/dsr01/move_action` 으로 계획하고 DSR `movej`/`movesj` 로 실행한다. move_group 은 궤적을 실행하지 않는다.
+- 로봇 노드(DsrMotion)가 큰 이동 경로를 `/dsr01/move_action` 으로 계획하고 DSR `movej` 로 실행한다. move_group 은 궤적을 실행하지 않는다.
+- `robot.yaml moveit.ompl_execute: false`(기본): PTP 가 막혀 OMPL 우회 경로만 있으면 실물로 보내지 않는다. `vel_scale`·`acc_scale` 은 계획 요청에만 들어가고 실물 속도는 `robot.vel`·`acc` 다.
 - 계획 모델은 config 에 없다: `m0609_gz` 패키지(github.com/CHOI-510/m0609-rg2-simulation, 작업공간 `src/` 에 clone)의 URDF·SRDF 를 `rg2:=true camera:=true` 로 읽는다 (M0609 + RG2 + 손목 브라켓·D435). 장착·충돌 쌍은 그 저장소에서 고친다.
 - kinematics · OMPL · Pilz 설정은 두산 `dsr_moveit_config_m0609` 그대로. Pilz 에는 결과 검증·RViz 표시 어댑터만 더한다.
 - `joint_limits.yaml` 을 바꾸면 `dsr_motion.py JOINT_LIMIT_DEG` 도 같이 (계획이 로봇 코드가 고른 관절해를 거절하지 않게). ⚠️ URDF 보다 넓힌 한계가 실제로 먹는지 J4 > 180° 목표로 확인 필요.

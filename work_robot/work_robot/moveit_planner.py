@@ -96,14 +96,20 @@ class MoveItPlanner:
         return self.action.wait_for_server(timeout_sec=timeout) and self.scene.wait_for_service(timeout_sec=timeout)
 
     # ------------------------------------------------------------ 계획
-    def plan_joints(self, q_deg, label='move', max_points=12):
-        """관절 목표(deg)까지 충돌 없는 경로 -> (경유 관절값 목록, 'ptp' | 'ompl'). 둘 다 안 되면 MotionError."""
-        try:
-            return self._plan(q_deg, label, max_points, 'pilz_industrial_motion_planner', 'PTP'), 'ptp'
-        except MotionError as e:
-            if self.log:
-                self.log.warn(f'{label}: 직선(PTP) 경로 불가 -> OMPL 로 우회 경로 계획 ({e.message})')
-        return self._plan(q_deg, label, max_points), 'ompl'
+    def plan_joints(self, q_deg, label='move', max_points=12, kinds=('ptp', 'ompl')):
+        """관절 목표(deg)까지 충돌 없는 경로 -> (경유 관절값 목록, 'ptp' | 'ompl'). kinds 순서로 시도, 다 안 되면 MotionError.
+        ptp = Pilz PTP (관절 공간 직선 = DSR movej 와 같은 경로), ompl = 우회 경로 (경유점을 솎아 movesj 로 보냄)."""
+        last = None
+        for kind in kinds:
+            try:
+                if kind == 'ptp':
+                    return self._plan(q_deg, label, max_points, 'pilz_industrial_motion_planner', 'PTP'), 'ptp'
+                return self._plan(q_deg, label, max_points), 'ompl'
+            except MotionError as e:
+                last = e
+                if self.log and kind == 'ptp' and 'ompl' in kinds:
+                    self.log.warn(f'{label}: 직선(PTP) 경로 불가 -> OMPL 로 우회 경로 계획 ({e.message})')
+        raise last or MotionError('', f'MoveIt {label}: 계획 방식이 지정되지 않음')
 
     def _plan(self, q_deg, label, max_points, pipeline='', planner=''):
         from moveit_msgs.action import MoveGroup
