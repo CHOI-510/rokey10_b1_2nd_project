@@ -3,7 +3,7 @@
   MoveTo(pose_name) -> reached_posx (손목 카메라 촬영 자세로 쓰임)
   PickPlace(tool, pick_from=HOOK|TABLE|HAND, place_to=TRAY|HANG_VIEW|HOOK, target, ring/pin) -> 집어서 놓기
   RobotState 를 5Hz 로 발행 -> 관제가 시작·재개를 결정
-잡는 방향 규칙: TCP +X = 공구 손잡이 -> 머리 (GraspTarget.yaw_deg). 그래서 걸 때 고리는 항상 같은 쪽.
+잡는 방향 규칙: 공구 손잡이 -> 머리(GraspTarget.yaw_deg)가 TCP -Y (손목 카메라 반대쪽). 실제 회전은 DsrMotion 이 한다 (TCP +X = yaw - 90). 그래서 걸 때 고리는 항상 같은 쪽(위).
 움직이기 전에 설정값·좌표·작업영역을 검사한다. 취소하면 motion.stop() 을 바로 부르고, 멈춘 뒤에 goal 을 끝낸다.
 동작 중 관제 신호가 끊기거나 관제가 다시 시작되면 스스로 멈춘다 (관제 신호가 없으면 goal 도 받지 않는다).
 펜던트 비상정지·보호 정지 등 컨트롤러 안전 상태(Motion.safety)를 RobotState.safety 로 알리고, 그 상태에서는
