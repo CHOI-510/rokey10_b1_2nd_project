@@ -5,8 +5,8 @@
 
 | 서비스 | 쓰는 곳 | 내가 채울 것 |
 |---|---|---|
-| `InspectBoard` → `HookState[]` | 후크에 공구가 있는지, 무슨 공구인지, 후크마다 좌표 (꺼내기·걸기). 좌표는 점유를 판정한 **같은 마스크**에서 구한다 | 검출 모델, `cameras.yaml side_view.hook_rois`. 좌표(`point_mm` 의 y, z: 차 있으면 공구 seg 중앙, 비었으면 영역 중앙)는 side_view 보정(`board_homography` + `board_x_mm`)이 있을 때 |
-| `LocateTools` → `GraspTarget[]` + `tray_occupied` | 작업대 공구의 잡을 점·방향 (건네기, 정리) | 검출 모델, 축 계산, 보정값, 트레이 칸 크기(`tray_half_mm`) |
+| `InspectBoard` → `HookState[]` | 후크에 공구가 있는지, 무슨 공구인지, 그 후크의 고정 위치(`board.yaml`)를 붙여 준다 | 검출 모델, `cameras.yaml side_view.hook_rois`. 후크 위치는 `board.yaml` (위치가 없거나 종류를 모르면 `has_point=false`) |
+| `LocateTools` → `GraspTarget[]` + `tray_occupied` | 작업대 공구의 잡을 점·방향 (건네기, 정리), **타공판 공구 앞에서 손목 depth 로 잡을 점 (꺼내기)** | 검출 모델, 축 계산, 보정값, 트레이 칸 크기(`tray_half_mm`) |
 | `LocateHang` → `ring_mm`, `pin_mm` | 정리할 때 걸기 직전. 로봇이 공구를 쥔 채 그 후크 앞 촬영 자세(후크 좌표 + `robot.yaml hang_view`)에 와 있다 | 걸기 모델(`hang_model`: `ring`, `pin`), 손목 핸드아이 |
 | `CaptureImage` → 사진 1장 | 조립 확인 사진 (GPT-4o 는 work_assembly 담당) | 없음 (이미 됨) |
 | `CheckVision` | 관제 시작 점검 (영상·depth·보정값·ROI) | 없음 (노드가 함) |
@@ -32,7 +32,7 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
   검출이 정한 공구 이름 `class_id`(키워드 인자). **팀원 함수도 `class_id` 인자를 받아야 한다** (안 쓰더라도). 안 받으면 TypeError 로 서비스가 실패한다.
 - 결과는 **전부 픽셀 (u, v)**: `axis`(손잡이 → 머리 단위벡터), `grasp`(잡을 점), `handle_end`(손잡이 끝), `head_point`(머리 쪽 점), `heading_known`.
 - **손잡이 방향은 폭 비교로 정한다** (공구 모델에 고리 클래스가 없어 `loop_mask` 는 항상 `None`).
-  폭으로 모를 때 잡을 점이 방향과 상관없으면(커터처럼 가운데를 잡음) `heading_known=False` 로 넘기고, 방향에 따라 잡을 점이 달라지면 `ValueError`.
+  폭으로 방향을 모르면 커터를 포함해 모두 `ValueError`(좌표 안 냄, 예외 처리는 추후). 방향에 따라 잡을 점이 달라지면 `ValueError`.
   `False` 인 공구는 집어서 건넬 수는 있지만 **후크에 걸 수 없다** (관제가 손목 카메라로 다시 보거나 작업자에게 알린다).
 - 잡을 수 없는 마스크(너무 작음, 축이 안 나옴)는 `ValueError`. 그 공구만 빠지고 나머지는 응답된다.
 - base 좌표 변환은 하지 않는다. 노드가 `geometry.py` 로 한다.
@@ -47,14 +47,15 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 - 손목 카메라 전용 모델. 공구 끝단의 고리(`ring`)와 타공판 걸쇠(`pin`)만 학습한다. 노드 파라미터 `hang_model:=<.pt>`.
 - 검출기는 공구 모델과 같은 `Detector` 를 쓴다. 다른 검출기를 쓰려면 `vision_node.py` 의 `self.hang_det` 한 줄을 바꾼다.
 - 노드(`locate_hang`)가 고르는 규칙: `ring` 은 신뢰도 최고, `pin` 은 화면 가운데에 가장 가까운 것 (촬영 자세가 그 후크를 가운데에 둔다.
-  관제가 고른 걸쇠가 side_view 후크 자리와 `tidy.pin_match_mm` 안인지 다시 확인한다). 둘 다 **같은 프레임**에서 마스크 중심 → depth → base.
+  관제가 고른 걸쇠가 `board.yaml` 후크 위치와 `tidy.pin_match_mm` 안인지 다시 확인한다). 둘 다 **같은 프레임**에서 마스크 중심 → depth → base.
   `ignore_roi` 는 쓰지 않는다 (공구를 쥔 화면). 하나라도 안 보이면 `HANG_NOT_SEEN`.
 
 ## 좌표 약속 (로봇 담당과 같이 지킨다)
 - **base 기준, mm, deg.** `GraspTarget.point_mm` = 잡을 점. **z:** 손목 카메라는 depth 로 잰 공구 표면, top_view 는 작업대 윗면.
-- `HookState.point_mm` (side_view): y, z 만 의미가 있고 x 는 판 앞면 기준값(`board_x_mm`)이다. 공구는 판 앞에 떠서 매달려 있으므로 깊이는 로봇이 손목 depth 로 잰다.
+- `HookState.point_mm` 은 그 후크의 `board.yaml` 고정 위치다 (화면에서 재지 않음). 공구는 판 앞에 떠서 매달려 있으므로,
+  꺼낼 때는 로봇이 그 후크 앞 depth 측정 위치(`MoveTo('board')`, x = `view_x_mm`)로 간 뒤 **비전이 손목 depth 로 잡을 점을 다시 잰다** (`LocateTools`, 과정 `hook_refine`).
 - `yaw_deg` = 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. 로봇은 **TCP +X 를 이 방향에 맞춰** 잡는다. 그래서 걸 때 고리가 항상 같은 쪽에 온다.
-- `cameras.yaml tools.<공구>.grasp_offset_mm` 을 넣으면 `grasp` 대신 **손잡이 끝에서 그 거리**를 잡는다 (선택).
+- `cameras.yaml tools.<공구>.grasp_offset_mm` 은 **null 유지** (PCA 방식은 이 값이 있으면 그 공구 좌표를 내지 않는다). 아래는 예전 방식 설명.
   비워 두면 마스크 길이의 25% 지점을 잡는다. 걸기는 손목 카메라의 `ring_mm`·`pin_mm` 으로 보정하므로 없어도 되지만, 같은 곳을 잡을수록 보정량이 작아진다. 값은 로봇 담당과 맞춘다.
 - 고정 카메라(`top_view`): 호모그래피(픽셀 → 작업대 XY) + `table_z_mm` (z = 작업대 윗면. 공구 높이는 모르므로 잡는 높이는 로봇이 정한다).
 - 손목 카메라(`robot_view`): 정렬된 depth(`align_depth: true`) + camera_info + 촬영 자세(`capture_posx` = MoveTo 의 `reached_posx`) + 핸드아이 `T_tcp_cam`.
@@ -68,7 +69,7 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 | `work_bringup/config/calib/robot_view_hand_eye.yaml` | `T_tcp_cam` | `cv2.calibrateHandEye`, mm |
 | `cameras.yaml` | `top_view.table_z_mm`, `robot_view.depth_scale_m`, `ignore_roi` | 작업대 윗면 base z(mm, TCP 를 대고 펜던트로 읽음), cobot_camera 로그의 m/unit, 그리퍼 손가락 영역 |
 | `cameras.yaml` | `side_view.hook_rois` | 후크별 픽셀 영역 `[x0, y0, x1, y1]` (H01~H04). 공구 모델이 후크를 찾지 않으므로 어느 후크가 비었는지·빈 후크가 어디인지 이 영역으로 정한다 |
-| `cameras.yaml` | `side_view.board_homography`, `board_x_mm` | 픽셀 → 타공판 앞면 (y, z) mm, 판 앞면 x. 예시 `calib/side_view_board.example.yaml` |
+| `board.yaml` | `hooks.H01~H04` | 후크 4곳 고정 위치 `[x, y, z]` (base, mm). 실측 |
 | `cameras.yaml` | `tray_half_mm` | 트레이 칸 영역 = `poses.yaml` 놓는 자세 x, y ± 이 값. **null 이면 공구를 찾지 않는다** |
 | `cameras.yaml` | `tools.<공구>.grasp_offset_mm`, `handle_end` | 비전만 쓰는 공구 값 |
 
@@ -117,7 +118,7 @@ PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/
 
 ## PR 전에 확인할 것
 - [ ] 모델 클래스 이름을 소문자로 바꾸면 `tools.yaml` 키와 같다 (`Cutter`·`Wrench`·`Screwdriver`·`Hammer`, 걸기 모델은 `pin`·`ring`)
-- [ ] `cli status` 에서 `board_check`, `table_scan` 이 OK (손목을 쓰면 `table_refine` 도)
+- [ ] `cli status` 에서 `board_check`, `table_scan` 이 OK (손목을 쓰면 `table_refine`·`hook_refine`·`hang_check` 도)
 - [ ] 공구 4종을 작업대에 놓고 `LocateTools` 좌표 오차를 쟀다 (몇 mm 인지 PR 에 적는다)
 - [ ] 고리가 보일 때 `heading_known=true`, `yaw_deg` 가 손잡이 → 머리 방향이다 (공구를 180° 돌려서 확인)
 - [ ] 후크 4개를 채우고 비우며 `InspectBoard` 가 맞다. 애매하면 "차 있음 + 종류 모름" 으로 나온다
@@ -130,7 +131,7 @@ PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/
 | 증상 | 원인 / 해결 |
 |---|---|
 | `NOT_IMPLEMENTED tool_model not loaded` | `tool_model:=` 경로를 안 줬거나 파일이 없다 (걸기는 `hang_model:=`) |
-| 후크 좌표가 없음 (`has_point=false`) | side_view 보정(`board_homography`)이 없거나, 그 후크의 공구 종류를 모른다 ("차 있음 + 종류 모름") |
+| 후크 좌표가 없음 (`has_point=false`) | `board.yaml` 에 그 후크 위치가 없거나, 그 후크의 공구 종류를 모른다 ("차 있음 + 종류 모름") |
 | `NO_CALIBRATION` | 그 카메라의 `homography`+`table_z_mm` / `hand_eye`, `tray_half_mm`, 후크 영역(`hook_rois`) 중 빠진 것 (`reason` 에 적혀 있다) |
 | `NO_FRAME` | 영상이 안 온다. `ros2 topic hz /camera/top_view/image_raw`, 같은 `ROS_DOMAIN_ID`·RMW 인지, 카메라를 두 번 열지 않았는지 (`real` vs `topic`) |
 | `NO_DEPTH` | 손목 depth 가 없거나 color 와 시각이 다르다. `align_depth: true`, udp 모드는 depth 없음 |

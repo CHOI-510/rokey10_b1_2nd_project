@@ -1,6 +1,8 @@
 # 이름 붙인 자세로 이동 (주로 손목 카메라 촬영 자세)
 string job_id
-string pose_name                # poses.yaml 키
+string pose_name                # poses.yaml 키. 'board' 면 타공판 공구 앞 (아래 point_mm 필수)
+bool       has_point            # pose_name == 'board' 일 때 true
+float64[3] point_mm             # 그 후크의 고정 위치 (HookState.point_mm). 로봇이 y, z + robot.yaml board.view_x_mm 자세를 계산
 ---
 bool       success
 int32      error_code

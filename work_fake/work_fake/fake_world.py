@@ -68,6 +68,7 @@ class FakeWorld(WorkNode):
         self.grasp_fail_once = self.scenario == 'grasp_fail'
         self.judge_once = self.scenario in ('judge_fail', 'judge_error')
         self.pose = ''                                # 마지막 MoveTo 자세 (손목 카메라가 보는 곳)
+        self.look_point = None                        # MoveTo 'board' 의 공구 좌표 (그 앞에서 손목 카메라가 봄)
         self.hold_once = self.scenario == 'hold_after_grasp'
         self.no_frame_once = self.scenario == 'no_frame'
         self.late_once = self.scenario == 'late_accept'
@@ -179,9 +180,16 @@ class FakeWorld(WorkNode):
         return res
 
     def _hook_point(self, hook):
-        """side_view 로 잰 것처럼: 판 앞면 x, 후크마다 y 를 띄운다"""
+        """후크 위치: board.yaml 값, 없으면 fake 값 (후크마다 y 를 띄운다)"""
+        pos = self.cfg.hook_pos(hook)
+        if pos:
+            return pos
         i = self.cfg.hooks.index(hook)
-        return [818.0, -150.0 + 100.0 * i, 400.0 if self.hooks.get(hook) else 450.0]
+        return [790.0, -150.0 + 100.0 * i, 420.0]
+
+    def _looking_at(self, hook):
+        """MoveTo('board') 로 간 공구 앞이 이 후크인지 (y 가 50 mm 안)"""
+        return self.look_point is not None and abs(self._hook_point(hook)[1] - self.look_point[1]) < 50.0
 
     def _target(self, tool, xy, view):
         unsure = tool == 'cutter' and (self.scenario == 'heading_unknown' or (
@@ -208,6 +216,14 @@ class FakeWorld(WorkNode):
         wrist = self.cfg.is_wrist(req.view_id)
         if wrist and not req.has_capture_posx:
             res.success, res.error_code, res.reason = False, int(ErrorCode.INVALID_REQUEST), 'capture_posx 필요'
+            return self._stamp(res)
+        if wrist and self.pose == 'board':                  # 타공판 공구 앞: 손목 depth 로 잰 잡을 점
+            with self.lock:
+                res.targets = [GraspTarget(class_id=c, point_mm=[795.0, *self._hook_point(h)[1:]], yaw_deg=270.0,
+                                           heading_known=False, confidence=0.93)
+                               for h, c in self.hooks.items()
+                               if c and (not req.class_filter or c in req.class_filter) and self._looking_at(h)]
+            res.success, res.error_code = True, int(ErrorCode.OK)
             return self._stamp(res)
         with self.lock:
             if not req.class_filter:
@@ -385,8 +401,14 @@ class FakeWorld(WorkNode):
         return self._halted()
 
     def move_to(self, handle):
+        g = handle.request
+
         def on_stage(_stage, res):
-            self.pose, res.reached_posx = handle.request.pose_name, [0.0] * 6
+            if g.pose_name == 'board' and not g.has_point:
+                return ErrorCode.INVALID_REQUEST, "fake: MoveTo 'board' 에 point_mm 없음"
+            self.pose, res.reached_posx = g.pose_name, [0.0] * 6
+            self.look_point = list(g.point_mm) if g.has_point else None
+            return None
         return self._run(handle, MoveTo, ['PLAN', 'MOVE'], on_stage)
 
     def pick_place(self, handle):

@@ -31,6 +31,7 @@ from work_interfaces.srv import RecoverRobot, SelfCheck
 from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 곳
 from .motion import MotionError
 
+BOARD_POSE = 'board'                           # MoveTo: 타공판 공구 앞 (point_mm 로 계산)
 GRIP_KEYS = ('command_mm', 'width_mm', 'force_n', 'open_mm')      # robot.yaml grip.<공구>
 STOP_WAIT_S = 5.0
 STOP_RETRY_S = 0.5
@@ -322,7 +323,7 @@ class RobotNode(WorkNode):
         return values
 
     def _check_yz(self, name, value):
-        """숫자 3개이고 y, z 만 작업영역 안인지 (x 는 판 앞면 기준값이라 검사하지 않음)."""
+        """숫자 3개이고 y, z 만 작업영역 안인지 (x 는 비전이 잰 판 근처 값이라 검사하지 않음)."""
         values = self._numbers(name, value, 3)
         if not self.workspace:
             raise MotionError('CHECK', 'robot.yaml workspace_mm 을 먼저 정해야 함', ErrorCode.INVALID_REQUEST)
@@ -339,8 +340,19 @@ class RobotNode(WorkNode):
             raise MotionError('CHECK', f'unknown hook {hook_id}', ErrorCode.INVALID_REQUEST)
         return hook_id
 
+    def _board_view(self, goal):
+        """손목 depth 측정 자세 = 후크 위치의 y, z + x = board.view_x_mm, 방향 board.abc_deg.
+        잡으러 들어가는 거리(board.approach_mm)와는 별개다."""
+        if not goal.has_point:
+            raise MotionError('CHECK', "MoveTo 'board' 에는 point_mm 필요", ErrorCode.INVALID_REQUEST)
+        board = self.cfg.load('robot').get('board') or {}
+        view_x = self._numbers('robot.yaml board.view_x_mm', [board.get('view_x_mm')], 1)[0]
+        abc = self._numbers('robot.yaml board.abc_deg', board.get('abc_deg'), 3)
+        _, y, z = self._numbers('point_mm', goal.point_mm, 3)
+        return self._check_point('board_view', [view_x, y, z] + abc, 6)
+
     def _hang_view(self, hook_mm):
-        """걸기 촬영 자세 = 후크 자리(비전) + robot.yaml hang_view.offset_mm, 방향 hang_view.abc_deg."""
+        """걸기 촬영 자세 = 후크 위치(board.yaml) + robot.yaml hang_view.offset_mm, 방향 hang_view.abc_deg."""
         hv = self.cfg.load('robot').get('hang_view') or {}
         offset = self._numbers('robot.yaml hang_view.offset_mm', hv.get('offset_mm'), 3)
         abc = self._numbers('robot.yaml hang_view.abc_deg', hv.get('abc_deg'), 3)
@@ -357,7 +369,7 @@ class RobotNode(WorkNode):
     # ------------------------------------------------------------ actions
     def do_move_to(self, handle):
         def body(goal, res, stage):
-            posx = self._pose(goal.pose_name)
+            posx = self._board_view(goal) if goal.pose_name == BOARD_POSE else self._pose(goal.pose_name)
             stage('MOVE', 10, goal.pose_name)
             self.motion.move_to(posx)
             res.reached_posx = self._numbers('current_posx', self.motion.current_posx(), 6)
@@ -383,11 +395,8 @@ class RobotNode(WorkNode):
                 raise MotionError('CHECK', f'{goal.pick_from} 집기에는 target 필요', ErrorCode.INVALID_REQUEST)
             if goal.place_to == 'HANG_VIEW' and not (target and target.heading_known):
                 raise MotionError('CHECK', '걸기에는 heading 이 확정된 target 필요', ErrorCode.INVALID_REQUEST)
-            if target is not None:
-                if goal.pick_from == 'HOOK':           # side_view 는 y, z 만 잰다. 깊이(x)는 DsrMotion 이 손목 depth 로
-                    self._check_yz('target', target.point_mm)
-                else:
-                    self._check_point('target', target.point_mm, 3)
+            if target is not None:                     # 타공판도 비전이 손목 depth 로 잰 잡을 점 -> TCP 가 가는 곳
+                self._check_point('target', target.point_mm, 3)
                 if not math.isfinite(target.yaw_deg):
                     raise MotionError('CHECK', 'target.yaw_deg 가 숫자가 아님', ErrorCode.INVALID_REQUEST)
             ring = pin = None
