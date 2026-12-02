@@ -47,7 +47,7 @@ git switch -c feat/vision-grasp
 ```
 | 종류 | 이름 예시 |
 |---|---|
-| 파트 작업 | `feat/vision-grasp`, `feat/robot-dsr`, `feat/assembly-judge`, `feat/voice-stt`, `feat/db-ui` |
+| 파트 작업 | `feat/vision-grasp`, `feat/robot-dsr`, `feat/assembly-judge`, `feat/hands`, `feat/voice-stt`, `feat/db-ui` |
 | 버그 수정 · 공통 변경 · 문서 | `fix/<내용>` · `common/<내용>` · `docs/<내용>` |
 
 ### 2. 작업하고 테스트하기
@@ -59,6 +59,7 @@ git switch -c feat/vision-grasp
 |---|---|
 | 비전 | `vision:=true` + 맞는 `camera_mode` (모델을 쓰면 `tool_model` 도) |
 | 조립 판단 | `vision:=true assembly:=true` + 맞는 `camera_mode` (API 비용 발생) |
+| 손 찾기 (실험) | `hands:=true` (`llm_confirm: true` 면 API 비용 발생) |
 | 로봇 | `robot:=true` (**실제로 움직일 수 있다.** [MERGE.md](docs/MERGE.md) 의 안전 순서대로) |
 | 음성 | TTS 는 기본으로 켜짐, 마이크는 `voice_input:=mic` |
 | DB · UI | DB 는 기본으로 켜짐. 웹 화면은 rosbridge(기본 켜짐, 9090)에 붙고 웹 서버는 따로 실행 ([work_ui/README.md](work_ui/README.md)) |

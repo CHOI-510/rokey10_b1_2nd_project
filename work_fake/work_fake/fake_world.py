@@ -1,5 +1,5 @@
 # STATUS: DONE | 관제
-"""Fake 세계: 비전 서비스 + 로봇 Action 2개 + 조립 판단 + 각 점검 서비스를 '하나의 가상 작업장'으로 구현.
+"""Fake 세계: 비전 서비스 + 로봇 Action 2개 + 조립 판단 + 손 찾기 + 각 점검 서비스를 '하나의 가상 작업장'으로 구현.
 로봇이 공구를 옮기면 비전 결과도 그에 맞게 바뀐다 -> 관제 시나리오를 끝까지 돌려볼 수 있다.
 
 scenario 파라미터
@@ -26,6 +26,8 @@ scenario 파라미터
   trays_full        : 트레이 칸이 모두 차 있음 (FETCH 가 집기 전에 멈추는지)
   hang_not_seen     : 정리 2단계 직전 LocateHang 이 고리·걸쇠를 못 봄 (공구를 쥔 채 멈추는지)
   pendant_estop     : 첫 PickPlace 에서 공구를 든 채 펜던트 비상정지 -> 3초 뒤 버튼을 풂(SAFE_OFF) -> 5초 뒤 공구를 빼냄
+  no_hand           : 손 찾기(LocateHand)에서 손이 안 보임
+  fist              : 손은 보이지만 주먹 (palm_open=false)
 트레이 공구는 작업자가 쓰고 나서 작업대에 내려놓는다고 가정한다: 조립 판단이 PASS 일 때, 그리고 정리 스캔 때.
 
 펜던트 비상정지를 손으로 흉내 내기 (아무 때나):
@@ -53,8 +55,8 @@ from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 from work_interfaces.action import MoveTo, PickPlace
 from work_interfaces.msg import GraspTarget, HookState, RobotState, ViewCheck
-from work_interfaces.srv import (CaptureImage, CheckVision, InspectBoard, JudgeAssembly, LocateHang, LocateTools, RecoverRobot,
-                                 SelfCheck)
+from work_interfaces.srv import (CaptureImage, CheckVision, InspectBoard, JudgeAssembly, LocateHand, LocateHang, LocateTools,
+                                 RecoverRobot, SelfCheck)
 
 
 class FakeWorld(WorkNode):
@@ -98,10 +100,11 @@ class FakeWorld(WorkNode):
                 self.tray[slot] = tool
         self.capture_count = 0
 
-        # 내 파트만 진짜로 붙일 때 해당 쪽 fake 를 끈다 (launch: vision:=true / robot:=true / assembly:=true)
+        # 내 파트만 진짜로 붙일 때 해당 쪽 fake 를 끈다 (launch: vision:=true / robot:=true / assembly:=true / hands:=true)
         provide_vision = self.declare_parameter('provide_vision', True).value
         provide_robot = self.declare_parameter('provide_robot', True).value
         provide_judge = self.declare_parameter('provide_judge', True).value
+        provide_hands = self.declare_parameter('provide_hands', True).value
         g = ReentrantCallbackGroup()
         if provide_vision:
             self.create_service(InspectBoard, names.INSPECT_BOARD, self.inspect_board, callback_group=g)
@@ -112,6 +115,9 @@ class FakeWorld(WorkNode):
         if provide_judge:
             self.create_service(JudgeAssembly, names.JUDGE_ASSEMBLY, self.judge, callback_group=g)
             self.create_service(SelfCheck, names.CHECK_ASSEMBLY, self.check_judge, callback_group=g)
+        if provide_hands:
+            self.create_service(LocateHand, names.LOCATE_HAND, self.locate_hand, callback_group=g)
+            self.create_service(SelfCheck, names.CHECK_HANDS, self.check_hands, callback_group=g)
         self._servers = []
         if provide_robot:
             self.state_pub = self.create_publisher(RobotState, names.ROBOT_STATE, EVENT_QOS)
@@ -127,7 +133,7 @@ class FakeWorld(WorkNode):
             self.create_service(RecoverRobot, names.RECOVER_ROBOT, self.recover_robot, callback_group=g)
         self.add_on_set_parameters_callback(self._on_params)
         self.event(f'fake world ready (scenario={self.scenario}, vision={provide_vision}, '
-                   f'robot={provide_robot}, judge={provide_judge}) hooks={self.hooks}')
+                   f'robot={provide_robot}, judge={provide_judge}, hands={provide_hands}) hooks={self.hooks}')
 
     def _on_params(self, params):
         """ros2 param set /work_fake_world scenario normal -> 사람이 문제를 고친 것처럼."""
@@ -278,6 +284,28 @@ class FakeWorld(WorkNode):
         res.image.header.stamp, res.image.header.frame_id = self.now_msg(), req.view_id
         res.success, res.error_code = True, int(ErrorCode.OK)
         return self._stamp(res)
+
+    # ---------------- 손 찾기 (사진은 보지 않고 시나리오대로 답한다)
+    FAKE_HAND_MM = (450.0, -250.0)          # 작업대 위 건네기 자리 (가상)
+
+    def locate_hand(self, req, res):
+        if req.view_id not in self.cfg.cameras or not req.image.data:
+            res.error_code, res.reason = int(ErrorCode.INVALID_REQUEST), f'view={req.view_id!r}'
+            return self._stamp(res)
+        res.success, res.error_code = True, int(ErrorCode.OK)
+        if self.scenario == 'no_hand':
+            res.reason = 'fake: 손이 안 보임'
+            return self._stamp(res)
+        res.found, res.palm_open, res.confidence = True, self.scenario != 'fist', 0.9
+        res.pixel_uv = [32.0, 24.0]
+        if not self.cfg.is_wrist(req.view_id):
+            z = self.cfg.cameras[req.view_id].get('table_z_mm') or 0.0
+            res.has_point, res.point_mm = True, [*self.FAKE_HAND_MM, float(z)]
+        return self._stamp(res)
+
+    def check_hands(self, _req, res):
+        res.origin, res.success = Origin.FAKE.value, True
+        return res
 
     # ---------------- 조립 판단 (사진은 보지 않고 시나리오대로 답한다)
     def judge(self, req, res):

@@ -7,7 +7,7 @@ Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목
 
 **팀원은 이 순서로 읽는다:** README → [CONTRIBUTING.md](CONTRIBUTING.md)(브랜치·PR 규칙) → [docs/MERGE.md](docs/MERGE.md)(파트별로 볼 파일과 코드 넣는 법) → [docs/INTERFACES.md](docs/INTERFACES.md)(구조·메시지·좌표)
 
-**파트 담당은 내 패키지 README 부터:** [비전](work_vision/README.md) · [로봇](work_robot/README.md) · [조립 판단](work_assembly/README.md) · [작업자 웹 화면](work_ui/README.md)
+**파트 담당은 내 패키지 README 부터:** [비전](work_vision/README.md) · [로봇](work_robot/README.md) · [조립 판단](work_assembly/README.md) · [손 찾기](work_hands/README.md) · [작업자 웹 화면](work_ui/README.md)
 
 | 패키지 | 역할 |
 |---|---|
@@ -15,11 +15,12 @@ Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목
 | `work_control` | 관제: 명령 입구, 큐, 정지·재개, 작업 순서, **조립 단계 진행**, 관제 모니터 GUI |
 | `work_vision` | 후크 상태, 공구 위치, 사진 촬영 (카메라 3대) |
 | `work_assembly` | 사진으로 조립 완료 판단 (GPT-4o). 단계는 넘기지 않음 |
+| `work_hands` | 사진에서 작업자 손 찾기 (OpenCV + GPT-4o 확인). **실험 기능**, 아직 작업 순서에 연결 안 됨 |
 | `work_robot` | MoveTo, PickPlace, 로봇 상태 (펜던트 비상정지 등 안전 상태 포함) |
 | `work_voice` | 마이크 문장을 관제로 전달, 문장 해석, TTS |
 | `work_database` | 결과·로그 저장 (MongoDB 로 바꿀 예정) |
 | `work_ui` | 작업자 웹 화면 (**ROS 패키지 아님**, `COLCON_IGNORE`). rosbridge 로 관제에 붙는다. [work_ui/README.md](work_ui/README.md) |
-| `work_fake` | 장비·API 없이 시험하는 가상 비전 + 로봇 + 조립 판단 |
+| `work_fake` | 장비·API 없이 시험하는 가상 비전 + 로봇 + 조립 판단 + 손 찾기 |
 
 `*_template.py` 는 팀원 코드로 교체할 파일이고, 나머지는 통신·안전 검사라 그대로 쓴다.
 지금은 fake 모드까지 확인했고 **실제 로봇·카메라·GPT-4o·마이크는 아직 시험하지 않았다.**
@@ -44,6 +45,7 @@ ros2 launch work_bringup system.launch.py --show-args                       # �
 |---|---|---|
 | `mode` | **`fake`** / `real` | 실제로 켜지 않은 파트를 fake 로 대신할지 |
 | `vision` `robot` `assembly` | `true` / `false` (안 쓰면 mode 에 따름) | `true`: 실제 노드 실행. `false`: fake 모드는 fake 로 대신, real 모드는 실행하지 않음(다른 PC 등에서 따로 실행) |
+| `hands` | `true` / **`false`** | 실험 기능이라 기본 꺼짐 (fake 모드는 fake 로 대신, real 모드는 실행 안 함) |
 | `voice` | **`true`** / `false` | 음성 (문장 해석 + TTS). 끄면 문장 명령을 쓸 수 없고 버튼·CLI 는 된다 |
 | `camera_mode` | `real` / `udp` / **`topic`** | 아래 표 |
 | `topic_format` | **`raw`** / `compressed` | `topic` 에서 받을 형식 |
@@ -59,6 +61,7 @@ ros2 launch work_bringup system.launch.py --show-args                       # �
 ros2 launch work_bringup system.launch.py vision:=true camera_mode:=udp tool_model:=/path/tool_best.pt   # 실제 비전 (UDP 영상)
 ros2 launch work_bringup system.launch.py vision:=true assembly:=true camera_mode:=topic            # 실제 사진 + GPT-4o (API 비용)
 ros2 launch work_bringup system.launch.py robot:=true                                               # 실제 로봇
+ros2 launch work_bringup system.launch.py hands:=true                                               # 실제 손 찾기 (실험)
 ros2 launch work_bringup system.launch.py mode:=real robot:=false camera_mode:=topic                # 로봇 노드는 다른 PC 에서
 ```
 - fake 비전의 사진은 회색 그림이다. GPT-4o 판단은 실제 비전과 같이 시험한다.
@@ -134,5 +137,5 @@ ros2 run work_control cli resume                                   # 다시 점�
 ## 테스트
 ```bash
 cd ~/cobot2_ws/src/work_project     # install/setup.bash 를 source 한 셸 (아니면 ROS 테스트는 건너뜀)
-PYTHONPATH=work_common:work_control:work_vision:work_assembly:work_voice:work_robot:work_database:work_fake:$PYTHONPATH python3 -m pytest -q */test
+PYTHONPATH=work_common:work_control:work_vision:work_assembly:work_voice:work_robot:work_database:work_fake:work_hands:$PYTHONPATH python3 -m pytest -q */test
 ```

@@ -1,6 +1,7 @@
 """전체 실행. 예) ros2 launch work_bringup system.launch.py mode:=real camera_mode:=udp
 인자와 설명은 아래 ARGS 한 곳에 있다 (ros2 launch work_bringup system.launch.py --show-args).
 vision / robot / assembly 가 auto 면 mode 에 따른다 (fake -> fake 노드로 대신, real -> 실제 노드).
+hands 는 실험 기능이라 기본 false (fake 모드는 fake 로 대신, real 모드는 실행하지 않음). 쓸 때만 hands:=true.
 false 면 실행하지 않는다 (fake 모드는 fake 로 대신, real 모드는 다른 PC 등에서 따로 실행).
 모르는 인자나 잘못된 값이 있으면 아무것도 실행하지 않는다 (오타가 조용히 무시되지 않게)."""
 import os
@@ -18,6 +19,7 @@ ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설�
     'vision': ('auto', AUTO, '실제 비전'),
     'robot': ('auto', AUTO, '실제 로봇'),
     'assembly': ('auto', AUTO, '실제 조립 판단 (GPT-4o, API 비용 발생)'),
+    'hands': ('false', BOOL, '실제 손 찾기 (실험 기능. OpenCV, hands.yaml llm_confirm 이면 GPT-4o 비용)'),
     'voice': ('true', BOOL, '음성 (문장 해석 + TTS)'),
     'voice_input': ('none', ('none', 'mic'), 'mic: 마이크 사용 (keyboard 는 별도 터미널에서 voice_node 실행)'),
     'use_llm': ('false', BOOL, 'fake 모드에서도 문장 해석에 OpenAI 사용'),
@@ -128,10 +130,12 @@ def build(a):
         out.append(node('work_robot', 'robot_node', real))
     if a['assembly']:
         out.append(node('work_assembly', 'assembly_node', real))
-    if a['mode'] == 'fake' and not (a['vision'] and a['robot'] and a['assembly']):
+    if a['hands']:
+        out.append(node('work_hands', 'hands_node', real))
+    if a['mode'] == 'fake' and not (a['vision'] and a['robot'] and a['assembly'] and a['hands']):
         out.append(node('work_fake', 'fake_world', base, {
             'scenario': a['scenario'], 'provide_vision': not a['vision'],
-            'provide_robot': not a['robot'], 'provide_judge': not a['assembly']}))
+            'provide_robot': not a['robot'], 'provide_judge': not a['assembly'], 'provide_hands': not a['hands']}))
     if a['voice']:
         out += [node('work_voice', 'voice_node', base, {'input_mode': a['voice_input'],
                                                         'use_llm_in_fake': a['use_llm']}),
@@ -145,7 +149,7 @@ def build(a):
 
 def summary(a):
     off = 'fake' if a['mode'] == 'fake' else '실행 안 함'
-    parts = '  '.join(f'{p}={"실제" if a[p] else off}' for p in ('vision', 'robot', 'assembly'))
+    parts = '  '.join(f'{p}={"실제" if a[p] else off}' for p in ('vision', 'robot', 'assembly', 'hands'))
     return f'[work] mode={a["mode"]}  {parts}  voice={"켬" if a["voice"] else "끔"}  camera={a["camera_mode"]}'
 
 

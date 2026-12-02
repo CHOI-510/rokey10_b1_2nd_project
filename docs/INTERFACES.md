@@ -71,10 +71,11 @@
 | `/work/vision/inspect_board` | `InspectBoard` | 비전 | 카메라 → `HookState[]` (점유·공구 종류·side_view 좌표 `point_mm`) |
 | `/work/vision/capture_image` | `CaptureImage` | 비전 | 카메라 → 요청 이후에 찍힌 사진 1장 |
 | `/work/assembly/judge` | `JudgeAssembly` | 조립 판단 | 제품·단계 ID·사진 → `PASS` / `FAIL` / `UNSURE` + 할 말 |
+| `/work/hands/locate` | `LocateHand` | 손 찾기 (실험) | 카메라 이름·사진 → 손 있음·손바닥 펴짐·픽셀·base 좌표(고정 카메라만, z = 작업대 윗면). 아직 관제가 부르지 않음 |
 | `/work/robot/move_to` | `MoveTo` | 로봇 | 자세 이름 → `reached_posx` |
 | `/work/robot/pick_place` | `PickPlace` | 로봇 | 공구를 집어서 놓기 |
 | `/work/vision/check` | `CheckVision` | 비전 | 카메라별 영상·depth·보정값·ROI (점검용, 검출 안 함) |
-| `/work/robot/check` · `/work/assembly/check` | `SelfCheck` | 로봇 · 조립 판단 | 움직이지 않는 자체 점검 → `problems` / `warnings` |
+| `/work/robot/check` · `/work/assembly/check` · `/work/hands/check` | `SelfCheck` | 로봇 · 조립 판단 · 손 찾기 | 움직이지 않는 자체 점검 → `problems` / `warnings` |
 | `/work/robot/recover` | `RecoverRobot` | 로봇 | `SAFE_OFF`(서보 꺼짐)일 때만 서보를 다시 켠다. 움직이지 않음. 관제가 RESUME 때만 부름 |
 
 관제만 부르는 것: 비전·조립 판단·로봇·`ParseCommand`. 비전 응답에는 모두 `success · error_code · reason · origin · stamp` 가 있다.

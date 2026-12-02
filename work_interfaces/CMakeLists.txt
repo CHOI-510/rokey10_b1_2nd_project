@@ -25,6 +25,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/ParseCommand.srv"
   "srv/EmergencyStop.srv"
   "srv/JudgeAssembly.srv"
+  "srv/LocateHand.srv"
   "srv/CheckVision.srv"
   "srv/SelfCheck.srv"
   "srv/RecoverRobot.srv"
