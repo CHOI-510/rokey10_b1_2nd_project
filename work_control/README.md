@@ -65,11 +65,11 @@ ros2 run work_control cli say 망치 줘             # 음성처럼 문장으로
 ## 로그 읽기
 launch 콘솔과 관제 모니터 로그 창에 `[단계] 내용 (job=..)` 으로 나온다. 관제가 파트에 보낸 요청과 결과는 `[CALL]` 한 줄씩:
 ```
-[CALL] -> pick_place tool=hammer pick_from=TABLE place_to=TRAY target=... (job=f2)
-[CALL] <- pick_place OK 18.4s motion_started=True (job=f2)
-[CALL] <- locate_hang FAIL NO_CALIBRATION 'hang settings not validated / RGB geometry not verified' 0.1s (job=s3)
+[CALL] -> robot/pick_place tool=hammer pick_from=TABLE place_to=TRAY target=... (job=f2)
+[CALL] <- robot/pick_place OK 18.4s motion_started=True (job=f2)
+[CALL] <- vision/locate_hang FAIL NO_CALIBRATION 'hang settings not validated / RGB geometry not verified' 0.1s (job=s3)
 ```
-- `->` 보냄, `<-` 결과 · 걸린 시간. 실패는 WARN 에 에러 코드(`work_common/errors.py`)와 파트가 적은 이유.
+- `->` 보냄, `<-` 결과 · 걸린 시간. 이름은 `파트/서비스` (`robot/check`, `vision/check` 처럼 같은 이름이 있어서). 실패는 WARN 에 에러 코드(`work_common/errors.py`)와 파트가 적은 이유.
 - 파트 안에서 무슨 일이 있었는지(검출 개수, 계획 시간 등)는 그 파트 노드 로그(`[work_vision]`, `[work_robot]`)를 본다.
   파트는 `self.event(msg, level, stage, job_id)` 로 남긴다 (`work_common/node_base.py`). 같은 job 으로 묶여 보인다.
 
