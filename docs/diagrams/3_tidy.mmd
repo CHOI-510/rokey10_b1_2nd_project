@@ -18,7 +18,7 @@ sequenceDiagram
   Note over C,VI: current_job=STOW hammer · queue=[STOW wrench, TIDY]
   Note over C: 시작 점검 hang_check 가 OK 가 아니면(손목 depth 없음 등) 집기 전에 알리고 HOLD
   C->>VI: InspectBoard (board_check = side_view)
-  VI-->>C: hooks[] → 빈 후크 중 board.yaml 순서로 첫 번째 H02 · point_mm = 후크 자리 (빈 후크가 없으면 알리고 HOLD)
+  VI-->>C: hooks[] → 빈 후크 중 board.yaml 순서로 첫 번째 H02 · point_mm = H02 고정 위치 board.yaml (빈 후크가 없으면 알리고 HOLD)
   C->>VI: LocateTools (table_scan 카메라, [hammer]) 다시 찾기
   VI-->>C: GraspTarget (없으면 움직이지 않고 HOLD · 위/아래 모르면 table_refine)
   C->>R: PickPlace(hammer, TABLE → HANG_VIEW H02, target, hook_mm = H02 point_mm)

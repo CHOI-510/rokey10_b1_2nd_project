@@ -9,12 +9,13 @@ from .data import Detection
 
 
 class Detector:
-    def __init__(self, model_path, conf=0.5, class_map=None, device=0):
+    def __init__(self, model_path, conf=0.5, class_map=None, device=0, retina_masks=False):
         """노드 시작 시 1번만 생성된다. 모델은 GPU 메모리에 계속 올라가 있고,
         서비스가 올 때마다 run() 으로 추론만 한다.
         class_map: 모델 클래스명 -> 프로젝트 class_id (이름이 다를 때만). 없으면 소문자로 바꾼다 (Hammer -> hammer).
         device: 0 = 첫 번째 GPU, 'cpu' = CPU"""
         self.conf, self.class_map, self.device = conf, class_map or {}, device
+        self.retina_masks = bool(retina_masks)
         self.model, self.lock = None, threading.Lock()
         if model_path and model_path != 'none':
             from ultralytics import YOLO   # 지연 import: 모델 없을 때도 노드는 뜬다
@@ -30,7 +31,7 @@ class Detector:
         if not self.ready:
             return []
         with self.lock:                # 서비스가 동시에 와도 추론은 하나씩
-            r = self.model.predict(bgr, conf=self.conf, device=self.device, verbose=False)[0]
+            r = self.model.predict(bgr, conf=self.conf, device=self.device, retina_masks=self.retina_masks, verbose=False)[0]
         if r.masks is None:
             return []
         h, w = bgr.shape[:2]

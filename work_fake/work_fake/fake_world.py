@@ -180,9 +180,12 @@ class FakeWorld(WorkNode):
         return res
 
     def _hook_point(self, hook):
-        """side_view 로 잰 것처럼: 판 앞면 x, 후크마다 y 를 띄운다"""
+        """후크 위치: board.yaml 값, 없으면 fake 값 (후크마다 y 를 띄운다)"""
+        pos = self.cfg.hook_pos(hook)
+        if pos:
+            return pos
         i = self.cfg.hooks.index(hook)
-        return [818.0, -150.0 + 100.0 * i, 400.0 if self.hooks.get(hook) else 450.0]
+        return [790.0, -150.0 + 100.0 * i, 420.0]
 
     def _looking_at(self, hook):
         """MoveTo('board') 로 간 공구 앞이 이 후크인지 (y 가 50 mm 안)"""

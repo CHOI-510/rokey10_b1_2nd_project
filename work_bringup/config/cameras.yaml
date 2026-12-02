@@ -1,6 +1,6 @@
 # [비전 담당] 카메라 연결·보정과 비전만 쓰는 값. 과정별로 어떤 카메라를 쓸지는 control.yaml views 에서 정한다.
-# 좌표를 구하려면 top_view 는 homography + table_z_mm, side_view 는 board_homography + board_x_mm,
-# 손목 카메라는 hand_eye 가 필요하다. 코드에 토픽 문자열 직접 쓰지 말 것.
+# 좌표를 구하려면 top_view 는 homography + table_z_mm, 손목 카메라는 hand_eye 가 필요하다.
+# side_view 는 후크 점유만 본다 (후크 위치는 board.yaml 고정값). 코드에 토픽 문자열 직접 쓰지 말 것.
 cameras:
   top_view:
     color: /camera/top_view/image_raw
@@ -12,9 +12,7 @@ cameras:
     color: /camera/side_view/image_raw
     compressed: /camera/side_view/image_raw/compressed
     depth: null
-    board_homography: null                       # 픽셀 -> 타공판 앞면의 (y, z) mm, 3x3. 예) calib/side_view_board.yaml
-    board_x_mm: 818                              # 타공판 앞면 x (base, mm). 로봇 담당 셀 실측
-    hook_rois:                                   # 후크마다 볼 영역 (픽셀 [x0, y0, x1, y1]). 점유 판단 + 빈 후크 자리 = 영역 중앙
+    hook_rois:                                   # 후크마다 볼 영역 (픽셀 [x0, y0, x1, y1]). 점유·공구 종류 판단
       H01: null
       H02: null
       H03: null
@@ -40,6 +38,6 @@ tray_half_mm: 100             # 트레이 칸 영역 = poses.yaml 놓는 자세 
 # 공구 축 계산용 (비전만 씀). 키는 tools.yaml 과 같게
 tools:
   screwdriver: {handle_end: wide,   grasp_offset_mm: null}   # handle_end: PCA 폭 비교 보조 규칙 (wide | narrow)
-  hammer:      {handle_end: narrow, grasp_offset_mm: null}   # grasp_offset_mm: 손잡이 끝에서 잡을 거리 (없으면 마스크 길이의 25%)
+  hammer:      {handle_end: narrow, grasp_offset_mm: null}   # grasp_offset_mm: PCA 방식에서는 null 유지 (값을 넣으면 그 공구 좌표를 내지 않음)
   wrench:      {handle_end: narrow, grasp_offset_mm: null}
   cutter:      {handle_end: wide,   grasp_offset_mm: null}

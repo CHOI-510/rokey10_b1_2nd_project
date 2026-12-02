@@ -1,32 +1,29 @@
-# STATUS: PARTIAL | 비전 | 기존 공구별 파지 규칙
-"""기존 05_grasp_rule.py의 구간·파지 위치 선정 규칙."""
+"""Tool-specific grasp rules; constants live in grasp_settings.py."""
 import numpy as np
 from .pca_core import runs
+from . import grasp_settings as S
 
-TOOLS = ('cutter', 'wrench', 'screwdriver', 'hammer')
-RULES = {'hammer': ('head', .55), 'wrench': ('head', .55),
-         'screwdriver': ('handle', .72)}
+TOOLS = tuple(S.RULES)
+RULES = S.RULES
 
 
-def select_grasp(class_id, smooth):
-    """비 cutter는 넓은 끝부터 정렬된 profile. cutter는 양방향 동일."""
-    if class_id not in TOOLS:
+def select_grasp(class_id, smooth, broad_is_handle):
+    if class_id not in RULES:
         raise ValueError(f'unsupported class: {class_id}')
-    if class_id == 'cutter':
-        return 0, 99, 49.5, 40, 59
-    mode, ratio = RULES[class_id]
-    peak = float(np.percentile(smooth, 98))
-    if mode == 'head':
-        broad = np.flatnonzero(smooth >= ratio * peak)
-        if not len(broad) or broad[-1] >= 65:
+    rule = RULES[class_id]
+    peak = float(np.percentile(smooth, S.PEAK_PERCENTILE))
+    if not broad_is_handle:
+        broad = np.flatnonzero(smooth >= rule.width_fraction * peak)
+        if not len(broad) or broad[-1] >= S.MAX_HEAD_END:
             raise ValueError('head boundary ambiguous')
-        lo, hi = int(broad[-1])+1, 99
+        lo, hi = int(broad[-1])+1, len(smooth)-1
     else:
-        rr = [(l,r) for l,r in runs(smooth >= ratio*peak) if l < 35 and r-l+1 >= 15]
+        rr = [(l,r) for l,r in runs(smooth >= rule.width_fraction*peak)
+              if l < S.END_BINS and r-l+1 >= S.MIN_HANDLE_BINS]
         if not rr:
             raise ValueError('wide handle not found')
         lo, hi = max(rr, key=lambda q:q[1]-q[0])
-    if hi-lo+1 < 15:
+    if hi-lo+1 < S.MIN_HANDLE_BINS:
         raise ValueError('handle too short')
-    target = lo+(hi-lo)*.65 if class_id == 'hammer' else (lo+hi)/2
-    return lo, hi, target, max(lo+3,int(target)-10), min(hi-3,int(target)+10)
+    target = lo+(hi-lo)*rule.grasp_fraction
+    return lo, hi, target, max(lo+S.FIT_MARGIN_BINS,int(target)-S.FIT_HALF_BINS), min(hi-S.FIT_MARGIN_BINS,int(target)+S.FIT_HALF_BINS)

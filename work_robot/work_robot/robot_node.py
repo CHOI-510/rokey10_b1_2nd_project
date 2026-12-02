@@ -323,7 +323,7 @@ class RobotNode(WorkNode):
         return values
 
     def _check_yz(self, name, value):
-        """숫자 3개이고 y, z 만 작업영역 안인지 (x 는 판 앞면 기준값이라 검사하지 않음)."""
+        """숫자 3개이고 y, z 만 작업영역 안인지 (x 는 비전이 잰 판 근처 값이라 검사하지 않음)."""
         values = self._numbers(name, value, 3)
         if not self.workspace:
             raise MotionError('CHECK', 'robot.yaml workspace_mm 을 먼저 정해야 함', ErrorCode.INVALID_REQUEST)
@@ -341,17 +341,18 @@ class RobotNode(WorkNode):
         return hook_id
 
     def _board_view(self, goal):
-        """타공판 공구 앞 = side_view 공구 중앙의 y, z + 판 앞면(x)에서 board.approach_mm, 방향 board.abc_deg."""
+        """손목 depth 측정 자세 = 후크 위치의 y, z + x = board.view_x_mm, 방향 board.abc_deg.
+        잡으러 들어가는 거리(board.approach_mm)와는 별개다."""
         if not goal.has_point:
             raise MotionError('CHECK', "MoveTo 'board' 에는 point_mm 필요", ErrorCode.INVALID_REQUEST)
         board = self.cfg.load('robot').get('board') or {}
-        approach = self._numbers('robot.yaml board.approach_mm', [board.get('approach_mm')], 1)[0]
+        view_x = self._numbers('robot.yaml board.view_x_mm', [board.get('view_x_mm')], 1)[0]
         abc = self._numbers('robot.yaml board.abc_deg', board.get('abc_deg'), 3)
-        x, y, z = self._numbers('point_mm', goal.point_mm, 3)
-        return self._check_point('board_view', [x - approach, y, z] + abc, 6)
+        _, y, z = self._numbers('point_mm', goal.point_mm, 3)
+        return self._check_point('board_view', [view_x, y, z] + abc, 6)
 
     def _hang_view(self, hook_mm):
-        """걸기 촬영 자세 = 후크 자리(비전) + robot.yaml hang_view.offset_mm, 방향 hang_view.abc_deg."""
+        """걸기 촬영 자세 = 후크 위치(board.yaml) + robot.yaml hang_view.offset_mm, 방향 hang_view.abc_deg."""
         hv = self.cfg.load('robot').get('hang_view') or {}
         offset = self._numbers('robot.yaml hang_view.offset_mm', hv.get('offset_mm'), 3)
         abc = self._numbers('robot.yaml hang_view.abc_deg', hv.get('abc_deg'), 3)

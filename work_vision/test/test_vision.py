@@ -13,13 +13,13 @@ from work_interfaces.msg import HookState  # noqa: E402
 from work_vision.board import hook_state  # noqa: E402
 from work_vision.cameras import CameraHub, FrameError  # noqa: E402
 from work_vision.data import AxisResult, Detection  # noqa: E402
-from work_vision.board import hook_pixel  # noqa: E402
-from work_vision.geometry import BoardGeometry, DepthGeometry, HomographyGeometry, to_target  # noqa: E402
+from work_vision.geometry import DepthGeometry, HomographyGeometry, to_target  # noqa: E402
 from work_vision.vision_node import Detector, VisionNode, analyze  # noqa: E402
 from work_interfaces.srv import CaptureImage, InspectBoard, LocateHang, LocateTools  # noqa: E402
 from work_common.config import Config  # noqa: E402
 
 ROI = [100, 100, 200, 200]
+HOOK_POS = [790.0, -150.0, 420.0]
 
 
 def det(name, y0, y1, x0, x1):
@@ -46,27 +46,18 @@ def test_hook_state_and_serialization(dets, expected):
     assert deserialize_message(serialize_message(msg), HookState).occupied == occupied
 
 
-def test_board_point_is_tool_center_or_hook_center():
-    tool = det('hammer', 120, 140, 150, 170)
-    assert hook_pixel(ROI, [tool], 'hammer') == (159.5, 129.5)                 # 공구 seg 중앙
-    assert hook_pixel(ROI, [tool], '') == (150.0, 150.0)                       # 빈 후크: ROI 중앙
-    assert list(BoardGeometry(np.eye(3), 818.0).point((159.5, 129.5))) == [818.0, 159.5, 129.5]
-
-
-def test_board_point_uses_same_mask_as_occupancy():
-    mine = det('hammer', 120, 140, 150, 170)                               # ROI 안에 걸린 공구
-    other = Detection('hammer', 0.99, det('hammer', 100, 300, 195, 260).mask)   # 옆 공구, 신뢰도 더 높고 ROI 에 살짝 걸침
-    assert hook_state(ROI, [mine, other], 'loop')[:2] == (True, 'hammer')
-    assert hook_pixel(ROI, [mine, other], 'hammer') == (159.5, 129.5)      # 좌표도 같은 마스크
-
-
-def test_board_point_for_empty_and_unknown_hooks(vision):
+def test_board_point_is_fixed_hook_position(vision):
+    """후크 위치는 board.yaml 고정값. side_view 는 점유·종류만 본다."""
     vision.dets = []
     empty = vision.inspect_board(InspectBoard.Request(view_id='side_view'), InspectBoard.Response()).hooks[0]
-    assert not empty.occupied and empty.has_point and list(empty.point_mm) == [818.0, 150.0, 150.0]
+    assert not empty.occupied and empty.has_point and list(empty.point_mm) == HOOK_POS
     vision.dets = [det('hammer', 100, 300, 180, 260)]                         # 옆 공구가 가림 -> 종류 모름
     blocked = vision.inspect_board(InspectBoard.Request(view_id='side_view'), InspectBoard.Response()).hooks[0]
     assert blocked.occupied and blocked.class_id == '' and not blocked.has_point
+    vision.cfg.load('board')['hooks']['H01'] = None                          # 위치를 아직 안 잼
+    vision.dets = []
+    unset = vision.inspect_board(InspectBoard.Request(view_id='side_view'), InspectBoard.Response()).hooks[0]
+    assert not unset.has_point
 
 
 # ---------------- 좌표
@@ -184,7 +175,7 @@ def vision():
                                                  for d in n.hang_dets])
     flat = HomographyGeometry(np.eye(3), 10.0)
     n.geometry = {'top_view': flat, 'side_view': flat, 'robot_view': DepthGeometry(np.eye(4))}
-    n.board_geometry = {'side_view': BoardGeometry(np.eye(3), 818.0)}     # 픽셀 (u, v) -> (818, u, v)
+    n.cfg.load('board')['hooks']['H01'] = list(HOOK_POS)                 # board.yaml 고정 위치
     n.depth_asked = []
 
     def frame(view, depth=False):
@@ -207,7 +198,7 @@ def test_all_services_work_with_every_camera(vision, view):
     assert r.success and [t.class_id for t in r.targets] == ['hammer'] and vision.depth_asked == [wrist]
     board = vision.inspect_board(InspectBoard.Request(view_id=view), InspectBoard.Response())
     assert [(h.hook_id, h.class_id) for h in board.hooks] == [('H01', 'hammer')]
-    assert board.hooks[0].has_point is (view == 'side_view')             # 타공판 보정값이 있는 카메라만 좌표
+    assert board.hooks[0].has_point and list(board.hooks[0].point_mm) == HOOK_POS   # 어느 카메라든 고정 위치
     photo = vision.capture_image(CaptureImage.Request(view_id=view), CaptureImage.Response())
     assert photo.success and bytes(photo.image.data[:2]) == b'\xff\xd8' and photo.image.header.stamp.nanosec == 7
     deserialize_message(serialize_message(photo), CaptureImage.Response)

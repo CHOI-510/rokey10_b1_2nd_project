@@ -809,15 +809,24 @@ def test_check_passed_while_stopped_for_other_reason_still_needs_resume(node):
 
 
 def test_config_warnings_name_what_to_fill(node):
+    """설정 파일에 무엇이 채워져 있든 같은 결과가 나오게, 시험에 쓰는 값을 여기서 정한다."""
     from work_control.preflight import Preflight
+    for p in ('home', 'view_table', 'view_assembly'):
+        node.cfg.poses[p] = None
+    for h in node.cfg.hooks:
+        node.cfg.load('board')['hooks'][h] = None
     node.robot.summary = lambda: ('FAKE', '', '')
     check = Preflight(node)
-    assert check.config().level == 'OK'                     # fake 비전은 보정값이 필요 없음
+    check.vision_origin = 'REAL'
+    warn = check.config()                                   # fake 로봇: 자세는 안 보고, 후크 위치만 알린다
+    assert warn.level == 'WARN' and 'H01' in warn.detail and 'home' not in warn.detail and not warn.required
     node.robot.summary = lambda: ('REAL', '', '')
-    warn = check.config()                                   # 실제 로봇: 비어 있는 자세(티칭 필요)를 알린다
-    assert warn.level == 'WARN' and 'home' in warn.detail and 'tray' not in warn.detail and not warn.required
+    warn = check.config()                                   # 실제 로봇: 비어 있는 자세(티칭 필요)도 알린다
+    assert all(p in warn.detail for p in ('home', 'view_table', 'view_assembly')) and 'tray' not in warn.detail
     for p in ('home', 'view_table', 'view_assembly'):
         node.cfg.poses[p] = [400.0, 0.0, 300.0, 0.0, 180.0, 0.0]
+    for h in node.cfg.hooks:
+        node.cfg.load('board')['hooks'][h] = [790.0, 0.0, 400.0]
     assert check.config().level == 'OK'
 
 

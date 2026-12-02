@@ -1,5 +1,10 @@
-# [공통 이름표] 타공판 후크 이름만 둔다. 좌표·자세는 config 에 없다.
-# - 후크 위치와 걸린 공구 위치: 비전이 side_view 로 잰다 (InspectBoard -> HookState.point_mm)
-# - 어느 공구든 빈 후크 아무 데나 건다 (공구별 자리·크기 없음)
-# - 후크마다 side_view 에서 볼 영역은 비전 담당 cameras.yaml side_view.hook_rois
-hooks: [H01, H02, H03, H04]
+# [공통] 타공판 후크 4곳과 그 고정 위치 (base, mm, [x, y, z]). 후크는 움직이지 않으므로 한 번 재서 채운다.
+# - side_view 는 어느 후크가 비었는지 / 무슨 공구가 걸렸는지만 본다 (영역: cameras.yaml side_view.hook_rois)
+# - 꺼내기: 공구가 걸린 후크 위치 앞으로 가서 손목 depth 로 잡을 점을 잰다 / 걸기: 빈 후크 위치 앞에서 고리·걸쇠를 잰다
+# - 위치가 null 인 후크는 꺼내기·걸기에 쓰지 않는다 (점유 확인만)
+# - 어느 공구든 빈 후크 아무 데나 건다 (공구별 자리 없음)
+hooks:
+  H01: null      # 예) [790.0, -150.0, 420.0]
+  H02: null
+  H03: null
+  H04: null

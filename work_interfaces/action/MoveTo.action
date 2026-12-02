@@ -2,7 +2,7 @@
 string job_id
 string pose_name                # poses.yaml 키. 'board' 면 타공판 공구 앞 (아래 point_mm 필수)
 bool       has_point            # pose_name == 'board' 일 때 true
-float64[3] point_mm             # side_view 로 잰 공구 중앙 (HookState.point_mm). 로봇이 판 앞 robot.yaml board 자세를 계산
+float64[3] point_mm             # 그 후크의 고정 위치 (HookState.point_mm). 로봇이 y, z + robot.yaml board.view_x_mm 자세를 계산
 ---
 bool       success
 int32      error_code

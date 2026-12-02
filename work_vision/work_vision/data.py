@@ -19,7 +19,7 @@ class Detection:
 @dataclass
 class AxisResult:             # 모두 픽셀 (u, v)
     axis: np.ndarray          # 단위 벡터, 손잡이 -> 머리 방향 (heading_known 일 때)
-    grasp: np.ndarray         # 기본 잡을 점. tools.yaml grasp_offset_mm 이 있으면 geometry 가 다시 계산
+    grasp: np.ndarray         # 잡을 점 (PCA)
     handle_end: np.ndarray    # 축 위 손잡이 쪽 끝 (grasp_offset_mm 의 기준)
     head_point: np.ndarray    # 축 위 머리 쪽 점 (방향 계산용)
     heading_known: bool       # 손잡이와 머리를 구분했는지. False 면 걸 수 없다

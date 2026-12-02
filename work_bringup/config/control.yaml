@@ -7,15 +7,15 @@ fetch:
   trays: [tray]                # 놓는 칸 = poses.yaml 자세 이름. 빈 칸에만 놓고, 다 차면 HOLD. 칸을 늘리면 자세도 추가
 tidy:
   max_rounds: 2                # 정리 후 재스캔 횟수 (공구는 빈 후크 아무 데나 건다)
-  pin_match_mm: 60             # 손목으로 잰 걸쇠(pin)가 side_view 후크 자리와 y, z 로 이만큼 안이어야 그 후크로 본다
+  pin_match_mm: 60             # 손목으로 잰 걸쇠(pin)가 board.yaml 후크 위치와 y, z 로 이만큼 안이어야 그 후크로 본다
 views:                         # 과정별 카메라와 촬영 전에 이동할 자세. 어떤 과정이든 카메라 3대 중 하나를 쓸 수 있다
   # pose: poses.yaml 이름 (없으면 이동하지 않음). 손목 카메라(robot_view)는 pose 필수 (hang_check 만 예외)
   # 고정 카메라에도 pose 를 쓰면 로봇이 화면을 가리지 않게 비켜 준다. 좌표·후크 확인은 그 카메라의 보정값·ROI 도 필요
   # home: 두 고정 카메라 시야 밖 자세. 로봇 팔이 후크·작업대를 가려 확인이 틀리지 않게 먼저 비킨다 (이미 home 이면 움직이지 않음)
-  board_check:  {view: side_view, pose: home}            # 후크 상태·좌표 (cameras.yaml side_view.hook_rois)
+  board_check:  {view: side_view, pose: home}            # 후크 점유·공구 종류 (cameras.yaml side_view.hook_rois)
   table_scan:   {view: top_view, pose: home}             # 작업대 공구 찾기 + 트레이 칸 점유
   table_refine: {view: robot_view, pose: view_table}     # 공구 방향을 모를 때 다시 보기
-  hook_refine:  {view: robot_view, pose: board}          # 타공판에서 꺼내기 전: 공구 앞(로봇이 side_view 좌표 + robot.yaml board 로 계산)에서 손목 depth 로 잡을 점
+  hook_refine:  {view: robot_view, pose: board}          # 타공판에서 꺼내기 전: 그 후크 앞(로봇이 board.yaml 후크 위치 + robot.yaml board 로 계산)에서 손목 depth 로 잡을 점
   hang_check:   {view: robot_view}                       # 걸기 직전 고리·걸쇠. 자세는 로봇이 후크 좌표로 계산 (PickPlace HANG_VIEW 가 쥔 채 이동)
   assembly:     {view: robot_view, pose: view_assembly}  # 조립 확인 사진 (GPT-4o)
 assembly:
