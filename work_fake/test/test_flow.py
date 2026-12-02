@@ -16,7 +16,8 @@ from work_control.scheduler import Scheduler  # noqa: E402
 from work_control.tasks import assembly  # noqa: E402
 from work_control.world import World  # noqa: E402
 from work_fake.fake_world import FakeWorld  # noqa: E402
-from work_interfaces.srv import JobCommand  # noqa: E402
+from work_interfaces.srv import (CaptureImage, InspectBoard, JobCommand, JudgeAssembly,
+                                 LocateHang, LocateTools)  # noqa: E402
 
 
 def make_world(scenario='normal'):
@@ -45,15 +46,18 @@ class FakeIo:
     """관제의 io 를 Fake 세계의 콜백으로 바로 잇는다"""
     def __init__(self, w):
         self.w, self.settled_at = w, 0
-        self.services = {names.INSPECT_BOARD: w.inspect_board, names.LOCATE_TOOLS: w.locate,
-                         names.LOCATE_HANG: w.locate_hang, names.CAPTURE_IMAGE: w.capture_image,
-                         names.JUDGE_ASSEMBLY: w.judge}
+        self.services = {
+            names.INSPECT_BOARD: (w.inspect_board, InspectBoard.Response),
+            names.LOCATE_TOOLS: (w.locate, LocateTools.Response),
+            names.LOCATE_HANG: (w.locate_hang, LocateHang.Response),
+            names.CAPTURE_IMAGE: (w.capture_image, CaptureImage.Response),
+            names.JUDGE_ASSEMBLY: (w.judge, JudgeAssembly.Response),
+        }
         self.actions = {names.MOVE_TO: w.move_to, names.PICK_PLACE: w.pick_place}
 
     def call(self, name, req, timeout, abort=None):
-        srv = type(req).__module__, type(req).__qualname__.split('.')[0]
-        res_cls = getattr(__import__(srv[0], fromlist=[srv[1]]), srv[1]).Response
-        return self.services[name](req, res_cls())
+        callback, response_type = self.services[name]
+        return callback(req, response_type())
 
     def run(self, name, goal, timeout, feedback=None, abort=None):
         handle = NS(request=goal, is_cancel_requested=False, publish_feedback=lambda fb: None,
