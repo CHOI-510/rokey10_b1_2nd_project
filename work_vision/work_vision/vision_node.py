@@ -26,7 +26,10 @@ from .board import hook_pixel, hook_state
 from .cameras import CameraHub, FrameError
 from .data import LOOP_CLASS, PIN_CLASS, RING_CLASS
 from .detector_template import Detector      # <- 팀원 코드로 교체할 곳
-from .geometry import BoardGeometry, DepthGeometry, HomographyGeometry, MissingCalibration, areas_at, to_target
+from .geometry import BoardGeometry, DepthGeometry, HomographyGeometry, MissingCalibration, areas_at
+from .geometry_local import to_target
+from .depth_quality import grasp_projector
+from .detection_refinement import refine
 from .pca_grasp import analyze            # <- 팀원 코드로 교체할 곳
 
 
@@ -35,7 +38,7 @@ class VisionNode(WorkNode):
         super().__init__('work_vision')
         self.declare_parameter('tool_model', '')       # 공구 seg 모델 (.pt)
         conf = self.cfg.load('cameras')['min_confidence']
-        self.tool_det = Detector(self.get_parameter('tool_model').value, conf)
+        self.tool_det = Detector(self.get_parameter('tool_model').value, conf, retina_masks=True)
         self.declare_parameter('hang_model', '')       # 걸기 seg 모델 (.pt): ring, pin 두 클래스
         self.hang_det = Detector(self.get_parameter('hang_model').value, conf)   # <- 팀원 검출기로 바꿔도 됨
         cams = self.cfg.cameras
@@ -165,7 +168,7 @@ class VisionNode(WorkNode):
         """res.targets·tray_occupied 를 채우고, (좌표를 못 구한 이유들, 모두 설정 누락인지) 를 돌려준다.
         트레이 칸 점유는 class_filter 와 상관없이 모든 공구로 본다 (빈 칸에만 놓기 위해)."""
         dets, failed, calib, occupied = self._ignore(view, self.tool_det.run(frame.color)), [], True, set()
-        loops = [d for d in dets if d.class_id == LOOP_CLASS]
+        rejected = refine([d for d in dets if d.class_id in self.cfg.tools], frame.color.shape, view)
         for d in dets:
             if d.class_id not in self.cfg.tools:
                 continue
@@ -179,13 +182,15 @@ class VisionNode(WorkNode):
                 continue
             if want and d.class_id not in want:
                 continue
+            if id(d) in rejected:
+                failed.append(f"{d.class_id}: {rejected[id(d)]}")
+                calib = False
+                continue
             tool = self.cfg.vision_tool(d.class_id)
-            near = _dilate(d.mask)
-            loop = next((lp.mask for lp in loops if (lp.mask & near).any()), None)
             try:
-                project = geo.projector(d, frame, tool)
-                # ax = analyze(d.mask, tool.get('handle_end', 'wide'), loop)    # detector -> pca class_id 인가
-                ax = analyze(d.mask, tool.get('handle_end', 'wide'), loop, class_id=d.class_id)
+                # Compute PCA first; do not initialize depth projection for invalid masks.
+                ax = analyze(d.mask, tool.get('handle_end'), None, class_id=d.class_id)
+                project = grasp_projector(geo, d, frame, tool)
                 target = to_target(d, ax, project, tool.get('grasp_offset_mm'))
                 if areas_at(target.point_mm, tray):                      # 잡을 점이 트레이 안
                     occupied.update(areas_at(target.point_mm, tray))
@@ -277,10 +282,6 @@ class VisionNode(WorkNode):
 def _centroid(mask):
     ys, xs = np.nonzero(mask)
     return np.array([xs.mean(), ys.mean()])
-
-
-def _dilate(mask, r=7):
-    return cv2.dilate(mask.astype(np.uint8), np.ones((r, r), np.uint8)) > 0
 
 
 def main():

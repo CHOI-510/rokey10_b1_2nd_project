@@ -1,49 +1,44 @@
 # STATUS: PARTIAL | 비전 | Width Profile 기반 파지점 및 Local PCA 방향
 """Team AxisResult interface; no ROS, depth, or robot commands.
-loop_mask is accepted for API compatibility but ignored (model has no loop class).
-Local PCA is returned in axis, signed toward the head. Existing geometry.py
-uses grasp -> head_point instead; integrating local yaw needs team approval.
+loop_mask is accepted for API compatibility but deliberately ignored.
+Local PCA is returned in axis, signed toward the head. Use geometry_local
+for the corresponding robot-coordinate grasp and yaw.
 """
 import numpy as np
 from .data import AxisResult
 from .pca_core import global_pca, width_profile, broad_end, local_grasp
 from .grasp_rule import TOOLS, select_grasp
-from . import pca_template
+from . import grasp_settings as S
 
 
-def analyze(mask, handle_end='wide', loop_mask=None, class_id='') -> AxisResult:
-    """Return pixel coordinates or raise ValueError. Width-only heading.
-
-    Hammer/wrench: broad end is head; screwdriver: broad end is handle.
-    Cutter: use the configured wide/narrow handle convention, since its
-    original midpoint rule did not determine heading. Reject ambiguity
-    for every class, including cutter, as requested.
+def analyze(mask, handle_end=None, loop_mask=None, class_id='') -> AxisResult:
+    """Model class names (Title Case); legacy project IDs accepted at boundary.
+    Width-only heading. handle_end must come from cameras.yaml (wide/narrow).
+    Ambiguous directions are rejected for all four tools.
     """
-    if not class_id:
-        raise ValueError('class_id required')
+    class_id = class_id[:1].upper() + class_id[1:].lower()
     if class_id not in TOOLS:
-        # 새 규칙이 없는 공구(spanner 등)는 기존 template 규칙을 그대로 쓴다
-        return pca_template.analyze(mask, handle_end, loop_mask, class_id)
+        raise ValueError(f'unsupported class: {class_id!r}; class_id required')
     if handle_end not in ('wide', 'narrow'):
         raise ValueError('handle_end must be wide or narrow')
     mask, c, a, b, lo, hi, _ = global_pca(mask)
     profile = width_profile(mask, c, a, b, lo, hi)
-    wide = broad_end(profile[3])
-    heading_known = True
+    rule = S.RULES[class_id]
+    smooth = profile[3]
+    if class_id == 'Cutter' and S.CUTTER_SHAPE_CHECK:
+        middle = np.median(smooth[35:65])
+        if middle > 0 and max(np.percentile(smooth[:35],90), np.percentile(smooth[-35:],90))/middle > S.CUTTER_MAX_END_MIDDLE_RATIO:
+            raise ValueError('suspect cutter shape')
+    wide = broad_end(smooth, rule.end_ratio)
     if not wide:
-        if class_id != 'cutter':
-            raise ValueError('ambiguous broad-end direction')
-        # 커터는 가운데를 잡으므로 방향 없이도 잡을 점은 유효 -> 관제가 손목 카메라로 재확인
-        wide, heading_known = -1, False
-    if class_id == 'cutter':
-        side = wide if handle_end == 'wide' else -wide
-    else:
-        side = wide if class_id == 'screwdriver' else -wide
-        # Preserve original rule's canonical ordering (broad end first).
-        if wide == 1:
-            profile = tuple(v[::-1].copy() for v in profile)
-    ss, count, widths, smooth, centers = profile
-    _, _, target, fitlo, fithi = select_grasp(class_id, smooth)
+        raise ValueError('ambiguous broad-end direction')
+    broad_is_handle = handle_end == 'wide'
+    side = wide if broad_is_handle else -wide
+    # Canonical ordering: broad end first, including Cutter.
+    if wide == 1:
+        profile = tuple(v[::-1] for v in profile)
+    ss, count, _, smooth, centers = profile
+    _, _, target, fitlo, fithi = select_grasp(class_id, smooth, broad_is_handle)
     grasp, local_axis, _, _ = local_grasp(mask, c, a, b, ss, count, centers,
                                          target, fitlo, fithi)
     if side == 1:
@@ -64,4 +59,4 @@ def analyze(mask, handle_end='wide', loop_mask=None, class_id='') -> AxisResult:
     if not np.all(np.isfinite([*grasp, *handle_point, *head_point, *axis])):
         raise ValueError('non-finite PCA result')
     return AxisResult(axis=axis, grasp=grasp, handle_end=handle_point,
-                      head_point=head_point, heading_known=heading_known)
+                      head_point=head_point, heading_known=True)
