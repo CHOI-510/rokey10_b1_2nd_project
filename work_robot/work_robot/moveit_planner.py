@@ -7,7 +7,8 @@
   - 책상 · 타공판 · 매트 · 작업자 구역을 planning scene 상자로, 쥔 공구는 tool0 에 붙인 상자로 둔다.
     로봇 모델(m0609_with_rg2_camera)에 손목 카메라가 들어 있어 카메라와 팔의 충돌도 계획 단계에서 걸러진다.
 필요: move_group 이 /<namespace>/move_action, /<namespace>/apply_planning_scene 으로 떠 있어야 한다
-  (팀 launch 에 추가 요청함. 그 전에는 core_project 의 core_bringup pegboard_moveit.launch.py 와 같은 설정으로 따로 띄운다).
+  (work_bringup moveit.launch.py: system.launch.py robot:=true 면 같이 뜬다. 모델은 m0609_gz rg2·camera).
+쥔 공구 상자는 tool0 기준: +x = 플랜지 정면(TCP 쪽). DsrMotion._attach_held 가 중심을 (tcp_z, 0, 0) 에 둔다.
 이 노드는 어떤 실행기에도 넣지 않고, 부르는 스레드가 응답을 기다리는 동안만 직접 돌린다 (DsrMotion 의 상태 · 정지 노드와 같은 방식).
 동시에 두 스레드가 부르지 않게 잠근다."""
 import math
