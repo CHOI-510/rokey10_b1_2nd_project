@@ -1,5 +1,4 @@
 """Existing LocateHang callback adapter. No new ROS interface."""
-from copy import deepcopy
 import numpy as np
 from work_common import geometry as g
 from work_common.errors import ErrorCode
@@ -7,7 +6,7 @@ from .cameras import FrameError
 from .hang_analyzer import analyze_hang
 from .hang_board_depth import BoardDepthError
 from .hang_geometry import HangCalibrationError, HangMeasurementError, array
-from .hang_settings import CONFIG
+from .hang_settings import hang_config
 
 
 def locate_hang_offset(node, req, res):
@@ -25,7 +24,7 @@ def locate_hang_offset(node, req, res):
     except HangCalibrationError as e:
         return node._fail(res, ErrorCode.INVALID_REQUEST,str(e))
     try:
-        cfg = deepcopy(CONFIG)
+        cfg = hang_config(node.cfg)
         if not cfg['validated'] or not cfg['rectified_rgb']:
             raise HangCalibrationError('hang settings not validated / RGB geometry not verified')
         frame = node._frame(view,depth=True)

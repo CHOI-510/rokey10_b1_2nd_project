@@ -77,6 +77,7 @@
 | `cameras.yaml tray_half_mm` | ✅ 150 | 트레이 칸 = `poses.yaml tray` x, y ± 150 mm (전체 300 × 300 mm) | 칸이 하나도 없으면 시작 점검 FAIL |
 | `cameras.yaml tools.<공구>.grasp_offset_mm` | ✅ null 유지 | PCA 방식에서는 쓰지 않는다. **값을 넣으면 그 공구 좌표를 내지 않는다** | — |
 | `cameras.yaml robot_view.depth_scale_m` | ⚠️ | 0.001. cobot_camera 실행 로그 값과 같은지 확인 | — |
+| `cameras.yaml hang.*` | ⚠️ 임시값 | 걸기(LocateHang, Hang v4) 설정. `ring_plane_tcp`·`pin.protrusion_mm` 실측 후 `validated`·`rectified_rgb` 를 `true` 로. 코드 기본값은 `work_vision/hang_settings.py` | 걸기 '준비 안 됨' → 정리 안 함 (공구를 집기 전에 멈춤) |
 
 이미 채운 값: `robot_view.ignore_roi`, `tools.<공구>.handle_end`, `min_confidence`(0.5)
 
