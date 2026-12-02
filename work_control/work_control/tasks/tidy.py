@@ -2,7 +2,8 @@
 """정리.
 시작 점검에서 걸기(hang_check)가 안 되면 TIDY·STOW 모두 집기 전에 멈춘다.
 TIDY: 작업대(table_scan) 확인 -> 공구마다 STOW 작업을 큐에 넣는다 (낮은 우선순위).
-STOW: 빈 후크 고르기(아무 빈 후크, side_view 좌표가 있는 것) -> 다시 찾기 -> (위/아래 모르면 table_refine 재측정)
+STOW: 빈 후크 고르기(아무 빈 후크, board.yaml 위치가 있는 것) -> 다시 찾기
+      (비전은 위/아래(손잡이 쪽)를 모르는 공구를 결과에서 뺀다 -> 그 공구는 정리하지 않고 작업대에 남는다)
       -> PickPlace(TABLE -> HANG_VIEW, hook_mm): 집어서 쥔 채 그 후크 앞 촬영 자세로 (로봇이 후크 좌표로 계산)
       -> LocateHang(hang_check 손목 카메라): 고리(ring)·걸쇠(pin) 위치. 걸쇠가 그 후크 위치(y, z)와 pin_match_mm 안인지 확인
       -> PickPlace(HAND -> HOOK, ring/pin): 로봇이 보정해서 건다 -> board_check 확인.
@@ -64,13 +65,9 @@ def run_stow(ctx):
         ctx.announce(f'{ctx.tool_name(tool)} 위치가 바뀌어서 정리하지 않을게요.')
         hold('tool_moved_before_stow')
     target = found[0]
-    if not target.heading_known:            # 걸려면 위/아래(고리 쪽)를 알아야 함 -> 가까이서 재측정
-        near = ctx.locate('table_refine', [tool])
-        if near and near[0].heading_known:
-            target = near[0]
-        else:
-            ctx.announce(f'{ctx.tool_name(tool)} 방향을 모르겠어요. 작업대 앞에서 봤을 때 고리가 오른쪽으로 가게 놔 주세요.')
-            hold('heading_unknown')
+    if not target.heading_known:            # 비전이 빼야 하지만 혹시 오면 걸지 않는다 (로봇도 거절함)
+        ctx.announce(f'{ctx.tool_name(tool)} 방향을 모르겠어요. 작업대에 다시 놓아 주세요.')
+        hold('heading_unknown')
     held = ctx.pick_place(tool, 'TABLE', 'HANG_VIEW', hook, target=target, hook_mm=hook_mm)
     try:
         hang = ctx.locate_hang(hook, held.reached_posx)

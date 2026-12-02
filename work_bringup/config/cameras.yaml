@@ -7,16 +7,17 @@ cameras:
     compressed: /camera/top_view/image_raw/compressed
     depth: null
     homography: calib/top_view_homography.yaml   # 픽셀 -> 작업대 XY(mm), 3x3
-    table_z_mm: null
+    table_z_mm: 27.2
   side_view:
     color: /camera/side_view/image_raw
     compressed: /camera/side_view/image_raw/compressed
     depth: null
+    board_homography: calib/side_view_board.yaml  # 참고용. 현재 후크 좌표는 board.yaml 사용
     hook_rois:                                   # 후크마다 볼 영역 (픽셀 [x0, y0, x1, y1]). 점유·공구 종류 판단
-      H01: null
-      H02: null
-      H03: null
-      H04: null
+      H01: [40, 40, 195, 420]
+      H02: [195, 40, 330, 420]
+      H03: [330, 40, 455, 420]
+      H04: [455, 40, 600, 420]
   robot_view:
     mount: wrist                                  # 손목 카메라: 촬영 자세가 필요
     color: /camera/robot_view/image_raw
@@ -34,7 +35,7 @@ udp:                          # camera_mode:=udp (송신 쪽 cobot_camera 는 ud
   # 그래서 요청 뒤 stale_seconds + 전송 지연이 지나서 받은 프레임부터 쓴다. 송신 설정을 바꾸면 같이 바꿀 것
   settle_s: 2.5
 min_confidence: 0.5           # 검출 모델 신뢰도 하한 (관제가 받아들이는 기준은 control.yaml vision.min_confidence)
-tray_half_mm: 100             # 트레이 칸 영역 = poses.yaml 놓는 자세 x, y +-이 값. 이 안의 공구는 집지 않고, 차 있으면 놓지 않음
+tray_half_mm: 150             # 트레이 칸 영역 = poses.yaml 놓는 자세 x, y +-이 값. 이 안의 공구는 집지 않고, 차 있으면 놓지 않음
 # 공구 축 계산용 (비전만 씀). 키는 tools.yaml 과 같게
 tools:
   screwdriver: {handle_end: wide,   grasp_offset_mm: null}   # handle_end: PCA 폭 비교 보조 규칙 (wide | narrow)

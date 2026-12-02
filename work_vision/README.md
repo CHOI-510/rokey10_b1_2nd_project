@@ -33,7 +33,7 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 - 결과는 **전부 픽셀 (u, v)**: `axis`(손잡이 → 머리 단위벡터), `grasp`(잡을 점), `handle_end`(손잡이 끝), `head_point`(머리 쪽 점), `heading_known`.
 - **손잡이 방향은 폭 비교로 정한다** (공구 모델에 고리 클래스가 없어 `loop_mask` 는 항상 `None`).
   폭으로 방향을 모르면 커터를 포함해 모두 `ValueError`(좌표 안 냄, 예외 처리는 추후). 방향에 따라 잡을 점이 달라지면 `ValueError`.
-  `False` 인 공구는 집어서 건넬 수는 있지만 **후크에 걸 수 없다** (관제가 손목 카메라로 다시 보거나 작업자에게 알린다).
+  `False` 인 공구는 집어서 건넬 수는 있지만 **후크에 걸 수 없다** (지금 `pca_grasp` 는 손잡이 쪽을 못 정하면 그 공구를 결과에서 뺀다. 관제는 다시 보지 않고, 그 공구는 작업대에 남는다).
 - 잡을 수 없는 마스크(너무 작음, 축이 안 나옴)는 `ValueError`. 그 공구만 빠지고 나머지는 응답된다.
 - base 좌표 변환은 하지 않는다. 노드가 `geometry.py` 로 한다.
 
@@ -118,11 +118,12 @@ PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/
 
 ## PR 전에 확인할 것
 - [ ] 모델 클래스 이름을 소문자로 바꾸면 `tools.yaml` 키와 같다 (`Cutter`·`Wrench`·`Screwdriver`·`Hammer`, 걸기 모델은 `pin`·`ring`)
-- [ ] `cli status` 에서 `board_check`, `table_scan` 이 OK (손목을 쓰면 `table_refine`·`hook_refine`·`hang_check` 도)
+- [ ] `cli status` 에서 `board_check`, `table_scan` 이 OK (손목을 쓰면 `hook_refine`·`hang_check` 도)
 - [ ] 공구 4종을 작업대에 놓고 `LocateTools` 좌표 오차를 쟀다 (몇 mm 인지 PR 에 적는다)
 - [ ] 고리가 보일 때 `heading_known=true`, `yaw_deg` 가 손잡이 → 머리 방향이다 (공구를 180° 돌려서 확인)
 - [ ] 후크 4개를 채우고 비우며 `InspectBoard` 가 맞다. 애매하면 "차 있음 + 종류 모름" 으로 나온다
-- [ ] side_view 후크 좌표(y, z)를 로봇으로 찍은 값과 비교했다 (몇 mm 인지 PR 에 적는다)
+- [ ] side_view 화면에서 후크 4곳과 걸린 공구가 각자 `hook_rois` 영역 안에 들어온다 (공구를 걸어 놓고 확인)
+- [ ] 꺼내기 촬영 자세(후크 y, z + x `board.view_x_mm`)에서 손목 화면에 공구 손잡이가 잘리지 않는다
 - [ ] 트레이 안 공구가 targets 에서 빠지고 `tray_occupied` 에 나온다
 - [ ] 응답 시간이 8초보다 충분히 짧다 (첫 요청 포함)
 - [ ] 모델 파일(.pt)·사진·실제 IP 를 올리지 않았다 (모델은 공용 노트북 경로로 `tool_model:=`·`hang_model:=` 에 준다)

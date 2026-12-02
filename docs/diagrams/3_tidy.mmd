@@ -20,7 +20,7 @@ sequenceDiagram
   C->>VI: InspectBoard (board_check = side_view)
   VI-->>C: hooks[] → 빈 후크 중 board.yaml 순서로 첫 번째 H02 · point_mm = H02 고정 위치 board.yaml (빈 후크가 없으면 알리고 HOLD)
   C->>VI: LocateTools (table_scan 카메라, [hammer]) 다시 찾기
-  VI-->>C: GraspTarget (없으면 움직이지 않고 HOLD · 위/아래 모르면 table_refine)
+  VI-->>C: GraspTarget (없으면 움직이지 않고 HOLD · 위/아래 모르는 공구는 비전이 빼서 정리 안 함)
   C->>R: PickPlace(hammer, TABLE → HANG_VIEW H02, target, hook_mm = H02 point_mm)
   R-->>C: success (공구를 쥔 채 촬영 자세 = hook_mm + robot.yaml hang_view, reached_posx)
   C->>VI: LocateHang (hang_check 손목 카메라, H02, capture_posx)

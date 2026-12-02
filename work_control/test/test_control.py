@@ -263,6 +263,15 @@ def test_stow_checks_tool_class(node, hung, ok):
         assert e.value.pause and node.world.location('hammer') == ToolLocation.UNKNOWN
 
 
+def test_stow_does_not_refine_unknown_heading(node):
+    """방향 모르는 공구는 비전이 빼지만, 혹시 오면 다시 보지 않고 집기 전에 멈춘다"""
+    unsure = GraspTarget(class_id='hammer', point_mm=[400.0, 0.0, 15.0], heading_known=False, confidence=0.9)
+    node.io.responses = [_board(H01=''), _targets(unsure)]
+    with pytest.raises(TaskEnd) as e:
+        tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))
+    assert e.value.reason == 'heading_unknown' and node.io.picks == [] and len(node.io.requests) == 2
+
+
 def test_stow_hangs_in_two_steps_with_ring_and_pin(node):
     node.io.responses = [_board(H01=''), _targets(_hammer()), _hang(), _board(H01='hammer')]
     assert tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))[0] == Outcome.PASS
@@ -374,7 +383,7 @@ def test_real_robot_rejects_fake_vision(node):
 def test_fake_robot_pose_not_used_with_real_vision(node):
     node.io.responses = [_targets(_hammer(), origin='REAL')]
     with pytest.raises(TaskEnd) as e:
-        TaskContext(node, Job(JobKind.STOW, 'hammer')).locate('table_refine', ['hammer'])
+        TaskContext(node, Job(JobKind.FETCH, 'hammer')).locate('hook_refine', ['hammer'], [790.0, 0.0, 400.0])
     assert 'origin_mismatch' in e.value.reason
 
 
@@ -399,9 +408,10 @@ def test_robot_not_ready_sends_nothing(node, monkeypatch, unsafe):
 
 
 # ---------------- 로봇 상태
-def _state(stamp_s, motion='STOPPED', grip='EMPTY', origin='REAL'):
+def _state(stamp_s, motion='STOPPED', grip='EMPTY', origin='REAL', safety='NORMAL'):
     ns = int(stamp_s * 1e9)
-    return RobotState(stamp=Time(sec=ns // 10**9, nanosec=ns % 10**9), origin=origin, motion=motion, grip=grip)
+    return RobotState(stamp=Time(sec=ns // 10**9, nanosec=ns % 10**9), origin=origin, motion=motion, grip=grip,
+                      safety=safety)
 
 
 def test_robot_monitor():
@@ -608,7 +618,7 @@ def test_stop_and_cancel_are_not_attempts(node, monkeypatch):
 @pytest.mark.parametrize('view', ['top_view', 'side_view', 'robot_view'])
 def test_any_process_can_use_any_camera(node, process, view):
     wrist = view == 'robot_view'
-    node.cfg.control['views'][process] = {'view': view, 'pose': 'view_table'} if wrist else {'view': view}
+    node.cfg.control['views'][process] = {'view': view, 'pose': 'view_assembly'} if wrist else {'view': view}
     assert config_problems(node.cfg) == []
     ctx = TaskContext(node, Job(JobKind.FETCH, 'hammer'))
     if process == 'board_check':
@@ -621,7 +631,7 @@ def test_any_process_can_use_any_camera(node, process, view):
         node.io.responses = [_targets(_hammer())]
         ctx.locate(process, ['hammer'])
         assert node.io.requests[0].has_capture_posx is wrist
-    assert node.io.requests[0].view_id == view and node.io.poses == (['view_table'] if wrist else [])
+    assert node.io.requests[0].view_id == view and node.io.poses == (['view_assembly'] if wrist else [])
 
 
 @pytest.mark.parametrize('view', ['top_view', 'side_view'])
@@ -630,7 +640,7 @@ def test_hang_check_needs_wrist_camera(node, view):
     assert any('hang_check' in p for p in config_problems(node.cfg))
 
 
-@pytest.mark.parametrize('view', [{'view': 'robot_view', 'pose': 'view_table'}, {'view': 'side_view', 'pose': 'board'}])
+@pytest.mark.parametrize('view', [{'view': 'robot_view', 'pose': 'view_assembly'}, {'view': 'side_view', 'pose': 'board'}])
 def test_hook_refine_is_wrist_at_board(node, view):
     assert config_problems(node.cfg) == []
     node.cfg.control['views']['hook_refine'] = view
@@ -638,22 +648,22 @@ def test_hook_refine_is_wrist_at_board(node, view):
 
 
 def test_board_pose_only_for_hook_refine(node):
-    node.cfg.control['views']['table_refine'] = {'view': 'robot_view', 'pose': 'board'}
+    node.cfg.control['views']['table_scan'] = {'view': 'robot_view', 'pose': 'board'}
     assert any("'board'" in p for p in config_problems(node.cfg))
 
 
 def test_hang_check_has_no_pose(node):
     assert config_problems(node.cfg) == []
-    node.cfg.control['views']['hang_check'] = {'view': 'robot_view', 'pose': 'view_table'}
+    node.cfg.control['views']['hang_check'] = {'view': 'robot_view', 'pose': 'view_assembly'}
     assert any('hang_check' in p for p in config_problems(node.cfg))  # 자세는 로봇이 후크 좌표로 계산
 
 
 def test_fixed_camera_with_pose(node):
     ctx = TaskContext(node, Job(JobKind.FETCH, 'hammer'))
-    assert ctx.look('table_refine')[0] == 'robot_view'
+    assert ctx.look('assembly')[0] == 'robot_view'
     node.cfg.control['views']['board_check'] = {'view': 'side_view', 'pose': 'home'}    # 로봇이 비켜 준다
-    assert ctx.look('board_check') == ('side_view', None) and node.io.poses == ['view_table', 'home']
-    assert ctx.look('board_check') == ('side_view', None) and node.io.poses == ['view_table', 'home']  # 이미 home
+    assert ctx.look('board_check') == ('side_view', None) and node.io.poses == ['view_assembly', 'home']
+    assert ctx.look('board_check') == ('side_view', None) and node.io.poses == ['view_assembly', 'home']  # 이미 home
 
 
 @pytest.mark.parametrize('views', [
@@ -707,15 +717,15 @@ from work_control.preflight import used_poses  # noqa: E402
 
 
 def _checks(node, side=True, judge_problems=(), robot_problems=(), heard='C1', motion='STOPPED', grip='EMPTY',
-            safety='NORMAL'):
+            safety='NORMAL', origin='FAKE', robot_crash=False, rois=4):
     """preflight 가 부르는 순서: 로봇 점검 -> 비전 점검 -> 조립 판단 점검."""
-    views = [ViewCheck(view_id=v, frame_ok=side or v != 'side_view', depth_ok=True, calibrated=True, hook_rois=6)
+    views = [ViewCheck(view_id=v, frame_ok=side or v != 'side_view', depth_ok=True, calibrated=True, hook_rois=rois)
              for v in ('robot_view', 'side_view', 'top_view')]
     node.io.responses = [
-        SelfCheck.Response(success=not robot_problems, origin='FAKE', problems=list(robot_problems)),
+        SelfCheck.Response(success=not robot_problems and not robot_crash, origin=origin, problems=list(robot_problems)),
         CheckVision.Response(success=True, origin='FAKE', model_ready=True, tray_areas_set=True, views=views),
         SelfCheck.Response(success=not judge_problems, origin='FAKE', problems=list(judge_problems))]
-    node.robot.read = lambda after=0: (NS(motion=motion, grip=grip, control_id=heard, origin='FAKE',
+    node.robot.read = lambda after=0: (NS(motion=motion, grip=grip, control_id=heard, origin=origin,
                                           safety=safety, safety_detail=safety), '')
     node.cfg.control['startup']['wait_s'] = 0.0
 
@@ -743,7 +753,11 @@ def test_startup_check_passes_to_ready(node):
 @pytest.mark.parametrize('checks, failing', [
     (dict(side=False), 'board_check'), (dict(heard=''), 'robot'), (dict(grip='HOLDING'), 'robot'),
     (dict(motion='UNKNOWN'), '로봇 상태를 읽지 못함'),
-    (dict(robot_problems=['로봇 상태를 읽을 수 없음']), 'robot')])
+    (dict(robot_problems=['로봇 상태를 읽을 수 없음']), 'robot'),
+    (dict(robot_crash=True), '로봇 자체 점검 실패'),                     # 점검 코드 예외: success=False, problems=[]
+    (dict(origin='REAL', safety='UNKNOWN'), '안전 상태를 읽지 못함'),
+    (dict(origin='REAL', safety=''), '안전 상태를 읽지 못함'),
+    (dict(rois=1), 'hook_rois 1/4개')])                              # 후크 하나만 영역이 있어도 FAIL
 def test_startup_check_failure_stays_stopped_until_fixed(node, checks, failing):
     _start(node, **checks)
     assert node.state().value == 'STOPPED' and node.blocked_by_preflight and failing in node.hold_reason
@@ -811,7 +825,7 @@ def test_check_passed_while_stopped_for_other_reason_still_needs_resume(node):
 def test_config_warnings_name_what_to_fill(node):
     """설정 파일에 무엇이 채워져 있든 같은 결과가 나오게, 시험에 쓰는 값을 여기서 정한다."""
     from work_control.preflight import Preflight
-    for p in ('home', 'view_table', 'view_assembly'):
+    for p in ('home', 'view_assembly'):
         node.cfg.poses[p] = None
     for h in node.cfg.hooks:
         node.cfg.load('board')['hooks'][h] = None
@@ -822,8 +836,8 @@ def test_config_warnings_name_what_to_fill(node):
     assert warn.level == 'WARN' and 'H01' in warn.detail and 'home' not in warn.detail and not warn.required
     node.robot.summary = lambda: ('REAL', '', '')
     warn = check.config()                                   # 실제 로봇: 비어 있는 자세(티칭 필요)도 알린다
-    assert all(p in warn.detail for p in ('home', 'view_table', 'view_assembly')) and 'tray' not in warn.detail
-    for p in ('home', 'view_table', 'view_assembly'):
+    assert all(p in warn.detail for p in ('home', 'view_assembly')) and 'tray' not in warn.detail
+    for p in ('home', 'view_assembly'):
         node.cfg.poses[p] = [400.0, 0.0, 300.0, 0.0, 180.0, 0.0]
     for h in node.cfg.hooks:
         node.cfg.load('board')['hooks'][h] = [790.0, 0.0, 400.0]
@@ -832,7 +846,7 @@ def test_config_warnings_name_what_to_fill(node):
 
 def test_used_poses_follow_views_and_trays():
     cfg = Config()
-    assert set(used_poses(cfg)) == {'home', 'tray', 'view_table', 'view_assembly'}   # 후크 앞 자세는 로봇이 계산
+    assert set(used_poses(cfg)) == {'home', 'tray', 'view_assembly'}   # 후크 앞 자세는 로봇이 계산
     cfg.control['fetch']['trays'] = ['tray', 'tray_2']
     assert 'tray_2' in used_poses(cfg)
 
@@ -986,6 +1000,18 @@ def test_robot_not_ready_at_startup_is_left_to_the_check(node):
     _checks(node, safety='NOT_READY')
     node._worker_step()
     assert node.state().value == 'STOPPED' and 'robot: 로봇 NOT_READY' in node.hold_reason
+
+
+def test_monitor_refuses_real_robot_with_unknown_safety():
+    """실제 로봇은 안전 상태를 모르면 새 동작을 시작하지 않는다. fake 는 Motion.safety 가 없어도 된다"""
+    m = RobotMonitor(1.0, clock=lambda: 10**18)
+    for origin, safety, refused in (('REAL', 'UNKNOWN', True), ('REAL', '', True), ('REAL', 'NORMAL', False),
+                                    ('FAKE', 'UNKNOWN', False)):
+        msg = RobotState(origin=origin, motion='STOPPED', grip='EMPTY', safety=safety)
+        msg.stamp.sec = 10**9
+        m._last = {}
+        m.update(msg)
+        assert bool(m.problem()) is refused, (origin, safety)
 
 
 def test_unknown_safety_does_not_stop(node):

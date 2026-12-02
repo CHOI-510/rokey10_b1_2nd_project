@@ -67,10 +67,10 @@ FAIL 이면 아래 "채울 것"부터 본다. WARN 은 그 기능만 못 쓰는 
 
 | 파트 | 점검 항목 | 통과하려면 채울 것 |
 |---|---|---|
-| 로봇 | `robot` (필수) | `DsrMotion.state()` 가 실제 값, `self_check()` 구현, 펜던트 비상정지가 풀려 있음, `robot.yaml workspace_mm`, 관제 켜 두기. WARN: `safety()` 미구현(펜던트 비상정지 감지 안 됨)·그리퍼 값·`hang_view`·쓰는 자세(`config`) |
-| 비전 | `board_check` (필수) | 후크 카메라 영상, `tool_model`, `cameras.yaml <카메라>.hook_rois`. WARN(`config`): `board.yaml` 후크 위치 없음 → 그 후크로 꺼내기·걸기 불가 |
-| | `table_scan` (필수) | 작업대 카메라 영상, `tool_model`, 그 카메라 보정값, `tray_half_mm` |
-| | `table_refine` · `hook_refine` | 손목 영상 + depth(`align_depth: true`), `hand_eye` (`hook_refine` 이 없으면 타공판에서 꺼내지 못함) |
+| 로봇 | `robot` (필수) | `DsrMotion.state()` 가 실제 값, `self_check()` 구현, 펜던트 비상정지가 풀려 있음, `robot.yaml workspace_mm`, 관제 켜 두기. **`safety()` 구현** (실제 로봇이 `UNKNOWN` 이면 FAIL). WARN: 그리퍼 값·`hang_view`·쓰는 자세(`config`) |
+| 비전 | `board_check` (필수) | 후크 카메라 영상, `tool_model`, `cameras.yaml <카메라>.hook_rois` (후크 4개 모두). WARN(`config`): `board.yaml` 후크 위치 없음 → 그 후크로 꺼내기·걸기 불가 |
+| | `table_scan` (필수) | 작업대 카메라 영상, `tool_model`, 그 카메라 보정값, `tray_half_mm` + `poses.yaml tray` (트레이 영역 하나 이상) |
+| | `hook_refine` | 손목 영상 + depth(`align_depth: true`), `hand_eye` (`hook_refine` 이 없으면 타공판에서 꺼내지 못함) |
 | | `hang_check` | 손목 영상 + depth, `hand_eye`, `hang_model` |
 | 조립 판단 (LLM) | `assembly` | `.env OPENAI_API_KEY`, 조립 사진 카메라 영상. WARN: 정답 사진 없는 단계. FAIL 이면 조립 시작만 막힘 |
 | 음성 | `voice` | `voice_node` 실행 (없으면 WARN, 버튼·CLI 는 됨) |
@@ -84,7 +84,7 @@ FAIL 이면 아래 "채울 것"부터 본다. WARN 은 그 기능만 못 쓰는 
    (fake 로 점검 실패를 보려면 `camera_down`, `no_judge_key`, 트레이가 찬 경우는 `trays_full`).
 3. 비전: `tray_half_mm`·후크 ROI·후크 위치(`board.yaml`)를 먼저 정하고 단독으로 확인한다 (로봇은 움직이지 않음).
 4. 조립 판단: 시험용 사진으로 단계별 정확도를 확인한다.
-5. 로봇: 저속·빈 그리퍼로 **동작 중 STOP**(관제 모니터·작업자 웹 화면), **동작 중 펜던트 비상정지**(관제가 STOPPED 가 되는지, 풀고 재개하면 서보가 켜지는지),
+5. 로봇: 저속·빈 그리퍼로 **동작 중 STOP**(관제 모니터. 작업자 웹 화면 STOP 은 연결한 뒤에), **동작 중 펜던트 비상정지**(관제가 STOPPED 가 되는지, 풀고 재개하면 서보가 켜지는지),
    **동작 중 관제 강제 종료**(로봇이 스스로 멈추는지), RobotState 부터 확인하고, 티칭한 위치에서 공구 하나로 시험한다.
 6. 실제 비전 + 로봇은 공구 1개·후크 1개로 시작한다: 후크 → 트레이 → 작업자가 작업대에 놓음 → 같은 후크.
 7. 음성 → DB·UI → 공구 추가 → 조립 전체 순으로 넓힌다.
