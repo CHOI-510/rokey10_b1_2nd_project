@@ -22,9 +22,9 @@ function Microphone() {
 export default function VoiceCommand({ compact = false, voice }: { compact?: boolean; voice: VoiceSessionState }) {
   const active = voice.status !== "off";
   const saving = voice.saveStatus === "saving";
-  const text = voice.transcript || (!active ? voice.lastRecord?.transcript : "") || "“하이 로키”라고 불러 주세요";
+  const text = voice.status === "listening" || voice.status === "finishing" ? "음성은 채팅 입력창에 표시됩니다" : "“하이 로키”라고 불러 주세요";
   return (
-    <div className={compact ? "hidden min-w-0 max-w-md flex-col gap-1 lg:flex" : "rounded-2xl border-2 border-blue-200 bg-white p-4 lg:hidden"}>
+    <div className={compact ? "hidden min-w-0 max-w-md flex-col gap-1 lg:flex" : "rounded-2xl border-2 border-blue-200 bg-white p-4"}>
       <div className={compact ? "flex min-w-0 flex-wrap items-center gap-2 rounded-full bg-slate-800 px-3 py-2 text-sm" : "flex flex-wrap items-center gap-3"}>
         <span className={compact ? "text-blue-300" : "text-blue-600"}><Microphone /></span>
         <span role="status" className={`shrink-0 text-sm font-bold ${compact ? "text-blue-300" : "text-blue-700"}`}>{labels[voice.status]}{voice.status === "listening" ? ` · ${voice.remaining}초` : ""}</span>

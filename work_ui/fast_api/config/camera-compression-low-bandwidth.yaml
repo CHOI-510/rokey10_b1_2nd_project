@@ -1,0 +1,15 @@
+# 송신 PC의 압축 노드 시작 시 --ros-args --params-file로 적용한다.
+# 원격 ROS 전송 전에 JPEG 용량을 줄인다. 해상도와 FPS는 송신 프로그램에서 별도 설정한다.
+# 설치 버전에 따라 사용하는 두 파라미터 이름을 모두 지정한다.
+/top_view_compressor:
+  ros__parameters:
+    out.compressed.jpeg_quality: 60
+    out.jpeg_quality: 60
+/side_view_compressor:
+  ros__parameters:
+    out.compressed.jpeg_quality: 60
+    out.jpeg_quality: 60
+/robot_view_compressor:
+  ros__parameters:
+    out.compressed.jpeg_quality: 60
+    out.jpeg_quality: 60
