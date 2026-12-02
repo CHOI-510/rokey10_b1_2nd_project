@@ -1,0 +1,6 @@
+# PROVISIONAL: one measured anchor P3; assumes 25 mm squares and board aligned to BASE YZ.
+# Pixel (u,v) -> BASE (Y,Z) mm. Validate independently before robot use.
+H:
+  - [-1.16608171155, 0.0146691111864, 405.988915502]
+  - [0.00352217067692, -1.0113459132, 669.260416738]
+  - [-7.43172826686e-06, 0.000859524598932, 1]

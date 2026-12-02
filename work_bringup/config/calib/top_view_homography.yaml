@@ -1,0 +1,12 @@
+# Provisional: P1 anchor, 25 mm pitch, grid assumed parallel to BASE axes.
+# Validate independently before robot use.
+H:
+- - -1.3350553971664065
+  - 0.2750727483840994
+  - 973.7074526821391
+- - -0.04522446973321868
+  - 1.5629322734942206
+  - -319.87808283178765
+- - 0.00011341602167823448
+  - 0.0007345144991690895
+  - 1.0

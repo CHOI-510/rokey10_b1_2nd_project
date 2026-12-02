@@ -74,7 +74,7 @@
 | `cameras.yaml side_view.hook_rois.H01~H04` | ⬜ | 후크별 픽셀 영역 `[x0, y0, x1, y1]` (아래 설명) | 후크 확인 안 됨 (**시작 점검 FAIL**) |
 | `cameras.yaml top_view.homography` | ⬜ | `calib/top_view_homography.yaml` 파일 만들기 (예시 있음) | 작업대 공구 좌표 없음 (**시작 점검 FAIL**) |
 | `cameras.yaml top_view.table_z_mm` | ⬜ | 작업대 윗면의 **base z (mm)**. TCP(Z 208.4 설정)를 작업대 윗면에 대고 펜던트의 z 를 읽는다. top_view 좌표의 z 는 이 값 (잡는 높이는 로봇이 정함) | 〃 |
-| `cameras.yaml tray_half_mm` | ⚠️ | 트레이 칸 = `poses.yaml tray` x, y ± 100 mm. 매트 크기 실측 후 확정 | 공구 찾기 안 함 |
+| `cameras.yaml tray_half_mm` | ⚠️ | 트레이 칸 = `poses.yaml tray` x, y ± 150 mm (전체 300 × 300 mm) | 공구 찾기 안 함 |
 | `cameras.yaml tools.<공구>.grasp_offset_mm` | ✅ null 유지 | PCA 방식에서는 쓰지 않는다. **값을 넣으면 그 공구 좌표를 내지 않는다** | — |
 | `cameras.yaml robot_view.depth_scale_m` | ⚠️ | 0.001. cobot_camera 실행 로그 값과 같은지 확인 | — |
 
@@ -125,7 +125,7 @@
 | `board.yaml hooks.*.view_pose`, `hang_view_pose`, `default_grasp_posx` / `poses.yaml board_H01~06`, `hang_H01~06` | 없음. 후크·공구 좌표는 비전(side_view), 걸기 촬영 자세는 `robot.yaml hang_view` 로 계산 |
 | `board.yaml hooks.*.approach_dir`, `lift_mm` | `robot.yaml board.approach_mm`, `lift_mm` (한 세트) |
 | `board.yaml hooks.*.rois.<카메라>` | `cameras.yaml <카메라>.hook_rois` |
-| `cameras.yaml side_view.board_homography`, `board_x_mm`, `calib/side_view_board.yaml` | 없음. 후크 위치는 `board.yaml` 고정값 |
+| `cameras.yaml side_view.board_homography`, `board_x_mm`, `calib/side_view_board.yaml` | 보정 파일은 참고용. 실행 시 후크 위치는 `board.yaml` 고정값 |
 | `board.yaml tray_areas_mm` | `poses.yaml tray` ± `cameras.yaml tray_half_mm` 로 계산 |
 | `board.yaml holder`, `tools.yaml loop_to_grasp_mm`, `robot.yaml vel_slow` | 없음 (아무 코드도 읽지 않았음) |
 | `tools.yaml grip_command_mm`, `grip_width_mm`, `grip_force_n` | `robot.yaml grip.<공구>.command_mm`, `width_mm`, `force_n` (+ `open_mm`) |
