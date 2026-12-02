@@ -70,11 +70,11 @@
 ### 채울 값
 | 값 | 상태 | 무엇 | 비어 있으면 |
 |---|---|---|---|
-| `board.yaml hooks.H01~H04` | ⬜ | 후크 4곳 고정 위치 `[x, y, z]` (base, mm) | 그 후크로 꺼내기·걸기 안 함 (시작 점검 WARN) |
-| `cameras.yaml side_view.hook_rois.H01~H04` | ⬜ | 후크별 픽셀 영역 `[x0, y0, x1, y1]` (아래 설명) | 후크 확인 안 됨 (**시작 점검 FAIL**) |
-| `cameras.yaml top_view.homography` | ⬜ | `calib/top_view_homography.yaml` 파일 만들기 (예시 있음) | 작업대 공구 좌표 없음 (**시작 점검 FAIL**) |
-| `cameras.yaml top_view.table_z_mm` | ⬜ | 작업대 윗면의 **base z (mm)**. TCP(Z 208.4 설정)를 작업대 윗면에 대고 펜던트의 z 를 읽는다. top_view 좌표의 z 는 이 값 (잡는 높이는 로봇이 정함) | 〃 |
-| `cameras.yaml tray_half_mm` | ⚠️ | 트레이 칸 = `poses.yaml tray` x, y ± 150 mm (전체 300 × 300 mm) | 공구 찾기 안 함 |
+| `board.yaml hooks.H01~H04` | ✅ 실측 | 후크 4곳 고정 위치 `[x, y, z]` (base, mm). TCP 를 걸쇠에 대고 읽은 값 | 그 후크로 꺼내기·걸기 안 함 (시작 점검 WARN) |
+| `cameras.yaml side_view.hook_rois.H01~H04` | ⚠️ 입력, 현장 확인 | 후크별 픽셀 영역 `[x0, y0, x1, y1]` (아래 설명). 실제 화면에서 각 후크·걸린 공구가 자기 영역 안에 있는지 확인 | 후크 확인 안 됨 (**시작 점검 FAIL**, 하나라도 빠지면 FAIL) |
+| `cameras.yaml top_view.homography` | ⚠️ 입력, 현장 확인 | `calib/top_view_homography.yaml` (기준점 1개 + 25 mm 격자 가정의 임시값). 작업대 여러 곳에서 실측 좌표와 비교 | 작업대 공구 좌표 없음 (**시작 점검 FAIL**) |
+| `cameras.yaml top_view.table_z_mm` | ✅ 27.2 실측 | 작업대 윗면의 **base z (mm)**. TCP(Z 208.4 설정)를 작업대 윗면에 대고 펜던트의 z 를 읽는다. top_view 좌표의 z 는 이 값 (잡는 높이는 로봇이 정함) | 〃 |
+| `cameras.yaml tray_half_mm` | ✅ 150 | 트레이 칸 = `poses.yaml tray` x, y ± 150 mm (전체 300 × 300 mm) | 칸이 하나도 없으면 시작 점검 FAIL |
 | `cameras.yaml tools.<공구>.grasp_offset_mm` | ✅ null 유지 | PCA 방식에서는 쓰지 않는다. **값을 넣으면 그 공구 좌표를 내지 않는다** | — |
 | `cameras.yaml robot_view.depth_scale_m` | ⚠️ | 0.001. cobot_camera 실행 로그 값과 같은지 확인 | — |
 

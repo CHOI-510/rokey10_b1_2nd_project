@@ -70,6 +70,11 @@ class Preflight:
             problems.append(f'{part} 자체 점검 실패 (이유 없음: 그 노드 로그 확인)')
         return problems
 
+    def _missing_rois(self, view):
+        """board.yaml 후크 중 cameras.yaml <view>.hook_rois 가 비어 있는 것 (관제 쪽 설정으로 이름을 알려 준다)"""
+        rois = (self.cfg.cameras.get(view) or {}).get('hook_rois') or {}
+        return [h for h in self.cfg.hooks if not rois.get(h)]
+
     def run(self):
         robot = self.robot()
         items = [robot, *self.vision(), self.voice(), self.config()]
@@ -133,8 +138,10 @@ class Preflight:
                     problems.append('걸기 모델이 올라오지 않음 (hang_model)')
                 if process != 'hang_check' and not res.model_ready:
                     problems.append('공구 모델이 올라오지 않음 (tool_model)')
-                if process == 'board_check' and v.hook_rois == 0:
-                    problems.append(f'cameras.yaml {view}.hook_rois 가 없음')
+                if process == 'board_check' and v.hook_rois < len(self.cfg.hooks):
+                    missing = self._missing_rois(view)
+                    problems.append(f'cameras.yaml {view}.hook_rois {v.hook_rois}/{len(self.cfg.hooks)}개'
+                                    + (f' (빠진 후크: {", ".join(missing)})' if missing else ''))
                 if process != 'board_check' and not v.calibrated:
                     problems.append(f'{view} 좌표 보정값 없음')
                 if process != 'board_check' and not v.depth_ok:

@@ -717,9 +717,9 @@ from work_control.preflight import used_poses  # noqa: E402
 
 
 def _checks(node, side=True, judge_problems=(), robot_problems=(), heard='C1', motion='STOPPED', grip='EMPTY',
-            safety='NORMAL', origin='FAKE', robot_crash=False):
+            safety='NORMAL', origin='FAKE', robot_crash=False, rois=4):
     """preflight 가 부르는 순서: 로봇 점검 -> 비전 점검 -> 조립 판단 점검."""
-    views = [ViewCheck(view_id=v, frame_ok=side or v != 'side_view', depth_ok=True, calibrated=True, hook_rois=6)
+    views = [ViewCheck(view_id=v, frame_ok=side or v != 'side_view', depth_ok=True, calibrated=True, hook_rois=rois)
              for v in ('robot_view', 'side_view', 'top_view')]
     node.io.responses = [
         SelfCheck.Response(success=not robot_problems and not robot_crash, origin=origin, problems=list(robot_problems)),
@@ -756,7 +756,8 @@ def test_startup_check_passes_to_ready(node):
     (dict(robot_problems=['로봇 상태를 읽을 수 없음']), 'robot'),
     (dict(robot_crash=True), '로봇 자체 점검 실패'),                     # 점검 코드 예외: success=False, problems=[]
     (dict(origin='REAL', safety='UNKNOWN'), '안전 상태를 읽지 못함'),
-    (dict(origin='REAL', safety=''), '안전 상태를 읽지 못함')])
+    (dict(origin='REAL', safety=''), '안전 상태를 읽지 못함'),
+    (dict(rois=1), 'hook_rois 1/4개')])                              # 후크 하나만 영역이 있어도 FAIL
 def test_startup_check_failure_stays_stopped_until_fixed(node, checks, failing):
     _start(node, **checks)
     assert node.state().value == 'STOPPED' and node.blocked_by_preflight and failing in node.hold_reason

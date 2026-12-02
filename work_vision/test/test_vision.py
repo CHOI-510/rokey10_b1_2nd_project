@@ -344,6 +344,7 @@ def test_check_reports_each_camera_without_detecting(vision):
         if view == 'side_view' or (depth and view == 'robot_view'):
             raise FrameError(ErrorCode.NO_FRAME if view == 'side_view' else ErrorCode.NO_DEPTH, '영상 없음')
     vision.hub = NS(wait=wait)
+    vision.cfg.tray_areas = lambda: [{'id': 'tray', 'x': [100, 200], 'y': [100, 200]}]
     del vision.geometry['top_view']
     r = vision.check(CheckVision.Request(view_ids=['robot_view', 'side_view', 'top_view', 'nope']),
                      CheckVision.Response())
@@ -353,3 +354,5 @@ def test_check_reports_each_camera_without_detecting(vision):
     assert not v['side_view'].frame_ok and v['side_view'].depth_ok and v['side_view'].hook_rois == 1
     assert v['top_view'].frame_ok and not v['top_view'].calibrated
     assert not v['nope'].frame_ok and 'cameras.yaml' in v['nope'].detail
+    vision.cfg.tray_areas = lambda: []                               # 놓을 칸 자세가 비면 트레이 영역 없음
+    assert not vision.check(CheckVision.Request(view_ids=['top_view']), CheckVision.Response()).tray_areas_set
