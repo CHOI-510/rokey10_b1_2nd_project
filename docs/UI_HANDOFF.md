@@ -96,7 +96,7 @@ README 에는 "카메라 영상 = 관제 모니터용"으로 되어 있다. B안
 README 는 "`names_ko[0]` 을 보여라"라고 하지만 웹은 tools.yaml 을 못 읽는다.
 
 - **`ToolState.name_ko` (`string`) 추가** — 관제가 tools.yaml `names_ko[0]` 을 넣는다. `queue`·`current_job` 의 `item_id` 는 `tools[]` 에서 찾아 이름을 쓴다.
-- 지금 공구 5종: `screwdriver` 드라이버, `hammer` 망치, `wrench` 몽키, `spanner` 스패너, `cutter` 커터.
+- 지금 공구 4종: `screwdriver` 드라이버, `hammer` 망치, `wrench` 몽키(스패너), `cutter` 커터.
 
 ### 3-F. [관리자 호출] 버튼 — 결정 필요
 `JobCommand` 에 해당 명령이 없다. 둘 중 하나:

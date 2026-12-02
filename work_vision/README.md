@@ -22,7 +22,7 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 ### 1. 검출: `Detector(model_path, conf)` → `.ready`, `.run(bgr) -> [Detection]`
 - 노드가 켜질 때 **한 번만** 만든다. 모델은 GPU 에 계속 올려 두고 요청마다 추론만 한다. 첫 추론은 느리니 생성할 때 한 번 돌려 둔다.
 - `Detection(class_id, confidence, mask)` — `mask` 는 **입력 사진과 같은 크기(480×640)의 bool 배열.**
-- `class_id` 는 **`tools.yaml` 키**(`screwdriver`, `hammer`, `wrench`, `spanner`, `cutter`)와 같아야 한다. 공구 모델에 고리 클래스는 없다.
+- `class_id` 는 **`tools.yaml` 키**(`screwdriver`, `hammer`, `wrench`, `cutter`. 모델 클래스 `Screwdriver` 등은 detector 가 소문자로 바꾼다)와 같아야 한다. 공구 모델에 고리 클래스는 없다.
   모델 클래스 이름이 다르면 `class_map` 으로 바꾼다. 모르는 클래스는 노드가 버린다.
 - 서비스가 동시에 올 수 있으니 추론은 lock 으로 하나씩 (template 참고).
 - 공용 노트북 RTX 4060 8GB 에서 돌린다. `yolo26n-seg`/`s-seg` 급이면 충분하다 (`pip install -U ultralytics`).

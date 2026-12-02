@@ -92,7 +92,7 @@ class FakeWorld(WorkNode):
             self._remove_from_hooks('cutter')
             self.table['cutter'] = (350.0, 120.0)
         if self.scenario == 'trays_full':
-            for slot, tool in zip(self.tray, ('cutter', 'spanner')):
+            for slot, tool in zip(self.tray, ('cutter', 'wrench')):
                 self._remove_from_hooks(tool)
                 self.table.pop(tool, None)
                 self.tray[slot] = tool

@@ -53,7 +53,7 @@ def test_initial_world_puts_one_tool_per_hook():
     for i, tool in enumerate(w.cfg.tools):
         if i < len(hooks):
             hooks[w.cfg.hooks[i]] = tool
-    assert all(hooks.values()) and len(w.cfg.hooks) < len(w.cfg.tools)       # 남는 공구는 작업대
+    assert all(hooks.values()) and len(w.cfg.hooks) <= len(w.cfg.tools)      # 후크보다 많은 공구는 작업대
 
 
 @pytest.mark.parametrize('scenario, step, expected', [
@@ -77,11 +77,11 @@ def test_check_scenarios(world):
 
 
 def test_tray_slots_are_reported_and_cleared_by_worker(world):
-    world.tray['tray'] = 'spanner'
+    world.tray['tray'] = 'wrench'
     r = ask(world.locate, LocateTools, view_id='top_view', class_filter=['cutter'])
     assert list(r.tray_occupied) == ['tray']                    # 공구 하나만 찾을 때는 그대로
     r = ask(world.locate, LocateTools, view_id='top_view')      # 전체 스캔 = 작업자가 다 쓴 공구를 내려놓음
-    assert list(r.tray_occupied) == [] and 'spanner' in [t.class_id for t in r.targets]
+    assert list(r.tray_occupied) == [] and 'wrench' in [t.class_id for t in r.targets]
 
 
 def test_person_fixes_camera_at_runtime(world):

@@ -15,14 +15,16 @@ control_timeout_s: 1.0        # 동작 중 관제 신호(0.1초마다)가 이만
 # 목표점·자세 허용 범위 (base, mm). 없으면 움직이지 않음. 경로는 검사하지 않음
 # 셀 실측: 판 앞면 x 818, 테이블 y +-321, 작업자 구역 y < -321
 workspace_mm: {x: [150, 805], y: [-300, 300], z: [20, 650]}
-# 공구별 그리퍼 값 (실측). 셋 중 하나라도 없으면 그 공구는 집지 않음
-#   command_mm: 그리퍼에 보내는 폭 (보통 공구보다 좁게) / width_mm: 잡았을 때 실제로 재지는 폭 (파지 확인) / force_n: 힘
+# 공구별 그리퍼 값. 하나라도 없으면 그 공구는 집지 않음
+#   width_mm  : 잡는 부분 폭 (실측). 잡은 뒤 재지는 폭이 이 값 +- grip_ok_tolerance_mm 면 파지 성공
+#   open_mm   : 다가가기 전에 벌리는 폭 = width_mm + 20
+#   command_mm: 잡을 때 보내는 폭. 공구보다 좁게 보내야 force_n 으로 조인다 (= width_mm - 10, 조정 가능)
+#   force_n   : 잡는 힘
 grip:
-  screwdriver: {command_mm: null, width_mm: null, force_n: 20}
-  hammer:      {command_mm: null, width_mm: null, force_n: 30}
-  wrench:      {command_mm: null, width_mm: null, force_n: 25}
-  spanner:     {command_mm: null, width_mm: null, force_n: 25}
-  cutter:      {command_mm: null, width_mm: null, force_n: 20}
+  screwdriver: {width_mm: 24.0, open_mm: 44.0, command_mm: 14.0, force_n: 20}
+  hammer:      {width_mm: 12.5, open_mm: 32.5, command_mm: 2.5,  force_n: 20}
+  wrench:      {width_mm: 26.0, open_mm: 46.0, command_mm: 16.0, force_n: 20}
+  cutter:      {width_mm: 29.0, open_mm: 49.0, command_mm: 19.0, force_n: 20}
 # 타공판에서 꺼내기 (HOOK -> TRAY). 비전이 준 공구 seg 중앙(판 앞면 x) 기준
 board:
   approach_mm: 100            # 공구 앞 이만큼(-x) 떨어진 곳으로 먼저 가서 들어간다

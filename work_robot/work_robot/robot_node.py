@@ -31,7 +31,7 @@ from work_interfaces.srv import RecoverRobot, SelfCheck
 from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 곳
 from .motion import MotionError
 
-GRIP_KEYS = ('command_mm', 'width_mm', 'force_n')      # robot.yaml grip.<공구>
+GRIP_KEYS = ('command_mm', 'width_mm', 'force_n', 'open_mm')      # robot.yaml grip.<공구>
 STOP_WAIT_S = 5.0
 STOP_RETRY_S = 0.5
 RECOVER_WAIT_S = 3.0                           # 서보를 켠 뒤 NORMAL 이 될 때까지 기다리는 시간
@@ -126,7 +126,7 @@ class RobotNode(WorkNode):
         except Exception as e:
             problems.append(f'DsrMotion.self_check 오류: {e!r}')
         missing = sorted(t for t in self.cfg.tools
-                         if not all(self.cfg.grip(t).get(k) for k in GRIP_KEYS))
+                         if not all(self.cfg.grip(t).get(k) is not None for k in GRIP_KEYS))
         if missing:
             warnings.append(f'robot.yaml grip 값이 없어 집을 수 없는 공구: {", ".join(missing)}')
         thin = sorted(t for t, c in self.cfg.tools.items() if c.get('thickness_mm') is None)
@@ -366,9 +366,10 @@ class RobotNode(WorkNode):
                 raise MotionError('CHECK', f'{goal.tool_id} {goal.pick_from}->{goal.place_to}',
                                   ErrorCode.INVALID_REQUEST)
             grip = self.cfg.grip(goal.tool_id)
-            command, width, force = self._numbers(
-                f'robot.yaml grip.{goal.tool_id} 의 command_mm, width_mm, force_n', [grip.get(k) for k in GRIP_KEYS], 3)
-            if not 0 <= command <= self.max_width or not 0 < width <= self.max_width or force <= 0:
+            command, width, force, opened = self._numbers(
+                f'robot.yaml grip.{goal.tool_id} 의 {", ".join(GRIP_KEYS)}', [grip.get(k) for k in GRIP_KEYS], 4)
+            if (not 0 <= command <= self.max_width or not 0 < width <= self.max_width or force <= 0
+                    or not width < opened <= self.max_width):
                 raise MotionError('CHECK', f'{goal.tool_id} 그리퍼 값이 범위를 벗어남', ErrorCode.INVALID_REQUEST)
             if goal.pick_from in ('TABLE', 'HOOK') and target is None:
                 raise MotionError('CHECK', f'{goal.pick_from} 집기에는 target 필요', ErrorCode.INVALID_REQUEST)

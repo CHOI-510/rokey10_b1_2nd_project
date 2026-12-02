@@ -8,6 +8,7 @@
   세 번째 값은 장비에서 상태를 읽은 순간의 time.monotonic(). 저장해 둔 값을 주면 저장할 때의 시각을 준다
 - 실패는 MotionError(단계, 설명, 에러코드) 로 알린다
 - tool 은 tools.yaml 의 공구 항목(dict, thickness_mm 포함) + 'id' + 'grip'(robot.yaml grip.<공구>)
+- approach_board·approach_table 은 다가가기 전에 그리퍼를 tool['grip']['open_mm'] 로 벌린다 (공구 폭 + 20)
 - 후크 앞 자세는 티칭하지 않는다. 꺼낼 때는 비전이 side_view 로 잰 공구 중앙(target.point_mm, x = 판 앞면),
   걸 때는 robot_node 가 후크 자리 + robot.yaml hang_view 로 계산한 자세를 받는다. 걸 때 고리 위치는 LocateHang 의 ring_mm
 - safety() 는 5Hz 로 불린다 (state() 처럼 막히지 않게). 펜던트 비상정지를 관제가 알아차리는 유일한 길이다"""

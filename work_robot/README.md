@@ -66,7 +66,7 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 | 파일 | 항목 | 내용 |
 |---|---|---|
 | `poses.yaml` | `home`, `view_table`, `view_assembly`, `tray` | 티칭값 (후크 앞 자세는 티칭하지 않는다). `home` 은 top_view·side_view 시야 밖. **`view_assembly` 는 조립 내내 머무는 자세**다 (공구를 건네고 나면 다시 돌아온다). 조립 구역이 다 보이고 작업자 손·동선과 겹치지 않게 잡는다. 바꾸면 조립 판단 정답 사진도 다시 찍어야 한다 (조립 담당에게 알린다) |
-| `robot.yaml` | `grip.<공구>.command_mm`, `width_mm`, `force_n` | 보낼 폭(공구보다 좁게), 잡았을 때 실측 폭, 힘. **null 이면 그 공구는 집지 않는다** |
+| `robot.yaml` | `grip.<공구>.width_mm`, `open_mm`, `command_mm`, `force_n` | 공구 폭(실측), 다가가기 전 벌리는 폭(폭 + 20), 보낼 폭(공구보다 좁게), 힘. **null 이면 그 공구는 집지 않는다** |
 | `robot.yaml` | `board.approach_mm`, `board.lift_mm`, `hang_view.offset_mm`, `hang_view.abc_deg` | 타공판에서 꺼낼 때 앞에서 떨어진 거리·들어 올릴 높이, 걸기 촬영 자세(후크 자리 기준) |
 | `tools.yaml` | `thickness_mm` | 공구 두께 (비전과 같이 씀). 없으면 타공판에서 꺼내지 않는다 |
 | `robot.yaml` | `workspace_mm`, `vel`/`acc`, `gripper.host` | 작업영역 (**없으면 움직이지 않음**), 속도, RG2 주소 (**실제 IP 는 커밋하지 않는다**) |

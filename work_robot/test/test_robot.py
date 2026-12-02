@@ -199,7 +199,8 @@ def test_pose_must_be_six_numbers(node, pose):
 
 @pytest.mark.parametrize('values', [
     {'command_mm': None}, {'width_mm': None}, {'width_mm': float('nan')},
-    {'command_mm': 500}, {'command_mm': -1}, {'force_n': 0}])
+    {'command_mm': 500}, {'command_mm': -1}, {'force_n': 0},
+    {'open_mm': None}, {'open_mm': 20.0}, {'open_mm': 200.0}])                # 공구보다 좁게 / 그리퍼보다 넓게 벌림
 def test_bad_gripper_config_never_moves(node, values):
     node.cfg.load('robot')['grip']['hammer'].update(values)
     assert not node.do_pick_place(pick()).success and node.motion.calls == []
@@ -211,7 +212,7 @@ def test_gripper_gets_command_width_not_expected_width(node):
                      grip=lambda *a: sent.append(a), grip_width=lambda: 25.0,
                      **{k: (lambda *a: None) for k in ('approach_board', 'leave_board', 'place_tray',
                                                        'release', 'retreat')})
-    assert node.do_pick_place(pick()).success and sent == [(20.0, 30.0)]
+    assert node.do_pick_place(pick()).success and sent == [(20.0, 20.0)]
 
 
 def test_bad_reached_pose_is_failure(node):
@@ -369,7 +370,10 @@ def test_state_echoes_heard_control_id(node):
 def test_self_check_reports_without_moving(node):
     from work_interfaces.srv import SelfCheck
     r = node.on_check(SelfCheck.Request(), SelfCheck.Response())
-    assert r.success and any('grip 값' in w for w in r.warnings) and node.motion.calls == []
+    assert r.success and not any('grip 값' in w for w in r.warnings) and node.motion.calls == []   # 4종 모두 채움
+    node.cfg.load('robot')['grip']['cutter']['width_mm'] = None
+    r = node.on_check(SelfCheck.Request(), SelfCheck.Response())
+    assert any('grip 값' in w and 'cutter' in w for w in r.warnings)
     assert any('thickness_mm' in w and 'hammer' not in w for w in r.warnings)
     assert not any('hang_view' in w for w in r.warnings)
     node.workspace, node.watch = None, ControlWatch(1.0)

@@ -42,5 +42,4 @@ tools:
   screwdriver: {handle_end: wide,   grasp_offset_mm: null}   # handle_end: PCA 폭 비교 보조 규칙 (wide | narrow)
   hammer:      {handle_end: narrow, grasp_offset_mm: null}   # grasp_offset_mm: 손잡이 끝에서 잡을 거리 (없으면 마스크 길이의 25%)
   wrench:      {handle_end: narrow, grasp_offset_mm: null}
-  spanner:     {handle_end: narrow, grasp_offset_mm: null}
   cutter:      {handle_end: wide,   grasp_offset_mm: null}
