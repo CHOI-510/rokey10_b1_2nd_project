@@ -194,40 +194,9 @@ class VisionNode(WorkNode):
         return failed, calib and bool(failed)
 
     def locate_hang(self, req, res):
-        """고리(ring)·걸쇠(pin) 중심을 같은 프레임에서 base 좌표로. 로봇이 둘의 차이로 걸기 자세를 보정한다.
-        고르는 규칙: ring = 신뢰도 최고, pin = 화면 가운데에 가장 가까운 것 (촬영 자세가 그 후크를 보게 robot.yaml hang_view 를 맞춤)."""
-        view = req.view_id
-        if req.hook_id not in self.cfg.hooks:
-            return self._fail(res, ErrorCode.INVALID_REQUEST, f'unknown hook {req.hook_id}')
-        if view not in self.cfg.cameras or not self.cfg.is_wrist(view):
-            return self._fail(res, ErrorCode.VIEW_NOT_SUPPORTED, f'{view} (손목 카메라만)')
-        if view not in self.geometry:
-            return self._fail(res, ErrorCode.NO_CALIBRATION, f'{view} 좌표 보정값')
-        if not self.hang_det.ready:
-            return self._fail(res, ErrorCode.NOT_IMPLEMENTED, 'hang_model not loaded')
-        try:
-            frame = self._frame(view, depth=True)
-        except FrameError as e:
-            return self._fail(res, e.code, e.reason)
-        frame.capture_posx = list(req.capture_posx)
-        dets = [d for d in self.hang_det.run(frame.color) if d.mask.sum() > 20]   # ignore_roi 는 쓰지 않음 (공구를 쥔 화면)
-        rings = [d for d in dets if d.class_id == RING_CLASS]
-        pins = [d for d in dets if d.class_id == PIN_CLASS]
-        if not rings or not pins:
-            return self._fail(res, ErrorCode.HANG_NOT_SEEN, f'ring {len(rings)}개, pin {len(pins)}개')
-        h, w = frame.color.shape[:2]
-        ring = max(rings, key=lambda d: d.confidence)
-        pin = min(pins, key=lambda d: float(np.hypot(*(_centroid(d.mask) - (w / 2, h / 2)))))
-        geo = self.geometry[view]
-        try:
-            res.ring_mm = [float(v) for v in geo.projector(ring, frame, {})(_centroid(ring.mask))]
-            res.pin_mm = [float(v) for v in geo.projector(pin, frame, {})(_centroid(pin.mask))]
-        except ValueError as e:
-            return self._fail(res, ErrorCode.NO_DEPTH, str(e))
-        if not np.all(np.isfinite([*res.ring_mm, *res.pin_mm])):
-            return self._fail(res, ErrorCode.NO_DEPTH, '좌표가 유효하지 않음')
-        res.confidence = float(min(ring.confidence, pin.confidence))
-        return self._ok(res)
+        """Ring opening and pin free end, one synchronized RGB-D frame."""
+        from .hang_service import locate_hang_offset
+        return locate_hang_offset(self, req, res)
 
     def capture_image(self, req, res):
         if req.view_id not in self.cfg.cameras:
