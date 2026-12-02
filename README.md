@@ -26,7 +26,8 @@ Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목
 **지금 상태**
 - fake 모드에서 공구 건네기 → 정리(후크에 다시 걸기) → 3단계 조립 → 자동 정리까지 끝까지 돈다. 건네기 → 걸기는 관제 + fake 통합 테스트(`work_fake/test/test_flow.py`)로 매번 확인한다.
 - 설정: 후크 4곳 위치(`board.yaml`, 실측), side_view 후크 영역, top_view 보정(임시)·작업대 높이, 트레이 범위가 들어 있다. ROI·top_view 보정은 **현장 확인 대기**.
-- 남은 것: 로봇 `DsrMotion`(M0609·RG2 동작, 안전 상태 읽기), `poses.yaml` `home`·`view_assembly` 티칭, 웹 화면을 관제에 연결.
+- 로봇: `DsrMotion`(`work_robot/dsr_motion.py`, M0609·RG2 동작, 안전 상태 읽기, TCP·툴 무게 확인, 큰 이동은 MoveIt 계획 + DSR 실행) **구현 완료, 실물 통합 검증 대기**. 에뮬레이터(`robot_mode:=virtual`)에서 MoveIt 계획·이동 확인.
+- 남은 것: `poses.yaml` `view_assembly` 티칭(지금 `null` → 조립품을 손목 카메라로 찍는 이동은 아직 못 함), `home` 이 top_view·side_view 시야 밖인지 카메라 화면 확인, 걸기 비전 실측(`cameras.yaml hang.validated`), 웹 화면을 관제에 연결.
 - **실제 로봇·카메라·GPT-4o·마이크를 붙인 통합 시험은 아직 하지 않았다.**
 
 ## 빌드

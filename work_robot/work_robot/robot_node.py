@@ -1,4 +1,4 @@
-# STATUS: DONE | 관제 | 통신·실행 순서·안전 검사 (교체하지 않음). 실제 제어는 dsr_motion_template.py
+# STATUS: DONE | 관제 | 통신·실행 순서·안전 검사 (교체하지 않음). 실제 제어는 dsr_motion.py (DsrMotion)
 """로봇 노드 (real). 로봇을 독점하고 한 번에 goal 하나만 실행한다.
   MoveTo(pose_name) -> reached_posx (손목 카메라 촬영 자세로 쓰임)
   PickPlace(tool, pick_from=HOOK|TABLE|HAND, place_to=TRAY|HANG_VIEW|HOOK, target, ring/pin) -> 집어서 놓기
