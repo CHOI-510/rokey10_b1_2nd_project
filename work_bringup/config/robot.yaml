@@ -78,8 +78,8 @@ table:
   lift_mm: 100
   yaw_offset_deg: -90         # 툴 +X = yaw_deg + 이 값 -> 손잡이→머리 = 툴 -Y (카메라 반대쪽). 손가락이 툴 X 로 벌어지는 우리 RG2 기준
 # MoveIt (DsrMotion 만 읽음). 큰 이동은 move_group 으로 충돌 없는 경로를 계획하고 DSR movej/movesj 로 실행한다
-#   move_group 이 /dsr01 에 떠 있어야 한다. 팀 launch 에 추가 요청함 (관제 담당). 그 전에는 따로:
-#   ros2 launch core_bringup pegboard_moveit.launch.py mode:=real host:=<로봇 IP>  (core_project, 같은 설정)
+#   move_group 은 /dsr01 에 뜬다: system.launch.py robot:=true 면 같이 (moveit:=auto), 따로는 ros2 launch work_bringup moveit.launch.py
+#   계획 모델 = m0609_gz (rg2 · 손목 카메라), 관절 한계 = config/moveit/joint_limits.yaml (dsr_motion.py JOINT_LIMIT_DEG 와 같게)
 moveit:
   enabled: true
   required: true              # true: move_group 이 없으면 큰 이동을 하지 않고 실패 (false: 예전처럼 충돌 검사 없는 movej)
@@ -89,7 +89,7 @@ moveit:
   attempts: 3
   ik_candidates: 3            # 관절해를 덜 도는 것부터 몇 개까지 계획해 볼지
   held_tool_box_mm: [40, 250, 40]   # 쥔 공구 상자 (tool0 기준 x · y · z 크기, y = 공구 길이) - 가정값
-  held_tool_offset_mm: [0, 0, 0]
+  held_tool_offset_mm: [0, 0, 0]    # 상자 중심 = tool0 (tcp_z_mm + x, y, z). tool0 +x = 플랜지 정면, z = 손가락 벌림
   scene:                      # 충돌 장면 상자 (base, mm). 셀 실측 (core_project pegboard.yaml)
     desk_z_mm: 7.2
     desk_x_mm: [-400, 818]

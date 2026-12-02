@@ -251,7 +251,7 @@ class DsrMotion(Motion):
                                              m['planning_time'], m['attempts'])
                 if not self.planner.ready(timeout=10.0):
                     self._warn('MoveIt(move_group) 이 아직 없음 -> 큰 이동 전에 다시 확인 '
-                               '(팀 launch 추가 전에는 core_bringup pegboard_moveit.launch.py 로 따로 띄움)')
+                               '(system.launch.py robot:=true 면 같이 뜸, 따로는 ros2 launch work_bringup moveit.launch.py)')
             self.ready = True
             self._info('DsrMotion 준비 완료')
         except Exception as e:                       # noqa: BLE001
@@ -384,7 +384,9 @@ class DsrMotion(Motion):
         elif c['robot_state'] is None:
             problems.append(f'두산 상태를 읽지 못함 ({c["error"]})')
         if self.rg is None or not self.rg.connected:
-            problems.append(f'RG2 연결 안 됨 ({self.rc["gripper"].get("host")})')
+            problems.append(f'RG2 연결 안 됨 ({self.rc["gripper"].get("host")}) - Compute Box 는 동시 접속 1개: '
+                            'OnRobot 드라이버가 떠 있으면 pkill -f OnRobotRGControllerServer 후 로봇 노드를 다시 켬 '
+                            '(RG2 는 시작할 때 한 번만 연결), 아니면 그리퍼 전원 · 랜선 확인')
         elif c['raw'] is None:
             problems.append('RG2 상태를 읽지 못함')
         elif c['grip'] and not self._empty(c['raw']):
@@ -478,7 +480,9 @@ class DsrMotion(Motion):
         m = self.p['moveit']
         off = [float(v) for v in m['held_tool_offset_mm']]
         try:
-            p.attach_tool(m['held_tool_box_mm'], [off[0], off[1], float(self.p['robot']['tcp_z_mm']) + off[2]])
+            # tool0 은 두산 원본대로 link_6 에서 rpy(pi, -pi/2, 0): +x = 플랜지 정면(TCP 쪽), y = 공구 길이 축, z = 손가락 벌림.
+            # 그래서 TCP 까지 거리(tcp_z_mm)는 tool0 의 x 다 (z 에 두면 상자가 손목 옆 약 20 cm 에 붙음)
+            p.attach_tool(m['held_tool_box_mm'], [float(self.p['robot']['tcp_z_mm']) + off[0], off[1], off[2]])
         except MotionError as e:
             self._warn(f'{e.message} (쥔 공구 없이 계획함)')
 

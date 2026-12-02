@@ -120,6 +120,7 @@ class FakePlanner:
 
     def attach_tool(self, size, center):
         self.held.append('attach')
+        self.held_center = list(center)
 
     def detach_tool(self, quiet=False):
         self.held.append('detach')
@@ -267,6 +268,8 @@ def test_held_tool_is_attached_while_holding():
     m.grip(14.0, 20)
     m._planner()
     assert 'attach' in p.held
+    tcp = float(m.p['robot']['tcp_z_mm'])
+    assert p.held_center == [tcp, 0.0, 0.0]        # tool0 +x = 플랜지 정면 (z 면 손목 옆에 붙음)
     m.release()
     assert p.held[-1] == 'detach'
 
