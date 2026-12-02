@@ -34,6 +34,7 @@ JOINT_LIMIT_DEG = (360.0, 360.0, 150.0, 360.0, 360.0, 360.0)   # M0609 (J3 +-150
 # robot.yaml 에 없을 때 쓰는 값 (DsrMotion 만 읽는 키). 출처: core_project pegboard_core.DEFAULTS / pegboard.yaml 실측
 DEFAULTS = {
     'robot': {'tcp_name': 'Pegboard_RG2_v1', 'tcp_z_mm': 208.4, 'tool_weight_name': 'Tool Weight',
+              'tool_weight_kg': 1.53, 'tool_cog_mm': [13.52, 79.74, 0.12], 'tool_inertia': [0.0] * 6,
               'vel': 60, 'acc': 60, 'vel_fast': [100, 60], 'acc_fast': [200, 120],
               'vel_slow': [60, 60], 'acc_slow': [90, 90], 'reach_tol_mm': 3.0, 'reach_tol_deg': 2.0,
               'singularity': 'var_vel'},
@@ -270,7 +271,7 @@ class DsrMotion(Motion):
         return DSR_ROBOT2
 
     def _setup_tool(self):
-        """core_project setup_tool 과 같은 순서: 힘 제어 해제 -> (수동 모드) 툴 무게 · TCP -> 자동 모드."""
+        """연결할 때 한 번: 힘 제어 해제 -> TCP · 툴 무게 등록 · 적용 (수동 모드) -> 특이점 처리."""
         dr, r = self.dr, self.p['robot']
         with self._dr_lock:
             for fn in (dr.release_force, dr.release_compliance_ctrl):
@@ -278,24 +279,76 @@ class DsrMotion(Motion):
                     fn()
                 except Exception:                    # noqa: BLE001
                     pass
-            dr.set_robot_mode(dr.ROBOT_MODE_MANUAL)
-            time.sleep(0.5)
-            dr.set_tool(r['tool_weight_name'])
-            time.sleep(0.3)
-            dr.add_tcp(r['tcp_name'], [0, 0, float(r['tcp_z_mm']), 0, 0, 0])   # 이미 있으면 실패해도 됨
-            time.sleep(0.5)
-            ok = dr.set_tcp(r['tcp_name'])
-            time.sleep(0.5)
-            dr.set_robot_mode(dr.ROBOT_MODE_AUTONOMOUS)
-            time.sleep(0.5)
+            self._apply_tool()
             # 특이점 처리: 직선 이동이 특이점 근처를 지날 때 관절 속도가 한계를 넘어 보호 정지하지 않게 속도를 줄인다
             # (가상 2026-12-02: 판 방향 자세 사이 movel 에서 J6 8485 deg/s > 225 -> SAFE_OFF)
             mode = {'avoid': 0, 'task_stop': 1, 'var_vel': 2}.get(str(r.get('singularity', 'var_vel')))
             if mode is not None:
                 dr.set_singularity_handling(mode)
-            if ok != 0:
-                raise RuntimeError(f"set_tcp('{r['tcp_name']}') 실패")
-            self._info(f'TCP {dr.get_tcp()} / 툴 무게 {dr.get_tool()}')
+            tcp, tool = self._current_tool()
+            if tcp != r['tcp_name']:                 # TCP 없이는 움직이지 않는다 (예전과 같음)
+                raise RuntimeError(f"set_tcp('{r['tcp_name']}') 실패: 현재 {tcp}")
+            if tool != r['tool_weight_name']:        # 툴은 goal 마다 다시 확인 (ensure_tool 이 거절)
+                self._warn(f"set_tool('{r['tool_weight_name']}') 이 반영되지 않음: 현재 {tool}")
+            self._info(f'TCP {tcp} / 툴 무게 {tool}')
+
+    def _current_tool(self):
+        dr = self.dr
+        return str(dr.get_tcp()).strip(), str(dr.get_tool()).strip()
+
+    def _apply_tool(self):
+        """수동 모드에서 툴 무게 · TCP 를 등록(이미 있으면 실패해도 됨)하고 적용한 뒤 자동 모드로 돌아간다.
+        자동 모드에서는 적용이 반영되지 않는 일이 있어(가상, 1차 2026-11-14) 항상 수동 모드에서 한다.
+        중간에 실패해도 자동 모드 복귀는 한다."""
+        dr, r = self.dr, self.p['robot']
+        dr.set_robot_mode(dr.ROBOT_MODE_MANUAL)
+        time.sleep(0.5)
+        try:
+            try:        # 에뮬레이터 · 새 컨트롤러에는 'Tool Weight' 가 없다 (OnLogAlarm 1022)
+                dr.add_tool(r['tool_weight_name'], float(r['tool_weight_kg']),
+                            [float(v) for v in r['tool_cog_mm']], [float(v) for v in r['tool_inertia']])
+            except Exception:                        # noqa: BLE001  이미 있으면 실패 -> 그대로 적용
+                pass
+            time.sleep(0.3)
+            dr.set_tool(r['tool_weight_name'])
+            time.sleep(0.3)
+            try:
+                dr.add_tcp(r['tcp_name'], [0, 0, float(r['tcp_z_mm']), 0, 0, 0])
+            except Exception:                        # noqa: BLE001
+                pass
+            time.sleep(0.5)
+            dr.set_tcp(r['tcp_name'])
+            time.sleep(0.5)
+        finally:
+            dr.set_robot_mode(dr.ROBOT_MODE_AUTONOMOUS)
+            time.sleep(0.5)
+
+    def ensure_tool(self):
+        """goal 마다 움직이기 전에 (robot_node). 1차 box_comm/robot.py 와 같은 순서:
+        이름 두 개 조회 -> 같으면 끝 -> 다르면 수동 모드에서 등록 · 적용 -> 다시 조회 -> 그래도 다르면 실패.
+        TCP 가 풀리면 플랜지 기준으로 움직여 208 mm 아래로 박고, 비전 손목 좌표(핸드-아이)도 TCP 기준이라 같이 틀어진다."""
+        if not self.ready:
+            return ''                                # 연결 전: 동작 함수가 '연결 안 됨' 으로 실패한다
+        r = self.p['robot']
+        want = (r['tcp_name'], r['tool_weight_name'])
+        with self._dr_lock:
+            try:
+                before = self._current_tool()
+            except Exception as e:                   # noqa: BLE001
+                raise MotionError('SETUP', f'TCP · 툴 이름을 읽지 못함: {e!r}', ErrorCode.ROBOT_SETUP_FAILED) from e
+            if before == want:
+                return ''
+            try:
+                self._apply_tool()
+                after = self._current_tool()
+            except Exception as e:                   # noqa: BLE001
+                raise MotionError('SETUP', f'TCP · 툴 다시 걸기 실패: {e!r}', ErrorCode.ROBOT_SETUP_FAILED) from e
+        if after != want:
+            raise MotionError('SETUP', f'TCP · 툴 적용 실패: 기대 {want[0]} / {want[1]}, 현재 {after[0]} / {after[1]}',
+                              ErrorCode.ROBOT_SETUP_FAILED)
+        note = f'TCP · 툴 다시 걸음: {before[0]} / {before[1]} -> {want[0]} / {want[1]}'
+        self._warn(note)
+        return note
 
     def _call(self, node, client, request, timeout=SERVICE_TIMEOUT_S):
         """node 전용 실행기로 응답을 기다린다. rclpy.spin_until_future_complete(node, ...) 는 전역 실행기를 써서
@@ -393,6 +446,17 @@ class DsrMotion(Motion):
             warnings.append(f'그리퍼가 무언가를 쥐고 있음 (폭 {self._gap(c["raw"]):.1f} mm)')
         if not self.rc.get('board', {}).get('abc_deg'):
             warnings.append('robot.yaml board.abc_deg 없음 -> 타공판에서 꺼내지 못함')
+        if self.ready and self._dr_lock.acquire(timeout=0.5):    # 동작 중이면 건너뜀 (그 goal 시작 때 확인했음)
+            try:
+                tcp, tool = self._current_tool()
+                r = self.p['robot']
+                if (tcp, tool) != (r['tcp_name'], r['tool_weight_name']):
+                    warnings.append(f'TCP · 툴이 다름 ({tcp} / {tool}, 기대 {r["tcp_name"]} / {r["tool_weight_name"]}) '
+                                    '-> 다음 동작 전에 다시 건다')
+            except Exception as e:                   # noqa: BLE001
+                problems.append(f'TCP · 툴 이름을 읽지 못함: {e!r}')
+            finally:
+                self._dr_lock.release()
         m = self.p['moveit']
         if m['enabled'] and self._planner() is None:
             msg = 'MoveIt(move_group) 없음 -> 큰 이동(자세 이동 · 놓기 위 · 걸기 촬영 자세)을 계획할 수 없음'

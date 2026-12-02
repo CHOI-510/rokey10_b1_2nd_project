@@ -39,7 +39,7 @@
 | `calib/robot_view_hand_eye.yaml` | ⚠️ | 통합 후 비전 좌표와 티칭 자세를 2~3곳 비교 | — |
 
 이미 채운 값: `workspace_mm`, `poses.yaml tray`, `grip`(폭·벌림·힘), `board.view_x_mm`(450, 손목 depth 측정 위치), `board.abc_deg`(⚠️ 가정 `[0, 90, 0]`, 판을 향함), `board.approach_mm`(100, 잡으러 들어가는 거리), `board.lift_mm`(30),
-`gripper.host`(192.168.1.1, 툴체인저 Modbus TCP, port 502)
+`gripper.host`(192.168.1.1, 툴체인저 Modbus TCP, port 502), `tcp_name`·`tcp_z_mm`(Pegboard_RG2_v1, 208.4), `tool_weight_name`·`tool_weight_kg`·`tool_cog_mm`(Tool Weight, 1.53 kg, [13.52, 79.74, 0.12] mm, 1차 펜던트 값 · 같은 장착). TCP · 툴은 goal 마다 확인하고 다르면 다시 건다
 
 > **왜 `hang_view` 가 필요한가:** 걸 때 로봇은 공구를 쥔 채 후크 앞으로 가서 손목 카메라로 고리·걸쇠를 본다.
 > side_view 는 후크 **위치**만 주므로, 그 위치에서 **얼마나 떨어져 어느 방향으로 설지**는 로봇이 정해야 한다.
