@@ -11,8 +11,9 @@ robot:
   tcp_name: Pegboard_RG2_v1   # 시작할 때 컨트롤러에 거는 TCP. 핸드-아이·티칭과 같은 TCP 여야 함
   tcp_z_mm: 208.4             # 플랜지 -> RG2 파지 중심 (닫힌 핑거 끝은 이보다 약 22 mm 앞)
   tool_weight_name: Tool Weight   # 컨트롤러에 등록된 툴 무게 이름 (DART 툴 설정)
-  vel_fast: [100, 60]         # 빈 공간 평행이동 (판 앞 잡기 전 자세, 매트 위로 옮기기)
+  vel_fast: [100, 60]         # 빈 공간 평행이동
   acc_fast: [200, 120]
+  singularity: var_vel        # 직선 이동이 특이점 근처를 지날 때 속도를 줄임 (avoid | task_stop | var_vel). 가상에서 판 방향 movel 이 J6 속도 초과로 보호 정지했음
 gripper:
   model: OnRobot RG2
   host: 192.168.1.1           # 툴체인저 Modbus TCP (cobot2 onrobot.py 와 같음)
@@ -76,6 +77,32 @@ table:
   grasp_dz_mm: 25             # 잡는 TCP z = 작업대 윗면(cameras.yaml top_view.table_z_mm, 없으면 point z) + 이 값 (핑거 끝 약 3 mm 위)
   lift_mm: 100
   yaw_offset_deg: -90         # 툴 +X = yaw_deg + 이 값 -> 손잡이→머리 = 툴 -Y (카메라 반대쪽). 손가락이 툴 X 로 벌어지는 우리 RG2 기준
+# MoveIt (DsrMotion 만 읽음). 큰 이동은 move_group 으로 충돌 없는 경로를 계획하고 DSR movej/movesj 로 실행한다
+#   move_group 이 /dsr01 에 떠 있어야 한다. 팀 launch 에 추가 요청함 (관제 담당). 그 전에는 따로:
+#   ros2 launch core_bringup pegboard_moveit.launch.py mode:=real host:=<로봇 IP>  (core_project, 같은 설정)
+moveit:
+  enabled: true
+  required: true              # true: move_group 이 없으면 큰 이동을 하지 않고 실패 (false: 예전처럼 충돌 검사 없는 movej)
+  vel_scale: 0.2              # 계획 속도 비율 (실행 속도는 robot.vel/acc)
+  acc_scale: 0.2
+  planning_time: 5.0
+  attempts: 3
+  ik_candidates: 3            # 관절해를 덜 도는 것부터 몇 개까지 계획해 볼지
+  held_tool_box_mm: [40, 250, 40]   # 쥔 공구 상자 (tool0 기준 x · y · z 크기, y = 공구 길이) - 가정값
+  held_tool_offset_mm: [0, 0, 0]
+  scene:                      # 충돌 장면 상자 (base, mm). 셀 실측 (core_project pegboard.yaml)
+    desk_z_mm: 7.2
+    desk_x_mm: [-400, 818]
+    desk_half_width_mm: 321
+    board_thick_mm: 20
+    board_half_width_mm: 277.5
+    board_center_y_mm: -8.5
+    board_height_mm: 555
+    mat_size_mm: [515, 515]   # 매트 중심 = poses.yaml tray 의 x, y
+    mat_thick_mm: 20
+    operator_zone_y_mm: -321  # 이보다 -y 는 작업자 구역 (계획이 피해 감)
+    operator_zone_depth_mm: 1000
+    operator_zone_height_mm: 2000
 # 후크에 걸기 (DsrMotion 만 읽음, 가정값 - 실물 미검증). d = pin - ring 만큼 옮겨 건다
 hang:
   entry_mm: 60                # 걸쇠 앞 이만큼·lift_mm 위에서 시작해 +x 로 들어간다
