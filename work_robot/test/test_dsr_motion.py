@@ -55,8 +55,19 @@ class FakeDR:
     def get_current_posx(self, ref=None):
         return [list(self.pose), 0]
 
+    q = [0.0] * 6
+
     def get_current_posj(self):
-        return [0.0] * 6
+        return list(self.q)
+
+    def posj(self, q):
+        return list(q)
+
+    def movesj(self, qs, vel=None, acc=None):
+        self.q = list(qs[-1])
+        self.pose = self.fkin(qs[-1], None)
+        self.log.append(('movesj', [round(v, 2) for v in self.pose]))
+        return 0
 
     def ikin(self, pose, sol, ref):              # 관절값 대신 번호표 (fkin 이 자세로 되돌린다)
         self.qs = getattr(self, 'qs', []) + [list(pose)]
@@ -66,6 +77,7 @@ class FakeDR:
         return list(self.qs[int(round(q[0])) - 1])
 
     def movej(self, q, vel=None, acc=None):
+        self.q = list(q)
         self.pose = self.fkin(q, None)
         self.log.append(('movej', [round(v, 2) for v in self.pose]))
         return 0
@@ -87,8 +99,36 @@ class FakeRG:
         return self.raw
 
 
-def motion(pose=VIEW, object_raw=34.3):
-    m = DsrMotion(None, Config(), dr=FakeDR(pose), gripper=FakeRG(object_raw), connect=False)
+class FakePlanner:
+    """MoveIt 대신: plan 은 결과를 미리 정해 둔다 (fail = 실패시킬 계획 횟수, kind = 'ptp' | 'ompl')."""
+
+    def __init__(self, kind='ptp', fail=0, up=True):
+        self.kind, self.fail, self.up, self.calls, self.scene, self.held = kind, fail, up, [], [], []
+
+    def ready(self, timeout=0.0):
+        return self.up
+
+    def plan_joints(self, q, label='move', max_points=12):
+        self.calls.append(label)
+        if self.fail > 0:
+            self.fail -= 1
+            raise MotionError('', f'MoveIt {label}: 계획 실패 (충돌)')
+        return ([[v + 1.0 for v in q], list(q)] if self.kind == 'ompl' else [list(q)]), self.kind
+
+    def set_world(self, boxes):
+        self.scene = [b[0] for b in boxes]
+
+    def attach_tool(self, size, center):
+        self.held.append('attach')
+
+    def detach_tool(self, quiet=False):
+        self.held.append('detach')
+        return True
+
+
+def motion(pose=VIEW, object_raw=34.3, planner=None):
+    m = DsrMotion(None, Config(), dr=FakeDR(pose), gripper=FakeRG(object_raw), connect=False,
+                  planner=planner or FakePlanner())
     m.stops = []
     m.stop = lambda: m.stops.append(1)
     return m
@@ -101,7 +141,7 @@ def moves(m):
 def test_board_pick_and_tray_place():
     m = motion()
     m.approach_board(GraspTarget(point_mm=[769.0, -50.0, 395.0]), TOOL)
-    assert moves(m) == [('movel', [665.0, -50.0, 395.0]), ('movel', [765.0, -50.0, 395.0])]   # approach 100 -> 앞면 - 4
+    assert moves(m) == [('movej', [665.0, -50.0, 395.0]), ('movel', [765.0, -50.0, 395.0])]   # 잡기 전: 관절 공간, 진입: 직선
     m.grip(14.0, 20)
     assert m.grip_width() == pytest.approx(24.0)                     # 원시 34.3 - 10.3
     m.leave_board(None, TOOL)
@@ -115,7 +155,7 @@ def test_board_pick_and_tray_place():
     m.dr.stopped_at = [*TRAY[:2], TRAY[2] + 1.0, *TRAY[3:]]
     m.place_tray(TRAY, TOOL)
     kinds = [k for k, _ in m.dr.log[-4:]]
-    assert kinds == ['movel', 'movej', 'movel', 'amovel'] and m.stops == [1]   # 옮기기 -> 아래로 -> 5 mm 위 -> 프로브
+    assert kinds == ['movej', 'movej', 'movel', 'amovel'] and m.stops == [1]   # 옮기기 -> 아래로 -> 5 mm 위 -> 프로브
     assert m.dr.log[-4][1][2] == 425.0 and m.dr.log[-3][1][2] == pytest.approx(152.67)
     m.release()
     m.retreat()
@@ -184,6 +224,53 @@ def test_table_grasp_puts_head_away_from_camera():
     assert zyz_matrix(0.0, 90.0, 90.0)[:, 1] == pytest.approx([0, 0, 1], abs=1e-9)    # 걸기 자세: 툴 +Y(카메라·고리) = 위
 
 
+def test_large_moves_are_planned_by_moveit():
+    """큰 이동은 MoveIt 계획 뒤 실행: PTP 면 movej, OMPL 이면 movesj. 장면(책상 · 판 · 매트 · 작업자 구역)을 먼저 넣는다."""
+    p = FakePlanner(kind='ompl')
+    m = motion(pose=[541.0, -36.8, 353.5, 2.3, 91.0, 90.2], planner=p)
+    m.move_to([450.0, 65.0, 500.0, 0.0, 90.0, 90.0])
+    assert m.dr.log[-1] == ('movesj', [450.0, 65.0, 500.0, 0.0, 90.0, 90.0]) and p.calls == ['move_to']
+    assert p.scene == ['desk', 'pegboard', 'operator_zone', 'mat']
+
+
+def test_moveit_tries_next_ik_solution_then_refuses():
+    p = FakePlanner(fail=1)                                            # 첫 관절해는 충돌 -> 다음 해로 성공
+    m = motion(planner=p)
+
+    def ikin(pose, sol, ref):                                          # 해 공간마다 다른 관절값
+        m.dr.qs = getattr(m.dr, 'qs', []) + [list(pose)]
+        return [float(len(m.dr.qs)), 0.0, 0.0, 0.0, float(sol) * 10, 0.0]
+    m.dr.ikin = ikin
+    m.move_to([450.0, 0.0, 450.0, 0.0, 90.0, 90.0])
+    assert len(p.calls) == 2 and m.dr.log[-1][0] == 'movej'
+    p.fail = 99
+    with pytest.raises(MotionError) as e:
+        m.move_to([500.0, 0.0, 450.0, 0.0, 90.0, 90.0])
+    assert 'MoveIt' in e.value.message and m.dr.log[-1][1][0] == 450.0          # 움직이지 않음
+
+
+def test_no_moveit_never_moves_when_required():
+    m = motion(planner=FakePlanner(up=False))
+    with pytest.raises(MotionError) as e:
+        m.move_to([450.0, 0.0, 450.0, 0.0, 90.0, 90.0])
+    assert 'MoveIt' in e.value.message and m.dr.log == []
+    assert any('MoveIt' in p for p in m.self_check()[0])
+    m.p['moveit']['required'] = False                                   # 허용하면 예전처럼 movej
+    m.move_to([450.0, 0.0, 450.0, 0.0, 90.0, 90.0])
+    assert m.dr.log[-1][0] == 'movej'
+
+
+def test_held_tool_is_attached_while_holding():
+    p = FakePlanner()
+    m = motion(planner=p)
+    m.approach_board(GraspTarget(point_mm=[769.0, -50.0, 395.0]), TOOL)
+    m.grip(14.0, 20)
+    m._planner()
+    assert 'attach' in p.held
+    m.release()
+    assert p.held[-1] == 'detach'
+
+
 def test_state_and_safety_from_cache():
     m = motion()
     m._cache.update(robot_state=1, motion=0, grip=True, raw=34.3, t=1.0)
@@ -200,7 +287,7 @@ def test_hang_moves_by_pin_minus_ring():
     m = motion(pose=[568.0, 0.0, 300.0, 0.0, 90.0, 90.0])
     m.hang(TOOL, [700.0, 0.0, 290.0], [710.0, 2.0, 295.0])
     # 걸쇠 앞 60·위 30 -> +x 60 + 20 (걸쇠 끝보다 20 mm 더 들어감) -> 35 내려 걸기
-    assert moves(m) == [('movel', [518.0, 2.0, 335.0]), ('movel', [598.0, 2.0, 335.0]), ('movel', [598.0, 2.0, 300.0])]
+    assert moves(m) == [('movej', [518.0, 2.0, 335.0]), ('movel', [598.0, 2.0, 335.0]), ('movel', [598.0, 2.0, 300.0])]
     m.release()
     m.retreat()
     assert moves(m)[-1] == ('movel', [478.0, 2.0, 300.0])

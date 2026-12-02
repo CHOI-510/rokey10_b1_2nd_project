@@ -4,6 +4,8 @@
 출처: core_project pegboard_pick (2026-11-30~12-01 실물 시험한 타공판 꺼내기·놓기 코드)를 팀 구조로 옮김.
   - 판 앞 직선 진입 · 고리에서 빼기(외력 감시) · 후퇴 · 매트 위로 옮겨 아래로 돌리기 · 접촉 감지 놓기 = 실물 검증
   - 작업대 집기(approach_table) · 걸기(to_hang_view, hang) = 새로 작성, 실물 미검증 (저속 확인 필요)
+  - 큰 이동(자세 이동 · 놓기 위로 돌기 · 작업대 위 · 걸기 촬영 자세)은 MoveIt 으로 충돌 없는 경로를 계획하고 DSR movej/movesj 로
+    실행한다 (moveit_planner.py). 판 앞의 짧은 직선(진입 · 들기 · 후퇴 · 마지막 하강 · 걸기)은 DSR movel.
   - 카메라는 쓰지 않는다 (잡을 점은 비전이 손목 depth 로 잼). 매트 높이 depth 보정은 아직 없음 -> 평평한 매트 위에만 놓는다
 
 스레드 (DSR_ROBOT2 는 전역 노드 하나에서 서비스를 부른다 -> 같은 노드를 여러 스레드가 쓰면 안 됨)
@@ -21,6 +23,7 @@ from work_common.errors import ErrorCode
 from work_common.types import RobotGrip, RobotMotion, RobotSafety
 
 from .motion import Motion, MotionError, dsr_safety
+from .moveit_planner import scene_boxes
 
 POLL_S = 0.1
 SERVICE_TIMEOUT_S = 1.0
@@ -32,13 +35,21 @@ JOINT_LIMIT_DEG = (360.0, 360.0, 150.0, 360.0, 360.0, 360.0)   # M0609 (J3 +-150
 DEFAULTS = {
     'robot': {'tcp_name': 'Pegboard_RG2_v1', 'tcp_z_mm': 208.4, 'tool_weight_name': 'Tool Weight',
               'vel': 60, 'acc': 60, 'vel_fast': [100, 60], 'acc_fast': [200, 120],
-              'vel_slow': [60, 60], 'acc_slow': [90, 90], 'reach_tol_mm': 3.0, 'reach_tol_deg': 2.0},
+              'vel_slow': [60, 60], 'acc_slow': [90, 90], 'reach_tol_mm': 3.0, 'reach_tol_deg': 2.0,
+              'singularity': 'var_vel'},
     'gripper': {'width_offset_mm': 10.3, 'empty_raw_mm': 11.2, 'empty_margin_mm': 3.0, 'move_timeout_s': 5.0},
     'board': {'approach_mm': 100.0, 'front_x_mm': None, 'retract_mm': 150.0, 'grasp_depth_mm': -4.0, 'finger_tip_ahead_mm': 22.0,
               'tip_board_clear_mm': 1.5, 'max_standoff_mm': 120.0, 'lift_force_abort_n': 35.0, 'lift_mm': 30.0},
     'place': {'clear_mm': 100.0, 'slow_mm': 5.0, 'slow_vel': [5, 10], 'slow_acc': [20, 20], 'contact': True,
               'probe_mm': 20.0, 'contact_n': 6.0, 'settle_s': 0.3, 'release_delay_s': 0.2},
     'table': {'approach_mm': 100.0, 'grasp_dz_mm': 25.0, 'lift_mm': 100.0, 'yaw_offset_deg': -90.0},
+    'moveit': {'enabled': True, 'required': True, 'group': 'manipulator', 'vel_scale': 0.2, 'acc_scale': 0.2,
+               'planning_time': 5.0, 'attempts': 3, 'max_points': 12, 'ik_candidates': 3, 'settle_s': 3.0,
+               'held_tool_box_mm': [40.0, 250.0, 40.0], 'held_tool_offset_mm': [0.0, 0.0, 0.0],
+               'scene': {'desk_z_mm': 7.2, 'desk_x_mm': [-400.0, 818.0], 'desk_half_width_mm': 321.0,
+                         'board_thick_mm': 20.0, 'board_half_width_mm': 277.5, 'board_center_y_mm': -8.5,
+                         'board_height_mm': 555.0, 'mat_size_mm': [515.0, 515.0], 'mat_thick_mm': 20.0,
+                         'operator_zone_y_mm': -321.0, 'operator_zone_depth_mm': 1000.0, 'operator_zone_height_mm': 2000.0}},
     'hang': {'entry_mm': 60.0, 'insert_mm': 20.0, 'lift_mm': 30.0, 'drop_mm': 5.0, 'retract_mm': 120.0},
 }
 
@@ -119,6 +130,20 @@ def unwrap_joints(q, cur):
     return out
 
 
+_EXECUTORS = {}
+
+
+def _executor_for(node):
+    """노드마다 전용 실행기 하나 (그 노드는 한 번에 한 스레드만 쓴다: 상태 노드 = 상태 스레드, 정지 노드 = _stop_lock)."""
+    ex = _EXECUTORS.get(id(node))
+    if ex is None:
+        from rclpy.executors import SingleThreadedExecutor
+        ex = SingleThreadedExecutor()
+        ex.add_node(node)
+        _EXECUTORS[id(node)] = ex
+    return ex
+
+
 def _merged(cfg_robot):
     out = {}
     for sec, vals in DEFAULTS.items():
@@ -162,7 +187,7 @@ class RG2:
 
 # ---------------------------------------------------------------- DsrMotion
 class DsrMotion(Motion):
-    def __init__(self, node, cfg, dr=None, gripper=None, connect=True):
+    def __init__(self, node, cfg, dr=None, gripper=None, connect=True, planner=None):
         super().__init__()
         self.node, self.cfg = node, cfg
         self.rc = cfg.load('robot')
@@ -170,6 +195,7 @@ class DsrMotion(Motion):
         self.ns = self.rc['robot'].get('namespace') or 'dsr01'
         self.log = node.get_logger() if node is not None else None
         self.dr, self.rg = dr, gripper
+        self.planner, self._scene_done = planner, False   # MoveIt 계획기 (move_group 이 없으면 None 또는 준비 안 됨)
         self._dr_lock, self._stop_lock = threading.RLock(), threading.Lock()
         self._cache = {'robot_state': None, 'motion': None, 'busy': None, 'grip': None, 'raw': None, 't': 0.0,
                        'error': '연결 전'}
@@ -218,6 +244,14 @@ class DsrMotion(Motion):
             if self.dr is None:
                 self.dr = self._import_dsr()
             self._setup_tool()
+            if self.p['moveit']['enabled'] and self.planner is None:
+                from .moveit_planner import MoveItPlanner
+                m = self.p['moveit']
+                self.planner = MoveItPlanner(self.ns, self.log, m['group'], m['vel_scale'], m['acc_scale'],
+                                             m['planning_time'], m['attempts'])
+                if not self.planner.ready(timeout=10.0):
+                    self._warn('MoveIt(move_group) 이 아직 없음 -> 큰 이동 전에 다시 확인 '
+                               '(팀 launch 추가 전에는 core_bringup pegboard_moveit.launch.py 로 따로 띄움)')
             self.ready = True
             self._info('DsrMotion 준비 완료')
         except Exception as e:                       # noqa: BLE001
@@ -254,16 +288,22 @@ class DsrMotion(Motion):
             time.sleep(0.5)
             dr.set_robot_mode(dr.ROBOT_MODE_AUTONOMOUS)
             time.sleep(0.5)
+            # 특이점 처리: 직선 이동이 특이점 근처를 지날 때 관절 속도가 한계를 넘어 보호 정지하지 않게 속도를 줄인다
+            # (가상 2026-12-02: 판 방향 자세 사이 movel 에서 J6 8485 deg/s > 225 -> SAFE_OFF)
+            mode = {'avoid': 0, 'task_stop': 1, 'var_vel': 2}.get(str(r.get('singularity', 'var_vel')))
+            if mode is not None:
+                dr.set_singularity_handling(mode)
             if ok != 0:
                 raise RuntimeError(f"set_tcp('{r['tcp_name']}') 실패")
             self._info(f'TCP {dr.get_tcp()} / 툴 무게 {dr.get_tool()}')
 
     def _call(self, node, client, request, timeout=SERVICE_TIMEOUT_S):
-        import rclpy
+        """node 전용 실행기로 응답을 기다린다. rclpy.spin_until_future_complete(node, ...) 는 전역 실행기를 써서
+        DSR_ROBOT2(동작) · 상태 읽기 · 정지가 다른 스레드에서 동시에 부르면 'Executor is already spinning' 으로 실패한다."""
         if not client.wait_for_service(timeout_sec=timeout):
             raise TimeoutError(f'{client.srv_name} 없음')
         fut = client.call_async(request)
-        rclpy.spin_until_future_complete(node, fut, timeout_sec=timeout)
+        _executor_for(node).spin_until_future_complete(fut, timeout_sec=timeout)
         if not fut.done() or fut.result() is None:
             raise TimeoutError(f'{client.srv_name} 응답 없음')
         return fut.result()
@@ -351,6 +391,10 @@ class DsrMotion(Motion):
             warnings.append(f'그리퍼가 무언가를 쥐고 있음 (폭 {self._gap(c["raw"]):.1f} mm)')
         if not self.rc.get('board', {}).get('abc_deg'):
             warnings.append('robot.yaml board.abc_deg 없음 -> 타공판에서 꺼내지 못함')
+        m = self.p['moveit']
+        if m['enabled'] and self._planner() is None:
+            msg = 'MoveIt(move_group) 없음 -> 큰 이동(자세 이동 · 놓기 위 · 걸기 촬영 자세)을 계획할 수 없음'
+            (problems if m['required'] else warnings).append(msg)
         return problems, warnings
 
     def check_pose(self, name, posx):
@@ -388,10 +432,13 @@ class DsrMotion(Motion):
         self.check_abort()
 
     def _joint_target(self, pose):
-        """pose 에 가는 관절해 중 지금과 가장 가까운 해 (ikin 해 공간 0~7, fkin 으로 되돌려 확인)."""
+        return self._joint_targets(pose)[0]
+
+    def _joint_targets(self, pose):
+        """pose 에 가는 관절해들을 지금 관절에서 덜 도는 순서로 (ikin 해 공간 0~7, fkin 으로 되돌려 확인)."""
         dr = self.dr
         cur = [float(v) for v in dr.get_current_posj()]
-        best = None
+        found = []
         for sol in range(8):
             try:
                 q = [float(v) for v in np.asarray(dr.ikin(list(pose), sol, dr.DR_BASE), dtype=float).ravel()]
@@ -403,26 +450,116 @@ class DsrMotion(Motion):
             if math.dist(back[:3], pose[:3]) > 1.0 or angle_between(back[3:6], pose[3:6]) > 1.0:
                 continue
             q = unwrap_joints(q, cur)
-            cost = max(abs(a - b) for a, b in zip(q, cur))
-            if best is None or cost < best[1]:
-                best = (q, cost)
-        if best is None:
+            if any(math.dist(q, f[0]) < 0.5 for f in found):
+                continue
+            found.append((q, max(abs(a - b) for a, b in zip(q, cur))))
+        if not found:
             raise MotionError('', f'{[round(v, 1) for v in pose]} 에 가는 관절해가 없음', ErrorCode.UNKNOWN_POSE)
-        return best[0]
+        return [q for q, _ in sorted(found, key=lambda f: f[1])]
+
+    # ------------------------------------------------------------ MoveIt
+    def _planner(self):
+        """준비된 MoveIt 계획기 또는 None. 처음 준비됐을 때 책상 · 판 · 매트를 장면에 넣는다."""
+        p = self.planner
+        if p is None or not self.p['moveit']['enabled'] or not p.ready():
+            return None
+        if not self._scene_done:
+            m = self.p['moveit']
+            front = self.p['board'].get('front_x_mm') or 818.0
+            p.set_world(scene_boxes(m['scene'], front, self.cfg.poses.get('tray')))
+            p.detach_tool(quiet=True)
+            self._scene_done = True
+        return p
+
+    def _attach_held(self):
+        p = self._planner()
+        if p is None:
+            return
+        m = self.p['moveit']
+        off = [float(v) for v in m['held_tool_offset_mm']]
+        try:
+            p.attach_tool(m['held_tool_box_mm'], [off[0], off[1], float(self.p['robot']['tcp_z_mm']) + off[2]])
+        except MotionError as e:
+            self._warn(f'{e.message} (쥔 공구 없이 계획함)')
+
+    def _detach_held(self):
+        p = self._planner()
+        if p is not None:
+            p.detach_tool(quiet=True)
+
+    def _wait_idle(self, timeout=3.0, stable=3):
+        end, n = time.monotonic() + timeout, 0
+        while time.monotonic() < end:
+            n = n + 1 if self.dr.check_motion() == 0 else 0
+            if n >= stable:
+                return True
+            time.sleep(0.03)
+        return False
+
+    def _run_planned(self, stage, name, q, wps, kind):
+        """계획된 경유 관절값을 DSR 로 실행: PTP(관절 직선) 면 movej 한 번, OMPL 이면 movesj.
+        바로 앞 명령 직후에 보내면 컨트롤러가 받지 않는 일이 있어(core_project 2026-12-01) 정지 확인 뒤 보내고,
+        안 움직였으면 한 번 더 보낸다."""
+        dr, r = self.dr, self.p['robot']
+        if max(abs(a - b) for a, b in zip([float(v) for v in dr.get_current_posj()], q)) <= 0.5:
+            return
+        err = 0.0
+        for attempt in range(2):
+            self.check_abort()
+            self._wait_idle()
+            if kind == 'ptp' or len(wps) == 1:
+                ret = dr.movej(list(q), vel=r['vel'], acc=r['acc'])
+            else:
+                ret = dr.movesj([dr.posj(list(w)) for w in wps], vel=r['vel'], acc=r['acc'])
+            self._ok(stage, f'{name} {"movej" if kind == "ptp" or len(wps) == 1 else "movesj"}', ret)
+            self.check_abort()
+            self._wait_idle(timeout=60.0)
+            err = max(abs(a - b) for a, b in zip([float(v) for v in dr.get_current_posj()], q))
+            if err <= 1.0:
+                return
+            if attempt == 0:
+                self._warn(f'{name}: 목표 관절과 {err:.1f}° 차이 -> 명령이 실행되지 않은 것으로 보고 다시 보냄')
+        raise MotionError(stage, f'{name}: 목표 관절과 최대 {err:.1f}° 차이 - 펜던트 메시지 확인')
 
     def _move_free(self, stage, name, pose):
-        """방향이 크게 바뀌는 이동: 가장 가까운 관절해로 movej (경로는 직선이 아님, 충돌 검사 없음)."""
+        """방향이 크게 바뀌는 이동. MoveIt 으로 충돌 없는 경로를 **계획**(Pilz PTP -> OMPL)하고 DSR 로 실행한다.
+        관절해는 덜 도는 것부터 ik_candidates 개까지 시도. MoveIt 이 없으면 moveit.required 면 움직이지 않고 실패,
+        아니면 예전처럼 가장 가까운 관절해로 movej (충돌 검사 없음)."""
         self._need()
         pose = self.check_pose(name, pose)
-        r = self.p['robot']
+        r, m = self.p['robot'], self.p['moveit']
         with self._dr_lock:
             try:
-                q = self._joint_target(pose)
+                cands = self._joint_targets(pose)
             except MotionError as e:
                 raise MotionError(stage, e.message, e.code) from None
-            self._ok(stage, f'{name} movej', self.dr.movej(q, vel=r['vel'], acc=r['acc']))
+            planner = self._planner() if m['enabled'] else None
+            if planner is None:
+                if m['enabled'] and m['required']:
+                    raise MotionError(stage, f'{name}: MoveIt(move_group) 이 없어 움직이지 않음 '
+                                      '(move_group 실행 또는 robot.yaml moveit.required: false)',
+                                      ErrorCode.MOTION_FAILED)
+                self._ok(stage, f'{name} movej', self.dr.movej(cands[0], vel=r['vel'], acc=r['acc']))
+            else:
+                last = None
+                for q in cands[:int(m['ik_candidates'])]:
+                    try:
+                        wps, kind = planner.plan_joints(q, name, int(m['max_points']))
+                        break
+                    except MotionError as e:
+                        last = e
+                        self._warn(f'{name}: 이 관절해로는 경로 없음 -> 다음 관절해 ({e.message})')
+                else:
+                    raise MotionError(stage, f'{name}: MoveIt 이 충돌 없는 경로를 찾지 못해 움직이지 않음 ({last.message})',
+                                      last.code)
+                self._run_planned(stage, name, q, wps, kind)
         self.check_abort()
-        ok, dist, ang = self._reached(pose)
+        end = time.monotonic() + float(m['settle_s'])
+        while True:                                # 계획 실행 뒤 잠깐 더 움직이므로 도착을 기다린다
+            ok, dist, ang = self._reached(pose)
+            if ok or time.monotonic() > end:
+                break
+            time.sleep(0.1)
         if not ok:
             raise MotionError(stage, f'{name} 목표와 {dist:.1f} mm · {ang:.1f}° 차이')
 
@@ -497,6 +634,7 @@ class DsrMotion(Motion):
                 self._movel('GRASP', 'back_off', self._back_off_pose)
             limit = float(g['empty_raw_mm']) + float(g['empty_margin_mm'])
             raise MotionError('GRASP', f'빈손: 끝까지 닫힘 (원시 폭 {raw:.1f} mm <= {limit:.1f})', ErrorCode.GRASP_FAILED)
+        self._attach_held()                          # 쥔 공구를 MoveIt 장면에 붙여 큰 이동이 공구까지 피해 가게
 
     def grip_width(self):
         """패드 간격 mm (원시값 - width_offset_mm). 노드가 robot.yaml grip.<공구>.width_mm +- 허용치와 비교한다."""
@@ -507,6 +645,7 @@ class DsrMotion(Motion):
         self._open()
         time.sleep(float(self.p['place']['release_delay_s']))
         self.held = None
+        self._detach_held()
 
     def retreat(self):
         self._need()
@@ -529,7 +668,9 @@ class DsrMotion(Motion):
         self.check_pose('board_pre', pre)
         self._pending_open = float(tool['grip']['open_mm'])
         self._grip_move(self._pending_open, float(tool['grip']['force_n']))
-        self._movel('APPROACH', 'board_pre', pre, fast=True)
+        # 측정 자세 -> 잡기 전 자리는 y · z · x 가 함께 바뀌는 큰 이동: 직선(movel)으로 가면 J5 가 0 을 지나 특이점
+        # (관절 속도 초과 -> 보호 정지)에 걸릴 수 있어 관절 공간(MoveIt 계획)으로 간다. 마지막 진입만 +x 직선.
+        self._move_free('APPROACH', 'board_pre', pre)
         self._back_off_pose = pre
         self._movel('APPROACH', 'board_grasp', grasp)
         ok, dist, ang = self._reached(grasp)
@@ -568,7 +709,7 @@ class DsrMotion(Motion):
         cur = self.current_posx()
         if angle_between(cur[3:6], place[3:6]) > 30.0:      # 판에서 꺼낸 뒤 (그리퍼가 판 방향)
             carry = [above[0], above[1], max(cur[2], above[2]), *cur[3:6]]
-            self._movel('PLACE', 'carry', carry, fast=True)
+            self._move_free('PLACE', 'carry', carry)          # 판 방향 자세 사이의 큰 이동은 관절 공간 (특이점 회피)
             self._move_free('PLACE', 'place_above', above)
         else:                                              # 작업대에서 집은 뒤 (이미 아래 방향)
             self._movel('PLACE', 'place_above', [above[0], above[1], max(cur[2], above[2]), *above[3:6]], fast=True)
@@ -655,7 +796,7 @@ class DsrMotion(Motion):
                                   f'(걸쇠 x {pin_mm[0]:.1f} + 들어갈 {h["insert_mm"]} mm) - 쥔 채 멈춤', ErrorCode.INVALID_REQUEST)
         for name, p in (('hang_front', front), ('hang_over', over), ('hang_down', down)):
             self.check_pose(name, p)
-        self._movel('HANG', 'hang_front', front)
+        self._move_free('HANG', 'hang_front', front)          # 촬영 자세 -> 걸쇠 앞: 관절 공간 (특이점 회피)
         self._movel('HANG', 'hang_over', over)
         self._movel('HANG', 'hang_down', down)
         self._after = shifted(down, dx=-float(h['retract_mm']))
