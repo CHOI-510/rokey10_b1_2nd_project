@@ -30,7 +30,8 @@ def nodes(m, **given):
             made.append(self)
     original, m.Node = m.Node, Node
     try:
-        m.build(m.read_args({'gui': 'false', 'db': 'false', 'rosbridge': 'false', **given}))
+        m.build(m.read_args({'gui': 'false', 'db': 'false', 'rosbridge': 'false',
+                                'bringup': 'false', 'moveit': 'false', **given}))
     finally:
         m.Node = original
     return {n.executable: n.params for n in made}
@@ -83,7 +84,8 @@ def test_models_reach_vision(launch_file):
 @pytest.mark.parametrize('given', [
     {'asembly': 'true'}, {'fake_robot': 'false'}, {'mode': 'Real2'}, {'vision': 'yes'}, {'camera_mode': 'usb'},
     {'topic_format': 'jpeg'}, {'udp_port': 'abc'}, {'udp_port': '65534'}, {'voice': 'auto'},
-    {'status_view': 'true'}, {'rosbridge_port': '0'}])
+    {'status_view': 'true'}, {'rosbridge_port': '0'}, {'moveit': 'yes'}, {'bringup': 'maybe'},
+    {'robot_mode': 'emulator'}, {'robot_host': '192.168.1.100 x'}])
 def test_wrong_arguments_are_reported(launch_file, given):
     with pytest.raises(ValueError) as e:
         launch_file.read_args(given)
@@ -115,3 +117,48 @@ def test_missing_rosbridge_does_not_stop_launch(launch_file, monkeypatch):
     monkeypatch.setattr(launch_file, 'get_package_share_directory', missing)
     [info] = launch_file.rosbridge_actions(launch_file.read_args({}))
     assert isinstance(info, launch_file.LogInfo)
+
+
+@pytest.mark.parametrize('name', ['bringup', 'moveit'])
+def test_bringup_and_moveit_follow_real_robot(launch_file, name):
+    def on(**given):
+        return launch_file.read_args(given)[name]
+    assert not on() and on(mode='real') and on(robot='true')               # fake_world 는 둘 다 안 씀
+    assert not on(mode='real', robot='false')                              # 로봇 노드를 다른 PC 에서 띄우면 그쪽에서
+    assert not on(mode='real', **{name: 'false'}) and on(**{name: 'true'})
+
+
+def _shares(launch_file, monkeypatch, tmp_path, missing=()):
+    def share(pkg):
+        if pkg in missing:
+            raise launch_file.PackageNotFoundError(pkg)
+        return str(tmp_path / pkg)
+    monkeypatch.setattr(launch_file, 'get_package_share_directory', share)
+
+
+def test_bringup_is_our_robot_launch_with_mode_and_host(launch_file, monkeypatch, tmp_path):
+    _shares(launch_file, monkeypatch, tmp_path)
+    [inc] = launch_file.bringup_actions(launch_file.read_args({'robot': 'true', 'robot_mode': 'virtual'}))
+    assert isinstance(inc, launch_file.IncludeLaunchDescription)
+    a = launch_file.read_args({'robot': 'true', 'robot_host': '192.168.1.100'})
+    assert launch_file.bringup_actions(launch_file.read_args({'robot': 'true', 'bringup': 'false'})) == []
+    _shares(launch_file, monkeypatch, tmp_path, missing=('m0609_rg2_bringup',))
+    with pytest.raises(RuntimeError, match='bringup:=false'):               # 로봇 없이 조용히 넘어가지 않는다
+        launch_file.bringup_actions(a)
+
+
+def test_missing_moveit_is_reported_and_skipped(launch_file, monkeypatch, tmp_path):
+    _shares(launch_file, monkeypatch, tmp_path)
+    [inc] = launch_file.moveit_actions(launch_file.read_args({'robot': 'true'}))
+    assert isinstance(inc, launch_file.IncludeLaunchDescription)
+    _shares(launch_file, monkeypatch, tmp_path, missing=('realsense2_description',))
+    [info] = launch_file.moveit_actions(launch_file.read_args({'robot': 'true'}))
+    assert isinstance(info, launch_file.LogInfo)                           # 로봇 시작 점검이 막으므로 알리고 건너뜀
+
+
+def test_gripper_driver_warning(launch_file, monkeypatch):
+    monkeypatch.setattr(launch_file, 'gripper_driver_running', lambda: True)
+    assert len(launch_file.gripper_warning(launch_file.read_args({'robot': 'true'}))) == 1
+    assert launch_file.gripper_warning(launch_file.read_args({})) == []     # fake 로봇이면 상관없음
+    monkeypatch.setattr(launch_file, 'gripper_driver_running', lambda: False)
+    assert launch_file.gripper_warning(launch_file.read_args({'robot': 'true'})) == []

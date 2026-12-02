@@ -45,6 +45,7 @@ ros2 launch work_bringup system.launch.py mode:=real camera_mode:=real \
   tool_model:=/path/tool_best.pt hang_model:=/path/hang_best.pt             # 전부 실제, 카메라가 이 PC 에 연결됨
 ros2 launch work_bringup system.launch.py --show-args                       # 인자 전체 보기
 ```
+실제 로봇에는 수업 작업공간(`ws_dsr`: `m0609_rg2_bringup`, `doosan-robot2`, `onrobot-ros2`)과 MoveIt(`ros-jazzy-moveit`), `ros-jazzy-realsense2-description`, 그리고 계획 모델 패키지 `m0609_gz` 가 필요하다. `m0609_gz` 는 작업공간 `src/` 에 clone 해서 같이 빌드한다 (빌드에는 ament_cmake 만 필요, Gazebo 는 시뮬레이션을 돌릴 때만): `git clone https://github.com/CHOI-510/m0609-rg2-simulation.git` 후 `colcon build` (저장소 안 `src/m0609_gz` 가 패키지). **수업 bringup(`m0609_rg2_bringup bringup*.launch.py`)은 따로 켜지 않는다**: real 모드에서 OnRobot 드라이버(그리퍼 접속을 뺏음)와 RealSense 노드(손목 카메라를 뺏음)를 같이 띄운다. 떠 있으면 launch 가 경고한다 (`pkill -f OnRobotRGControllerServer`).
 | 인자 | 값 (기본값) | 뜻 |
 |---|---|---|
 | `mode` | **`fake`** / `real` | 실제로 켜지 않은 파트를 fake 로 대신할지 |
@@ -53,6 +54,9 @@ ros2 launch work_bringup system.launch.py --show-args                       # �
 | `camera_mode` | `real` / `udp` / **`topic`** | 아래 표 |
 | `topic_format` | **`raw`** / `compressed` | `topic` 에서 받을 형식 |
 | `udp_port` | **`5000`** | `udp` 시작 포트 (top, side, robot 순서로 +0, +1, +2) |
+| `bringup` | `true` / `false` (안 쓰면 실제 로봇일 때만) | 두산 드라이버 (`robot.launch.py` = 1차 box_bringup 이식). **OnRobot 드라이버는 띄우지 않는다** (Compute Box 동시 접속 1개, 로봇 노드가 Modbus 로 직접 씀). 로봇을 따로 켰으면 `false` |
+| `robot_mode` · `robot_host` | **`real`** / `virtual` · **`default`** | bringup 대상 (실물 / 두산 에뮬레이터) · IP (default: real 192.168.1.100, virtual 127.0.0.1) |
+| `moveit` | `true` / `false` (안 쓰면 실제 로봇일 때만) | 로봇 큰 이동 경로를 계획하는 `move_group` (`moveit.launch.py`, 계획 전용, `/dsr01`). 모델은 `m0609_gz` 패키지 (M0609 + RG2 + 손목 브라켓·D435, 아래 참고). 패키지가 없으면 알리고 건너뜀 → 로봇 시작 점검에서 막힘 |
 | `rosbridge` · `rosbridge_port` | **`true`** · **`9090`** | 작업자 웹 화면용 WebSocket. `rosbridge_server` 가 없으면 알리고 건너뜀 (`sudo apt install ros-jazzy-rosbridge-suite`) |
 | `tool_model` · `hang_model` | **`none`** | 공구 모델(작업대·타공판, 클래스는 소문자로 `tools.yaml` 키와 맞춤) · 걸기 모델(손목, `ring`·`pin`) `.pt` 경로. 커밋하지 않는다 |
 | 그 밖 | | `voice_input:=mic`, `use_llm`, `gui`, `db`, `scenario`, `camera_config`, `config_dir` |
@@ -63,7 +67,9 @@ ros2 launch work_bringup system.launch.py --show-args                       # �
 ```bash
 ros2 launch work_bringup system.launch.py vision:=true camera_mode:=udp tool_model:=/path/tool_best.pt   # 실제 비전 (UDP 영상)
 ros2 launch work_bringup system.launch.py vision:=true assembly:=true camera_mode:=topic            # 실제 사진 + GPT-4o (API 비용)
-ros2 launch work_bringup system.launch.py robot:=true                                               # 실제 로봇
+ros2 launch work_bringup system.launch.py robot:=true                                               # 실제 로봇 (두산 드라이버 + move_group 까지 이것 하나로)
+ros2 launch work_bringup system.launch.py robot:=true robot_mode:=virtual                           # 두산 에뮬레이터 + 실제 로봇 노드
+ros2 launch work_bringup moveit.launch.py rviz:=true                                                # 계획 모델 확인 (관절 상태는 bringup 이 줌)
 ros2 launch work_bringup system.launch.py mode:=real robot:=false camera_mode:=topic                # 로봇 노드는 다른 PC 에서
 ```
 - fake 비전의 사진은 회색 그림이다. GPT-4o 판단은 실제 비전과 같이 시험한다.

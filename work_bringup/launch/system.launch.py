@@ -2,8 +2,11 @@
 인자와 설명은 아래 ARGS 한 곳에 있다 (ros2 launch work_bringup system.launch.py --show-args).
 vision / robot / assembly 가 auto 면 mode 에 따른다 (fake -> fake 노드로 대신, real -> 실제 노드).
 false 면 실행하지 않는다 (fake 모드는 fake 로 대신, real 모드는 다른 PC 등에서 따로 실행).
+bringup / moveit 이 auto 면 실제 로봇 노드(robot)를 따른다: 두산 드라이버(robot.launch.py, OnRobot 드라이버 없이)와
+move_group(moveit.launch.py, 계획 전용)을 같이 띄워 launch 하나로 끝낸다. 로봇을 다른 곳에서 이미 켰으면 bringup:=false.
 모르는 인자나 잘못된 값이 있으면 아무것도 실행하지 않는다 (오타가 조용히 무시되지 않게)."""
 import os
+import subprocess
 
 from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from launch import LaunchDescription
@@ -18,6 +21,10 @@ ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설�
     'vision': ('auto', AUTO, '실제 비전'),
     'robot': ('auto', AUTO, '실제 로봇'),
     'assembly': ('auto', AUTO, '실제 조립 판단 (GPT-4o, API 비용 발생)'),
+    'bringup': ('auto', AUTO, '두산 로봇 드라이버 (robot.launch.py, OnRobot 드라이버 없이). auto: 실제 로봇일 때'),
+    'robot_mode': ('real', ('real', 'virtual'), 'bringup 대상: real 실제 로봇 / virtual 두산 에뮬레이터'),
+    'robot_host': ('default', None, 'bringup 로봇 IP (default: real 192.168.1.100 / virtual 127.0.0.1)'),
+    'moveit': ('auto', AUTO, 'MoveIt move_group (로봇 큰 이동 경로 계획 전용). auto: 실제 로봇일 때'),
     'voice': ('true', BOOL, '음성 (문장 해석 + TTS)'),
     'voice_input': ('none', ('none', 'mic'), 'mic: 마이크 사용 (keyboard 는 별도 터미널에서 voice_node 실행)'),
     'use_llm': ('false', BOOL, 'fake 모드에서도 문장 해석에 OpenAI 사용'),
@@ -56,6 +63,8 @@ def read_args(given):
             problems.append(f'{name}:={value} 는 쓸 수 없음 (가능: {", ".join(choices)})')
     if not a['udp_port'].isdigit() or not 1 <= int(a['udp_port']) <= 65533:
         problems.append(f'udp_port:={a["udp_port"]} 는 1~65533 이어야 함')
+    if not a['robot_host'] or any(c.isspace() for c in a['robot_host']):
+        problems.append(f'robot_host:={a["robot_host"]!r} 는 쓸 수 없음')
     if not a['rosbridge_port'].isdigit() or not 1 <= int(a['rosbridge_port']) <= 65535:
         problems.append(f'rosbridge_port:={a["rosbridge_port"]} 는 1~65535 이어야 함')
     if problems:
@@ -63,6 +72,9 @@ def read_args(given):
     for name in ('vision', 'robot', 'assembly'):
         if a[name] == 'auto':
             a[name] = 'true' if a['mode'] == 'real' else 'false'
+    for name in ('bringup', 'moveit'):          # 실제 로봇 노드가 있을 때만 (fake_world 는 둘 다 안 씀)
+        if a[name] == 'auto':
+            a[name] = a['robot']
     return {k: v == 'true' if ARGS[k][1] in (BOOL, AUTO) else v for k, v in a.items()}
 
 
@@ -85,6 +97,60 @@ def camera_actions(a):
         PythonLaunchDescriptionSource(os.path.join(share, 'launch', 'camera_bringup.launch.py')),
         launch_arguments={'config': config, 'enable_ros': 'true', 'enable_udp': 'false',
                           'enable_compressed': 'true', 'enable_compressed_color': 'true'}.items())]
+
+
+MOVEIT_PACKAGES = ('moveit_ros_move_group', 'm0609_gz', 'dsr_moveit_config_m0609', 'm0609_rg2_bringup',
+                   'realsense2_description')
+
+
+def bringup_actions(a):
+    """두산 드라이버 + 관절 상태 (/dsr01/joint_states). 로봇 노드 · move_group 이 둘 다 여기에 기댄다."""
+    if not a['bringup']:
+        return []
+    try:
+        get_package_share_directory('m0609_rg2_bringup')
+    except PackageNotFoundError as e:
+        raise RuntimeError('bringup 에는 수업 패키지 m0609_rg2_bringup 이 필요함 (ws_dsr 를 source). '
+                           '로봇을 따로 켰으면 bringup:=false') from e
+    args = {'mode': a['robot_mode']}
+    if a['robot_host'] != 'default':
+        args['host'] = a['robot_host']
+    path = os.path.join(get_package_share_directory('work_bringup'), 'launch', 'robot.launch.py')
+    return [IncludeLaunchDescription(PythonLaunchDescriptionSource(path), launch_arguments=args.items())]
+
+
+def moveit_actions(a):
+    """로봇 노드가 쓰는 move_group. 패키지가 없으면 알리고 건너뛴다: robot.yaml moveit.required: true 면
+    로봇 노드의 시작 점검이 'MoveIt 없음' 으로 READY 를 막으므로 조용히 지나가지 않는다."""
+    if not a['moveit']:
+        return []
+    missing = []
+    for pkg in MOVEIT_PACKAGES:
+        try:
+            get_package_share_directory(pkg)
+        except PackageNotFoundError:
+            missing.append(pkg)
+    if missing:
+        return [LogInfo(msg=f'[work] MoveIt 패키지가 없어 move_group 을 띄우지 않음: {", ".join(missing)} '
+                            '(로봇 시작 점검에서 MoveIt 없음으로 막힘. 끄려면 moveit:=false)')]
+    path = os.path.join(get_package_share_directory('work_bringup'), 'launch', 'moveit.launch.py')
+    return [IncludeLaunchDescription(PythonLaunchDescriptionSource(path))]
+
+
+def gripper_driver_running():
+    """OnRobot ROS 드라이버가 떠 있나. Compute Box 는 동시 접속 1개라 떠 있으면 로봇 노드가 RG2 를 못 잡는다.
+    수업 bringup(m0609_rg2_bringup bringup*.launch.py real) 을 켜면 같이 뜬다."""
+    try:
+        return subprocess.run(['pgrep', '-f', 'OnRobotRGControllerServer'], capture_output=True, timeout=2).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def gripper_warning(a):
+    if a['robot'] and gripper_driver_running():
+        return [LogInfo(msg='[work] 경고: OnRobot 드라이버(OnRobotRGControllerServer)가 떠 있음 -> 로봇 노드가 RG2 에 '
+                            '접속 못 함. pkill -f OnRobotRGControllerServer 후 다시 실행 (수업 bringup 대신 bringup:=true)')]
+    return []
 
 
 def rosbridge_globs():
@@ -121,7 +187,8 @@ def build(a):
         merged = {k: v for p in params for k, v in p.items()}
         return Node(package=package, executable=executable, output='screen', parameters=[merged])
 
-    out = camera_actions(a) + rosbridge_actions(a) + [node('work_control', 'control_node', base)]
+    out = (gripper_warning(a) + bringup_actions(a) + moveit_actions(a) + camera_actions(a) + rosbridge_actions(a)
+           + [node('work_control', 'control_node', base)])
     if a['vision']:
         out.append(node('work_vision', 'vision_node', real, camera, {'tool_model': a['tool_model'], 'hang_model': a['hang_model']}))
     if a['robot']:
@@ -146,7 +213,8 @@ def build(a):
 def summary(a):
     off = 'fake' if a['mode'] == 'fake' else '실행 안 함'
     parts = '  '.join(f'{p}={"실제" if a[p] else off}' for p in ('vision', 'robot', 'assembly'))
-    return f'[work] mode={a["mode"]}  {parts}  voice={"켬" if a["voice"] else "끔"}  camera={a["camera_mode"]}'
+    robot = (f'bringup={a["robot_mode"] if a["bringup"] else "끔"}  moveit={"켬" if a["moveit"] else "끔"}  ')
+    return f'[work] mode={a["mode"]}  {parts}  {robot}voice={"켬" if a["voice"] else "끔"}  camera={a["camera_mode"]}'
 
 
 def setup(context):
