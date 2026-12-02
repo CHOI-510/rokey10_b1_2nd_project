@@ -1,4 +1,4 @@
-// Camera identifiers and display metadata. The feed field is a label, not a stream URL.
+// 카메라 식별자와 화면 표시 정보를 정의한다. feed 필드는 스트림 주소가 아닌 표시용 이름이다.
 export type Camera = "TOP" | "ROBOT" | "SIDE";
 export const cameras: Camera[] = ["TOP", "ROBOT", "SIDE"];
 export const cameraInfo = {

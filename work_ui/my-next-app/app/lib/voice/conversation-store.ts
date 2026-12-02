@@ -13,8 +13,8 @@ export function getConversations(): Conversation[] {
   return value;
 }
 
-// DB integration point: replace this implementation with your authenticated API call.
-// Resolve only after persistence succeeds; callers retain the record on failure.
+// DB 연결 지점: 인증된 API 호출로 이 구현을 교체한다.
+// 저장이 성공한 뒤 완료하며, 실패하면 호출한 쪽에서 기록을 보관한다.
 export async function saveConversation(record: Conversation): Promise<void> {
   const records = getConversations();
   localStorage.setItem(STORAGE_KEY, JSON.stringify([record, ...records.filter((item) => item.id !== record.id)]));

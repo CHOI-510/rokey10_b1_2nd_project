@@ -1,89 +1,119 @@
-"""One shared rosbridge camera connection, with a bounded latest-frame cache."""
+"""카메라와 HTTP 처리에서 독립된 공통 ROS 토픽 통신을 담당한다."""
 import asyncio
-import base64
-import binascii
 import json
 import logging
 import os
-import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
 
 from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
 
 logger = logging.getLogger(__name__)
-VIEWS = {"TOP": "top_view", "SIDE": "side_view", "ROBOT": "robot_view"}
-MAX_IMAGE_BYTES = 2 * 1024 * 1024
+MessageHandler = Callable[[dict[str, Any]], None]
+DisconnectHandler = Callable[[], None]
 
 
 @dataclass(frozen=True)
-class CameraSettings:
-    url: str
-    topics: dict[str, str]
-    fps: int = 5
-    stale_seconds: float = 3.0
+class RosbridgeSettings:
+    url: str = "ws://127.0.0.1:9090"
+    reconnect_seconds: float = 2.0
 
     @classmethod
     def from_env(cls):
-        mode = os.getenv("CAMERA_MODE", "topic")
-        if mode not in ("udp", "topic", "real"):
-            raise ValueError("CAMERA_MODE must be udp, topic, or real")
-        prefix = "/camera_udp" if mode == "udp" else "/camera"
-        topics = {
-            camera: os.getenv(f"CAMERA_{camera}_TOPIC", f"{prefix}/{view}/image_raw/compressed")
-            for camera, view in VIEWS.items()
-        }
-        if any(not topic.startswith("/") for topic in topics.values()) or len(set(topics.values())) != 3:
-            raise ValueError("Camera topics must be distinct absolute ROS topic names")
         url = os.getenv("ROSBRIDGE_URL", "ws://127.0.0.1:9090")
         if not url.startswith(("ws://", "wss://")):
             raise ValueError("ROSBRIDGE_URL must use ws:// or wss://")
-        fps = int(os.getenv("CAMERA_FPS", "5"))
-        stale = float(os.getenv("CAMERA_STALE_SECONDS", "3"))
-        if not 1 <= fps <= 15 or not 0.5 <= stale <= 30:
-            raise ValueError("CAMERA_FPS must be 1..15; CAMERA_STALE_SECONDS must be 0.5..30")
-        return cls(url, topics, fps, stale)
+        return cls(url=url)
 
 
-class CameraBridge:
-    def __init__(self, settings: CameraSettings):
+@dataclass
+class Subscription:
+    message_type: str
+    options: dict[str, Any]
+    callbacks: list[MessageHandler] = field(default_factory=list)
+
+
+class RosbridgeClient:
+    def __init__(self, settings: RosbridgeSettings):
         self.settings = settings
         self.connected = False
         self.error: str | None = None
-        self.frames: dict[str, tuple[bytes, float]] = {}
-        self._cameras = {topic: camera for camera, topic in settings.topics.items()}
+        self._subscriptions: dict[str, Subscription] = {}
+        self._disconnect_callbacks: list[DisconnectHandler] = []
+        self._lock = asyncio.Lock()
+        self._socket = None
         self._task: asyncio.Task | None = None
 
-    def start(self):
-        self._task = asyncio.create_task(self._run())
+    async def start(self):
+        """백그라운드에서 연결을 시도하며, ROS 연결 여부와 관계없이 앱을 시작한다."""
+        if self._task is None:
+            self._task = asyncio.create_task(self._run())
 
-    async def stop(self):
+    async def close(self):
         if self._task is not None:
             self._task.cancel()
             try:
                 await self._task
             except asyncio.CancelledError:
                 pass
+            finally:
+                self._task = None
 
-    def snapshot(self, camera: str) -> bytes | None:
-        frame = self.frames.get(camera)
-        if not self.connected or frame is None or time.monotonic() - frame[1] > self.settings.stale_seconds:
-            return None
-        return frame[0]
+    def add_disconnect_handler(self, callback: DisconnectHandler):
+        if callback not in self._disconnect_callbacks:
+            self._disconnect_callbacks.append(callback)
 
-    def status(self):
-        return {
-            "rosbridge_connected": self.connected,
-            "error": self.error,
-            "fps": self.settings.fps,
-            "cameras": {
-                camera: {
-                    "topic": topic,
-                    "available": self.snapshot(camera) is not None,
-                    "age_s": round(time.monotonic() - self.frames[camera][1], 2) if camera in self.frames else None,
-                }
-                for camera, topic in self.settings.topics.items()
-            },
-        }
+    def remove_disconnect_handler(self, callback: DisconnectHandler):
+        self._disconnect_callbacks.remove(callback)
+
+    async def subscribe(self, topic: str, message_type: str, callback: MessageHandler,
+                        *, throttle_rate: int = 0, queue_length: int = 1,
+                        qos: dict[str, Any] | None = None):
+        options = {"throttle_rate": throttle_rate, "queue_length": queue_length,
+                   "compression": "none"}
+        if qos is not None:
+            options["qos"] = dict(qos)
+        async with self._lock:
+            subscription = self._subscriptions.get(topic)
+            if subscription is not None:
+                if subscription.message_type != message_type or subscription.options != options:
+                    raise ValueError(f"Conflicting subscription settings for {topic}")
+                if callback not in subscription.callbacks:
+                    subscription.callbacks.append(callback)
+                return
+            subscription = Subscription(message_type, options, [callback])
+            self._subscriptions[topic] = subscription
+            if self.connected:
+                try:
+                    await self._send_subscription(topic, subscription)
+                except ConnectionClosed:
+                    # 등록된 구독은 연결이 복구되면 다시 요청한다.
+                    pass
+
+    async def unsubscribe(self, topic: str, callback: MessageHandler):
+        async with self._lock:
+            subscription = self._subscriptions.get(topic)
+            if subscription is None or callback not in subscription.callbacks:
+                return
+            subscription.callbacks.remove(callback)
+            if not subscription.callbacks:
+                del self._subscriptions[topic]
+                if self.connected:
+                    try:
+                        await self._socket.send(json.dumps({
+                            "op": "unsubscribe", "id": f"ui-topic:{topic}", "topic": topic,
+                        }))
+                    except ConnectionClosed:
+                        # 로컬에서 이미 해제한 구독은 재연결 시 다시 요청하지 않는다.
+                        pass
+
+    async def _send_subscription(self, topic: str, subscription: Subscription):
+        await self._socket.send(json.dumps({
+            "op": "subscribe", "id": f"ui-topic:{topic}", "topic": topic,
+            "type": subscription.message_type, **subscription.options,
+        }))
 
     def _receive(self, raw):
         message = json.loads(raw)
@@ -93,25 +123,17 @@ class CameraBridge:
             self.error = str(message.get("msg", "rosbridge subscription error"))[:500]
             logger.warning("rosbridge: %s", self.error)
             return
-        camera = self._cameras.get(message.get("topic"))
-        if message.get("op") != "publish" or camera is None:
+        topic, payload = message.get("topic"), message.get("msg")
+        if message.get("op") != "publish" or not isinstance(topic, str) or not isinstance(payload, dict):
             return
-        msg = message.get("msg")
-        if not isinstance(msg, dict):
-            return
-        # CompressedImage is already JPEG. Decode base64 only, no image inference/re-encoding.
-        if not any(kind in str(msg.get("format", "")).lower() for kind in ("jpeg", "jpg")):
-            return
-        encoded = msg.get("data")
-        if not isinstance(encoded, str) or len(encoded) > (MAX_IMAGE_BYTES + 2) // 3 * 4:
-            return
-        try:
-            jpeg = base64.b64decode(encoded, validate=True)
-        except (ValueError, binascii.Error):
-            return
-        if len(jpeg) > MAX_IMAGE_BYTES or not jpeg.startswith(b"\xff\xd8") or not jpeg.endswith(b"\xff\xd9"):
-            return
-        self.frames[camera] = (jpeg, time.monotonic())
+        subscription = self._subscriptions.get(topic)
+        if subscription is not None:
+            for callback in tuple(subscription.callbacks):
+                try:
+                    callback(payload)
+                except Exception:
+                    # 한 수신 처리기의 오류가 다른 수신 처리기로의 메시지 전달을 막지 않도록 한다.
+                    logger.exception("ROS message handler failed for %s", topic)
 
     async def _run(self):
         while True:
@@ -119,26 +141,25 @@ class CameraBridge:
                 async with connect(self.settings.url, open_timeout=5, close_timeout=2,
                                    max_size=3 * 1024 * 1024, max_queue=1,
                                    ping_interval=10, ping_timeout=10, proxy=None) as socket:
-                    for camera, topic in self.settings.topics.items():
-                        await socket.send(json.dumps({
-                            "op": "subscribe", "id": f"ui-camera-{camera}",
-                            "topic": topic, "type": "sensor_msgs/msg/CompressedImage",
-                            "throttle_rate": round(1000 / self.settings.fps), "queue_length": 1,
-                            "compression": "none",
-                            "qos": {"reliability": "best_effort", "durability": "volatile",
-                                    "history": "keep_last", "depth": 1},
-                        }))
-                    self.connected, self.error = True, None
+                    async with self._lock:
+                        self._socket = socket
+                        for topic, subscription in self._subscriptions.items():
+                            await self._send_subscription(topic, subscription)
+                        self.connected, self.error = True, None
                     async for raw in socket:
                         try:
                             self._receive(raw)
-                        except (ValueError, TypeError, KeyError):
-                            logger.warning("Ignored malformed rosbridge camera message")
+                        except (ValueError, TypeError):
+                            logger.warning("Ignored malformed rosbridge message")
             except Exception as exc:
-                # Camera failures must not terminate the HTTP API. Cancellation propagates.
                 self.error = str(exc)[:500]
-                logger.warning("Camera rosbridge disconnected: %s", exc)
+                logger.warning("ROS connection to %s failed: %s", self.settings.url, exc)
             finally:
                 self.connected = False
-                self.frames.clear()
-            await asyncio.sleep(2)
+                self._socket = None
+                for callback in tuple(self._disconnect_callbacks):
+                    try:
+                        callback()
+                    except Exception:
+                        logger.exception("ROS disconnect handler failed")
+            await asyncio.sleep(self.settings.reconnect_seconds)

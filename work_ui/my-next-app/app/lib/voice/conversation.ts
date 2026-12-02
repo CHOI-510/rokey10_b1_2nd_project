@@ -10,7 +10,7 @@ export type Conversation = {
   reason: EndReason;
 };
 
-// Returns only the words after the wake phrase, including same-utterance commands.
+// 호출어와 같은 발화에 포함된 명령까지 포함해 호출어 뒤의 내용만 반환한다.
 export function detectWakeWord(text: string) {
   const match = WAKE_WORD.exec(text);
   return match ? { wakeWord: match[0], command: text.slice(match.index + match[0].length).replace(/^[\s,.!?]+/, "").trim() } : null;

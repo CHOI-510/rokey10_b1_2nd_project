@@ -53,7 +53,7 @@ export default function CameraFeed({ camera, main = false }: { camera: Camera; m
   return (
     <div className={`relative overflow-hidden rounded-[10px] bg-[#202b39] ${main ? "aspect-[4/3] w-full lg:aspect-[8/5]" : "h-20 w-24 shrink-0 xl:h-24 xl:w-32"}`}>
       {visibleFrame ? (
-        // Live JPEG blobs change continuously; the Next.js image optimizer isn't applicable.
+        // 실시간 JPEG 데이터는 계속 바뀌므로 Next.js 이미지 최적화를 적용하지 않는다.
         // eslint-disable-next-line @next/next/no-img-element
         <img src={visibleFrame.url} alt={`${cameraInfo[camera].title} 실시간 카메라 화면`} className="absolute inset-0 h-full w-full object-contain" />
       ) : (

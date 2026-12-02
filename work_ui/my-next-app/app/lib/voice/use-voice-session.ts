@@ -7,7 +7,7 @@ import { WhisperSession, type VoiceSnapshot } from "./whisper-session";
 
 const initialSnapshot: VoiceSnapshot = { status: "off", transcript: "", remaining: 5, pending: 0 };
 
-// Invoke once in the dashboard; desktop/mobile indicators share this microphone session.
+// 대시보드에서 한 번만 호출하며, 데스크톱과 모바일 표시가 같은 마이크 세션을 공유한다.
 export function useVoiceSession() {
   const [snapshot, setSnapshot] = useState(initialSnapshot);
   const [lastRecord, setLastRecord] = useState<Conversation | null>(null);
@@ -23,7 +23,7 @@ export function useVoiceSession() {
       const record = getConversations()[0];
       if (record) { setLastRecord(record); setSaveStatus("saved"); }
     } catch { setError("브라우저 기록을 읽지 못했어요. 저장 공간과 브라우저 설정을 확인해 주세요."); }
-    // Defer one task so React Strict Mode cleanup cancels the first automatic attempt.
+    // React Strict Mode의 정리 함수가 첫 자동 실행을 취소할 수 있도록 다음 실행 시점으로 미룬다.
     const automaticStart = setTimeout(() => start(), 0);
     return () => {
       clearTimeout(automaticStart);

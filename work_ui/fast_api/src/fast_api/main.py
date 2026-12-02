@@ -1,52 +1,31 @@
+"""앱 구성과 시작·종료를 관리하며, HTTP 요청 처리는 라우터에 둔다."""
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI
 
-from fast_api.integrations.rosbridge import CameraBridge, CameraSettings
+from fast_api.integrations.rosbridge import RosbridgeClient, RosbridgeSettings
+from fast_api.routers import cameras, health, root
+from fast_api.services.camera_service import CameraService, CameraSettings
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    bridge = CameraBridge(CameraSettings.from_env())
-    app.state.cameras = bridge
-    bridge.start()
+    rosbridge = RosbridgeClient(RosbridgeSettings.from_env())
+    camera_service = CameraService(rosbridge, CameraSettings.from_env())
+    app.state.rosbridge = rosbridge
+    app.state.camera_service = camera_service
     try:
+        await rosbridge.start()
+        await camera_service.start()
         yield
     finally:
-        await bridge.stop()
+        try:
+            await camera_service.close()
+        finally:
+            await rosbridge.close()
 
 
 app = FastAPI(lifespan=lifespan)
-
-
-@app.get("/")
-def read_root():
-    return {"Hello": "World"}
-
-
-@app.get("/items/{item_id}")
-def read_item(item_id: int, q: str | None = None):
-    return {"item_id": item_id, "q": q}
-
-
-@app.get("/api/cameras")
-async def camera_status(request: Request):
-    return JSONResponse(request.app.state.cameras.status(), headers={"Cache-Control": "no-store"})
-
-
-@app.get("/api/cameras/{camera}/frame")
-async def camera_frame(camera: str, request: Request):
-    bridge = request.app.state.cameras
-    camera = camera.upper()
-    if camera not in bridge.settings.topics:
-        raise HTTPException(404, "Unknown camera")
-    jpeg = bridge.snapshot(camera)
-    if jpeg is None:
-        raise HTTPException(503, "Camera signal unavailable", headers={"Cache-Control": "no-store", "Retry-After": "1"})
-    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
-
-
-@app.get("/health")
-async def health(request: Request):
-    return {"ok": True, "rosbridge_connected": request.app.state.cameras.connected}
+app.include_router(root.router)
+app.include_router(cameras.router)
+app.include_router(health.router)

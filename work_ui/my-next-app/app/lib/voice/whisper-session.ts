@@ -4,7 +4,7 @@ export type VoiceStatus = "off" | "starting" | "waiting" | "listening" | "finish
 export type VoiceSnapshot = { status: VoiceStatus; transcript: string; remaining: number; pending: number };
 type Callbacks = { onChange: (snapshot: VoiceSnapshot) => void; onRecord: (record: Conversation) => void | Promise<void>; onError: (message: string) => void };
 
-// Complete MediaRecorder files are sent in order. Timeslice fragments are NOT standalone files.
+// 완성된 MediaRecorder 파일을 순서대로 전송한다. 시간 단위로 나눈 조각은 독립된 파일이 아니다.
 export class WhisperSession {
   private callbacks: Callbacks;
   private stream?: MediaStream;
@@ -72,7 +72,7 @@ export class WhisperSession {
         this.analyser.getFloatTimeDomainData(samples);
         const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
         const now = Date.now();
-        // Simple energy VAD: tune this threshold for the actual microphone/workshop noise.
+        // 음량 기반 음성 감지: 실제 마이크와 작업장 소음에 맞춰 임계값을 조정한다.
         if (rms > 0.02) { this.speechAt = now; this.segmentHasSpeech = true; }
         if (this.conversation && now - this.speechAt >= SILENCE_MS) {
           void this.stop("silence");
@@ -127,7 +127,7 @@ export class WhisperSession {
         if (!text) return;
         if (!this.conversation) {
           const wake = detectWakeWord(text);
-          if (!wake) return; // Never persist ambient speech before a wake word.
+          if (!wake) return; // 호출어를 감지하기 전의 주변 음성은 저장하지 않는다.
           this.conversation = { id: crypto.randomUUID(), startedAt: new Date().toISOString(), wakeWord: wake.wakeWord, parts: wake.command ? [wake.command] : [] };
           this.speechAt = Math.max(this.speechAt, Date.now());
           if (this.running) this.status = "listening";
@@ -138,7 +138,7 @@ export class WhisperSession {
         if (!this.cancelled) {
           this.failed = true;
           this.callbacks.onError(error instanceof Error ? error.message : "Whisper 연결에 실패했어요.");
-          // Do not await stop here: stop drains this queue, including the current request.
+          // stop은 현재 요청을 포함한 대기열이 끝나기를 기다리므로 여기서는 await하지 않는다.
           void this.stop("error");
         }
       } finally { this.pending--; this.emit(); }
@@ -158,7 +158,7 @@ export class WhisperSession {
       const recorder = this.recorder;
       if (recorder && recorder.state !== "inactive") recorder.stop();
       await this.segmentDone;
-      // onstop enqueues the final file before this continuation runs.
+      // 이후 처리가 실행되기 전에 onstop이 마지막 파일을 대기열에 추가한다.
       this.release();
       await this.queue;
       if (!this.cancelled && this.conversation) {
@@ -196,7 +196,7 @@ export class WhisperSession {
 
   dispose() {
     this.disposed = true;
-    // Finish and persist a partial conversation on navigation, then release the microphone.
+    // 화면을 벗어날 때 진행 중인 대화를 종료하고 저장한 뒤 마이크를 해제한다.
     if (this.status !== "off") void this.stop("manual");
     else { this.cancelled = true; this.release(); }
   }

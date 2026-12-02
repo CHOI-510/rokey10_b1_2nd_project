@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
       { source: "/api/cameras/:path*", destination: `${api}/api/cameras/:path*` },
     ];
   },
-  /* config options here */
+  /* Next.js 설정 */
   experimental: {
     agentFeedback: true,
   },

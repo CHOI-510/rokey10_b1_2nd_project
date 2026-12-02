@@ -1,1 +1,1 @@
-"""Connections to the ROS system; this API never opens a camera or UDP port."""
+"""ROS 시스템과 연결하며, 카메라 장치나 UDP 포트를 직접 열지 않는다."""

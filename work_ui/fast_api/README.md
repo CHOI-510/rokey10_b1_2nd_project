@@ -14,6 +14,42 @@ rosbridge WebSocket으로 구독한다. FastAPI 프로세스마다 연결 하나
 통과시키지 않는다. 이번 구현 범위는 카메라 표시이며 상태·작업 명령 API는 별도 구현 대상이다.
 `work_ui` 밖의 코드와 바탕화면 `test` 코드는 수정하지 않는다.
 
+## 코드 구조
+
+기존 패키지명 `fast_api`와 실행 경로 `fast_api.main:app`를 유지한다.
+
+```text
+src/fast_api/
+├── main.py                       # 객체 생성, lifespan, 라우터 등록
+├── routers/
+│   ├── cameras.py                # /api/cameras, JPEG 프레임 HTTP 응답
+│   ├── health.py                 # /health
+│   ├── root.py                   # 기존 /, /items 예제 API 유지
+│   └── dependencies.py           # app.state의 공유 객체 주입
+├── services/
+│   └── camera_service.py         # 카메라 설정, JPEG 검증, 캐시, 신호 만료
+├── integrations/
+│   └── rosbridge.py              # 공통 WebSocket 연결, 구독, 메시지 분배, 재연결
+└── schemas/
+    ├── camera.py                 # 카메라 상태 응답 모델
+    └── health.py                 # 서버 상태 응답 모델
+```
+
+- `main.py`가 `RosbridgeClient` 하나와 `CameraService` 하나를 생성한다.
+  연결 작업은 백그라운드에서 실행하므로 ROS가 꺼져 있어도 HTTP 서버는 시작된다.
+  종료 시 카메라 구독을 해제한 뒤 rosbridge 연결 작업을 취소한다.
+- `RosbridgeClient`는 카메라 종류나 JPEG, HTTP를 알지 않는다. `subscribe()`로 등록한
+  토픽과 타입·옵션·콜백을 보관하고 재연결 시 다시 구독한다. 같은 토픽의 여러 소비자는
+  하나의 ROS 구독을 공유하며 마지막 소비자가 해제될 때 `unsubscribe`를 전송한다.
+  수신 콜백은 동기 함수이므로 오래 걸리는 추론이나 외부 I/O를 콜백에서 실행하지 않는다.
+- `CameraService`는 rosbridge 메시지에서 JPEG를 추출하고 카메라별 최신 프레임만 보관한다.
+  연결이 끊기면 캐시를 비우며 `get_frame()`은 신호가 없거나 만료됐을 때 `None`을 반환한다.
+- 라우터가 서비스 결과를 HTTP 상태 코드로 변환한다. 서비스에서 `HTTPException`이나
+  `Response`를 사용하지 않는다. `schemas`의 응답 모델은 OpenAPI에도 반영된다.
+- 새 기능은 별도 서비스와 라우터로 추가한다. 공유 클라이언트는 `get_rosbridge()`로,
+  카메라 서비스는 `get_camera_service()`로 주입한다. 요청마다 ROS 연결을 새로 만들지 않는다.
+  작업 명령을 위한 `call_service`는 이번 리팩터링 범위에 포함하지 않는다.
+
 ## 실행
 
 아래 명령의 기준 디렉토리는 저장소 루트다. 각 서버는 별도 터미널에서 실행한다.
@@ -100,5 +136,5 @@ cd work_ui/fast_api
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 ```
 
-프레임 검증·캐시 공유·신호 만료·HTTP 응답·연결 단절과 재구독을 테스트한다.
+프레임 검증·캐시 공유·신호 만료·HTTP 응답 모델·연결 단절과 재구독·일반 토픽의 구독 공유·ROS 장애 시 시작과 종료를 테스트한다.
 실제 영상은 위 실행 절차 후 UI와 `/api/cameras`에서 확인한다.

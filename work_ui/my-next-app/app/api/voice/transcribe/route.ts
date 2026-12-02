@@ -2,7 +2,7 @@ const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 const AUDIO_TYPES = new Set(["audio/webm", "audio/mp4", "audio/ogg", "audio/wav"]);
 
 export async function POST(request: Request) {
-  // This endpoint is intended for the local UI. Add authentication before a public deployment.
+  // 로컬 UI용 API다. 외부에 공개 배포하기 전에 인증을 추가한다.
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin) {
     return Response.json({ error: "허용되지 않은 요청입니다." }, { status: 403 });
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     form.append("file", file);
     form.append("model", "whisper-1");
     form.append("response_format", "json");
-    // Let Whisper detect Korean/English rather than forcing a language for the wake word.
+    // 호출어 인식을 위해 언어를 고정하지 않고 Whisper가 한국어와 영어를 감지하도록 한다.
     const response = await fetch("https://api.openai.com/v1/audio/transcriptions", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}` },
