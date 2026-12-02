@@ -20,6 +20,7 @@ from work_common.errors import ErrorCode
 from .motion import MotionError
 
 JOINTS = [f'joint_{i}' for i in range(1, 7)]
+START_CHECK_DEG = 0.5   # 계획 경로 첫 점이 요청한 출발 관절값과 이 안이어야 함
 TOUCH_LINKS = ['tool0', 'link_6', 'bracket_link', 'camera_link', 'rg2_base_link',
                'rg2_left_outer_knuckle', 'rg2_left_inner_knuckle', 'rg2_left_inner_finger',
                'rg2_right_outer_knuckle', 'rg2_right_inner_knuckle', 'rg2_right_inner_finger']
@@ -96,22 +97,23 @@ class MoveItPlanner:
         return self.action.wait_for_server(timeout_sec=timeout) and self.scene.wait_for_service(timeout_sec=timeout)
 
     # ------------------------------------------------------------ 계획
-    def plan_joints(self, q_deg, label='move', max_points=12, kinds=('ptp', 'ompl')):
+    def plan_joints(self, q_deg, label='move', max_points=12, kinds=('ptp', 'ompl'), start_deg=None):
         """관절 목표(deg)까지 충돌 없는 경로 -> (경유 관절값 목록, 'ptp' | 'ompl'). kinds 순서로 시도, 다 안 되면 MotionError.
-        ptp = Pilz PTP (관절 공간 직선 = DSR movej 와 같은 경로), ompl = 우회 경로 (경유점을 솎아 movesj 로 보냄)."""
+        ptp = Pilz PTP (관절 공간 직선 = DSR movej 와 같은 경로), ompl = 우회 경로 (경유점을 솎아 movesj 로 보냄).
+        start_deg: 계획 출발 관절값 (DSR 에서 읽은 값). 주면 /joint_states 대신 이 값에서 계획한다 -> 실행 직전에 같은지 비교."""
         last = None
         for kind in kinds:
             try:
                 if kind == 'ptp':
-                    return self._plan(q_deg, label, max_points, 'pilz_industrial_motion_planner', 'PTP'), 'ptp'
-                return self._plan(q_deg, label, max_points), 'ompl'
+                    return self._plan(q_deg, label, max_points, 'pilz_industrial_motion_planner', 'PTP', start_deg), 'ptp'
+                return self._plan(q_deg, label, max_points, start_deg=start_deg), 'ompl'
             except MotionError as e:
                 last = e
                 if self.log and kind == 'ptp' and 'ompl' in kinds:
                     self.log.warn(f'{label}: 직선(PTP) 경로 불가 -> OMPL 로 우회 경로 계획 ({e.message})')
         raise last or MotionError('', f'MoveIt {label}: 계획 방식이 지정되지 않음')
 
-    def _plan(self, q_deg, label, max_points, pipeline='', planner=''):
+    def _plan(self, q_deg, label, max_points, pipeline='', planner='', start_deg=None):
         from moveit_msgs.action import MoveGroup
         from moveit_msgs.msg import Constraints, JointConstraint
         goal = MoveGroup.Goal()
@@ -122,6 +124,9 @@ class MoveItPlanner:
         r.max_velocity_scaling_factor = float(self.vel_scale)
         r.max_acceleration_scaling_factor = float(self.acc_scale)
         r.start_state.is_diff = True
+        if start_deg is not None:                      # 늦게 오는 /joint_states 대신 DSR 에서 방금 읽은 관절값에서 계획
+            r.start_state.joint_state.name = list(JOINTS)
+            r.start_state.joint_state.position = [math.radians(float(v)) for v in start_deg]
         c = Constraints()
         for name, v in zip(JOINTS, q_deg):
             jc = JointConstraint()
@@ -151,6 +156,9 @@ class MoveItPlanner:
         pts = [[math.degrees(p.positions[i]) for i in idx] for p in traj.points]
         if len(pts) < 2:
             raise MotionError('', f'MoveIt {label}: 계획 경로가 비어 있음')
+        if start_deg is not None and max(abs(a - float(b)) for a, b in zip(pts[0], start_deg)) > START_CHECK_DEG:
+            raise MotionError('', f'MoveIt {label}: 계획 출발점이 요청한 출발 관절값과 다름 '
+                              f'({[round(v, 1) for v in pts[0]]} != {[round(float(v), 1) for v in start_deg]})')
         pts = pts[1:]                                  # 시작점(현재 자세) 제외
         if len(pts) > max_points:                      # 고르게 솎되 마지막(목표)은 남긴다
             step = (len(pts) - 1) / (max_points - 1)

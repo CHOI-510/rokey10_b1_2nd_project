@@ -108,8 +108,13 @@ class FakePlanner:
     def ready(self, timeout=0.0):
         return self.up
 
-    def plan_joints(self, q, label='move', max_points=12, kinds=('ptp', 'ompl')):
+    on_plan = None                               # 계획 직후에 할 일 (계획과 실행 사이 자세가 바뀌는 경우 등)
+
+    def plan_joints(self, q, label='move', max_points=12, kinds=('ptp', 'ompl'), start_deg=None):
         self.calls.append((label, kinds))
+        self.starts = getattr(self, 'starts', []) + [None if start_deg is None else list(start_deg)]
+        if self.on_plan:
+            self.on_plan()
         if self.fail > 0:
             self.fail -= 1
             raise MotionError('', f'MoveIt {label}: 계획 실패 (충돌)')
@@ -119,6 +124,7 @@ class FakePlanner:
 
     def set_world(self, boxes):
         self.scene = [b[0] for b in boxes]
+        self.world_sets = getattr(self, 'world_sets', 0) + 1
 
     attach_fails = False
 
@@ -505,3 +511,30 @@ def test_moveit_joint_limits_match_robot_code():
         assert j['has_position_limits']
         assert math.degrees(j['max_position']) == pytest.approx(lim, abs=0.01)
         assert math.degrees(j['min_position']) == pytest.approx(-lim, abs=0.01)
+
+
+def test_plan_starts_from_dsr_joints_and_is_dropped_if_robot_moved():
+    """계획은 DSR 에서 읽은 관절값에서 하고, 보내기 직전에 관절이 그 값과 다르면 그 계획으로는 움직이지 않는다."""
+    p = FakePlanner()
+    m = motion(planner=p)
+    m.dr.q = [-50.0] * 6
+    m.move_to(GOAL)
+    assert p.starts[-1] == [-50.0] * 6 and m.dr.log[-1] == ('movej', GOAL)
+    m.dr.q = [-50.0] * 6
+    p.on_plan = lambda: setattr(m.dr, 'q', [-48.0] + [-50.0] * 5)   # 계획 뒤 2° 움직임 (펜던트 · 다른 명령)
+    before = list(m.dr.log)
+    with pytest.raises(MotionError) as e:
+        m.move_to([500.0, 0.0, 450.0, 0.0, 90.0, 90.0])
+    assert '출발 자세' in e.value.message and m.dr.log == before
+
+
+def test_scene_is_sent_again_before_every_large_move():
+    """move_group 이 두 명령 사이에 다시 떠서 내려간 걸 못 봤어도, 큰 이동 직전에 장면 · 쥔 공구를 다시 넣는다."""
+    p = FakePlanner()
+    m = motion(planner=p)
+    m.approach_board(GraspTarget(point_mm=[769.0, -50.0, 395.0]), TOOL)
+    m.grip(14.0, 20)
+    p.scene, p.held = [], []                     # 새 move_group: 장면이 비어 있음 (ready 는 계속 True)
+    m.move_to(GOAL)
+    assert p.scene == ['desk', 'pegboard', 'operator_zone', 'mat'] and p.held[-1] == 'attach'
+    assert m.dr.log[-1] == ('movej', GOAL)
