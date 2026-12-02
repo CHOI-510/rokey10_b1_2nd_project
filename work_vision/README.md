@@ -54,7 +54,7 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 - **base 기준, mm, deg.** `GraspTarget.point_mm` = 잡을 점. **z:** 손목 카메라는 depth 로 잰 공구 표면, top_view 는 작업대 윗면.
 - `HookState.point_mm` 은 그 후크의 `board.yaml` 고정 위치다 (화면에서 재지 않음). 공구는 판 앞에 떠서 매달려 있으므로,
   꺼낼 때는 로봇이 그 후크 앞 depth 측정 위치(`MoveTo('board')`, x = `view_x_mm`)로 간 뒤 **비전이 손목 depth 로 잡을 점을 다시 잰다** (`LocateTools`, 과정 `hook_refine`).
-- `yaw_deg` = 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. 로봇은 **TCP +X 를 이 방향에 맞춰** 잡는다. 그래서 걸 때 고리가 항상 같은 쪽에 온다.
+- `yaw_deg` = 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. 로봇은 **머리가 손목 카메라 반대쪽(TCP −Y)을 향하게** 돌려 잡는다 (비전은 이 값만 정확히 주면 되고, 그리퍼 축 변환은 로봇이 한다). 그래서 걸 때 고리가 항상 같은 쪽(위)에 온다.
 - `cameras.yaml tools.<공구>.grasp_offset_mm` 은 **null 유지** (PCA 방식은 이 값이 있으면 그 공구 좌표를 내지 않는다). 아래는 예전 방식 설명.
   비워 두면 마스크 길이의 25% 지점을 잡는다. 걸기는 손목 카메라의 `ring_mm`·`pin_mm` 으로 보정하므로 없어도 되지만, 같은 곳을 잡을수록 보정량이 작아진다. 값은 로봇 담당과 맞춘다.
 - 고정 카메라(`top_view`): 호모그래피(픽셀 → 작업대 XY) + `table_z_mm` (z = 작업대 윗면. 공구 높이는 모르므로 잡는 높이는 로봇이 정한다).
