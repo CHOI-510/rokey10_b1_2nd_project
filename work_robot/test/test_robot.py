@@ -174,7 +174,7 @@ def test_missing_robot_config_never_moves(node, change, goal):
 
 
 def test_no_workspace_or_pose_never_moves(node):
-    assert node.do_move_to(Handle(MoveTo.Goal(pose_name='home'))).error_code == ErrorCode.UNKNOWN_POSE
+    assert node.do_move_to(Handle(MoveTo.Goal(pose_name='view_assembly'))).error_code == ErrorCode.UNKNOWN_POSE   # null 자세
     assert node.do_move_to(Handle(MoveTo.Goal(pose_name='tray'))).success
     node.motion.calls.clear()
     node.workspace = None

@@ -117,3 +117,13 @@ PYTHONPATH=work_common:work_robot:$PYTHONPATH python3 -m pytest -q work_robot/te
 | 움직이다 혼자 멈춤 (`CONTROL_LOST`) | 관제 heartbeat 가 1초 끊겼다. 관제 PC 부하·네트워크, 다른 PC 면 같은 `ROS_DOMAIN_ID` 인지 |
 | 펜던트를 풀었는데 재개가 안 됨 | `SAFE_OFF` 상태에서 `cli resume` 해야 서보가 켜진다. 보호 정지(`SAFETY_STOP`)·`NOT_READY` 는 펜던트에서 먼저 해제 |
 | fake 모드에서 내 코드가 안 돈다 | `robot:=true` 를 안 줬다. 안 주면 fake 로봇이 대신한다 |
+
+## 로봇 담당 구현 (`dsr_motion.py`, 2026-12-02)
+`robot_node.py` 의 import 를 `dsr_motion_template` → `dsr_motion` 으로 바꿨다. 템플릿은 그대로 둔다.
+- 출처: core_project `pegboard_pick` 실물 시험 코드(2026-11-30~12-01). **실물 검증:** 판 앞 직선 진입, 고리에서 빼기(외력 감시), 후퇴, 매트 위로 옮겨 아래로 돌리기, 접촉 감지 놓기. **미검증(저속 확인 필요):** `approach_table`, `to_hang_view`, `hang`.
+- 스레드: DSR_ROBOT2 전용 노드(동작), 상태 노드(0.1 초마다 상태·RG2 읽기 → `state()`·`safety()` 는 저장값), 정지 노드(`stop()`·`recover_safe_off()`).
+- 빈손 판정: RG2 폭 원시값 ≤ `gripper.empty_raw_mm` + `empty_margin_mm` 이면 열고 잡기 전 자리로 빠진 뒤 `GRASP_FAILED` (grip 비트는 빈손에도 켜짐). `grip_width()` 는 패드 간격(원시값 − `width_offset_mm`).
+- 측정 자세: 관제가 `MoveTo('board')`(후크 위치 y, z + x = `board.view_x_mm` 450)로 보낸다. 진입은 잡을 점 앞 `board.approach_mm`(100)에서. 판 앞면 `board.front_x_mm`(818)으로 핑거 끝 충돌을, `board.max_standoff_mm`(120)으로 depth 이상(판에서 너무 먼 잡을 점)을 움직이기 전에 거절한다.
+- 매트 높이 depth 보정은 없다 (로봇은 카메라를 쓰지 않음) → 평평한 매트 위에만 놓는다. 접촉 감지 범위는 놓기 자세 아래 `place.probe_mm`.
+- DsrMotion 만 읽는 키: `robot.tcp_name·tcp_z_mm·tool_weight_name·vel_fast·acc_fast·vel_slow·acc_slow`, `gripper.width_offset_mm·empty_raw_mm·empty_margin_mm`, `board.front_x_mm·max_standoff_mm·retract_mm·grasp_depth_mm·finger_tip_ahead_mm·tip_board_clear_mm·lift_force_abort_n`, `place.*`, `table.*`, `hang.*`.
+- 시험: `work_robot/test/test_dsr_motion.py` (가짜 두산 API·가짜 RG2 로 순서와 실패 처리만).

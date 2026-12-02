@@ -1,0 +1,653 @@
+# STATUS: DONE (실물 시험 전) | 로봇 | DSR M0609 + OnRobot RG2 실제 제어
+"""motion.py 의 Motion 을 두산 DSR_ROBOT2 + RG2(Modbus TCP)로 구현한다. robot_node 는 import 한 줄로 이 클래스를 쓴다.
+
+출처: core_project pegboard_pick (2026-11-30~12-01 실물 시험한 타공판 꺼내기·놓기 코드)를 팀 구조로 옮김.
+  - 판 앞 직선 진입 · 고리에서 빼기(외력 감시) · 후퇴 · 매트 위로 옮겨 아래로 돌리기 · 접촉 감지 놓기 = 실물 검증
+  - 작업대 집기(approach_table) · 걸기(to_hang_view, hang) = 새로 작성, 실물 미검증 (저속 확인 필요)
+  - 카메라는 쓰지 않는다 (잡을 점은 비전이 손목 depth 로 잼). 매트 높이 depth 보정은 아직 없음 -> 평평한 매트 위에만 놓는다
+
+스레드 (DSR_ROBOT2 는 전역 노드 하나에서 서비스를 부른다 -> 같은 노드를 여러 스레드가 쓰면 안 됨)
+  - DSR_ROBOT2 전용 노드 : 동작 함수(한 번에 goal 하나) + 처음 연결. self._dr_lock 으로 한 번에 하나
+  - 상태 노드 + 스레드   : get_robot_state · check_motion · RG2 상태를 0.1 초마다 읽어 둔다 -> state() · safety() 는 저장값
+  - 정지 노드            : stop() (MoveStop, 다른 스레드에서 불림) · recover_safe_off()
+  RG2 는 Modbus 연결 하나를 lock 으로 나눠 쓴다."""
+import math
+import threading
+import time
+
+import numpy as np
+
+from work_common.errors import ErrorCode
+from work_common.types import RobotGrip, RobotMotion, RobotSafety
+
+from .motion import Motion, MotionError, dsr_safety
+
+POLL_S = 0.1
+SERVICE_TIMEOUT_S = 1.0
+DR_QSTOP = 1                   # MoveStop.stop_mode
+CONTROL_RESET_SAFET_OFF = 3    # SetRobotControl
+JOINT_LIMIT_DEG = (360.0, 360.0, 150.0, 360.0, 360.0, 360.0)   # M0609 (J3 +-150)
+
+# robot.yaml 에 없을 때 쓰는 값 (DsrMotion 만 읽는 키). 출처: core_project pegboard_core.DEFAULTS / pegboard.yaml 실측
+DEFAULTS = {
+    'robot': {'tcp_name': 'Pegboard_RG2_v1', 'tcp_z_mm': 208.4, 'tool_weight_name': 'Tool Weight',
+              'vel': 60, 'acc': 60, 'vel_fast': [100, 60], 'acc_fast': [200, 120],
+              'vel_slow': [60, 60], 'acc_slow': [90, 90], 'reach_tol_mm': 3.0, 'reach_tol_deg': 2.0},
+    'gripper': {'width_offset_mm': 10.3, 'empty_raw_mm': 11.2, 'empty_margin_mm': 3.0, 'move_timeout_s': 5.0},
+    'board': {'approach_mm': 100.0, 'front_x_mm': None, 'retract_mm': 150.0, 'grasp_depth_mm': -4.0, 'finger_tip_ahead_mm': 22.0,
+              'tip_board_clear_mm': 1.5, 'max_standoff_mm': 120.0, 'lift_force_abort_n': 35.0, 'lift_mm': 30.0},
+    'place': {'clear_mm': 100.0, 'slow_mm': 5.0, 'slow_vel': [5, 10], 'slow_acc': [20, 20], 'contact': True,
+              'probe_mm': 20.0, 'contact_n': 6.0, 'settle_s': 0.3, 'release_delay_s': 0.2},
+    'table': {'approach_mm': 100.0, 'grasp_dz_mm': 25.0, 'lift_mm': 100.0},
+    'hang': {'entry_mm': 60.0, 'lift_mm': 30.0, 'drop_mm': 5.0, 'retract_mm': 120.0},
+}
+
+
+# ---------------------------------------------------------------- 자세 계산 (두산 ZYZ, deg)
+def zyz_matrix(a, b, c):
+    a, b, c = (math.radians(v) for v in (a, b, c))
+
+    def rz(t):
+        return np.array([[math.cos(t), -math.sin(t), 0], [math.sin(t), math.cos(t), 0], [0, 0, 1]])
+
+    ry = np.array([[math.cos(b), 0, math.sin(b)], [0, 1, 0], [-math.sin(b), 0, math.cos(b)]])
+    return rz(a) @ ry @ rz(c)
+
+
+def zyz_angles(R):
+    R = np.asarray(R, dtype=float)
+    sb = math.hypot(R[0, 2], R[1, 2])
+    b = math.degrees(math.atan2(sb, R[2, 2]))
+    if sb > 1e-6:
+        return [math.degrees(math.atan2(R[1, 2], R[0, 2])), b, math.degrees(math.atan2(R[2, 1], -R[2, 0]))]
+    if R[2, 2] > 0:
+        return [math.degrees(math.atan2(R[1, 0], R[0, 0])), b, 0.0]
+    return [math.degrees(math.atan2(-R[1, 0], -R[0, 0])), b, 0.0]
+
+
+def along_tool_z(pose, d_mm):
+    """같은 방향으로 툴 z 를 따라 d_mm (음수 = 뒤로)."""
+    p = np.asarray(pose[:3], float) + d_mm * zyz_matrix(*pose[3:6])[:, 2]
+    return [*map(float, p), *map(float, pose[3:6])]
+
+
+def shifted(pose, dx=0.0, dy=0.0, dz=0.0):
+    return [float(pose[0]) + dx, float(pose[1]) + dy, float(pose[2]) + dz, *map(float, pose[3:6])]
+
+
+def down_pose(point, yaw_deg, z):
+    """그리퍼가 아래(툴 z = base -z)를 보고 툴 +X 가 yaw_deg(base +X 에서 반시계)를 향하는 posx."""
+    x = np.array([math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg)), 0.0])
+    zz = np.array([0.0, 0.0, -1.0])
+    R = np.column_stack([x, np.cross(zz, x), zz])
+    return [float(point[0]), float(point[1]), float(z), *zyz_angles(R)]
+
+
+def angle_between(abc1, abc2):
+    Ra, Rb = zyz_matrix(*abc1), zyz_matrix(*abc2)
+    return math.degrees(math.acos(max(-1.0, min(1.0, (np.trace(Ra.T @ Rb) - 1) / 2))))
+
+
+def board_grasp(point_mm, abc, cfg_board, board_x_mm=None):
+    """비전이 손목 depth 로 잰 잡을 점(손잡이 앞면) -> 잡는 TCP 자세. 판 쪽 한계도 검사한다.
+    TCP x = 앞면 x + grasp_depth_mm (core_project 실측: 드라이버 앞면이 TCP 보다 4.07 mm 깊음 -> -4).
+    거절: 잡을 점이 판 앞면에서 max_standoff_mm 보다 멀거나(depth 이상), 핑거 끝이 판에 닿을 때."""
+    grasp = [float(point_mm[0]) + float(cfg_board['grasp_depth_mm']), float(point_mm[1]), float(point_mm[2]),
+             *map(float, abc)]
+    if board_x_mm is not None:
+        standoff = float(board_x_mm) - float(point_mm[0])
+        if standoff > float(cfg_board['max_standoff_mm']):
+            raise MotionError('APPROACH', f'잡을 점 x {point_mm[0]:.1f} 가 판 앞면 {board_x_mm} 에서 {standoff:.0f} mm 앞 '
+                              f'(> {cfg_board["max_standoff_mm"]}) - depth 측정 오류로 보고 움직이지 않음',
+                              ErrorCode.INVALID_REQUEST)
+        tip = grasp[0] + float(cfg_board['finger_tip_ahead_mm'])
+        limit = float(board_x_mm) - float(cfg_board['tip_board_clear_mm'])
+        if tip > limit:
+            raise MotionError('APPROACH', f'핑거 끝 x {tip:.1f} 가 판 앞면 {board_x_mm} - 여유 '
+                              f'{cfg_board["tip_board_clear_mm"]} 를 넘음 (잡을 점 x {point_mm[0]:.1f})',
+                              ErrorCode.INVALID_REQUEST)
+    return grasp
+
+
+def unwrap_joints(q, cur):
+    """ikin 은 -180~180 으로 답하지만 관절은 +-360 까지 -> 현재에 가까운 쪽."""
+    out = []
+    for v, c, lim in zip(q, cur, JOINT_LIMIT_DEG):
+        cands = [v] if lim < 360 else [v + k * 360.0 for k in (-1, 0, 1)]
+        cands = [x for x in cands if abs(x) <= lim] or [v]
+        out.append(min(cands, key=lambda x: abs(x - c)))
+    return out
+
+
+def _merged(cfg_robot):
+    out = {}
+    for sec, vals in DEFAULTS.items():
+        out[sec] = {**vals, **{k: v for k, v in (cfg_robot.get(sec) or {}).items() if v is not None}}
+    return out
+
+
+# ---------------------------------------------------------------- RG2 (Modbus TCP)
+class RG2:
+    """OnRobot RG2. 레지스터 단위 0.1 mm · 0.1 N. 폭 읽기(267)는 원시값 = 패드 간격 + 약 10.3 mm
+    (core_project 실측: 빈손으로 끝까지 닫아도 11.2 mm 가 나오고 grip 비트도 켜진다)."""
+
+    def __init__(self, host, port=502, unit=65):
+        from pymodbus.client import ModbusTcpClient
+        self.client = ModbusTcpClient(host, port=int(port), timeout=1)
+        self.unit, self.lock = unit, threading.Lock()
+        self.connected = bool(self.client.connect())
+
+    def _read(self, addr):
+        with self.lock:
+            r = self.client.read_holding_registers(address=addr, count=1, slave=self.unit)
+        if r.isError():
+            raise ConnectionError(f'RG2 읽기 실패 (reg {addr}): {r}')
+        return r.registers[0]
+
+    def move(self, width_mm, force_n):
+        values = [int(round(force_n * 10)), int(round(max(0.0, width_mm) * 10)), 16]
+        with self.lock:
+            r = self.client.write_registers(address=0, values=values, slave=self.unit)
+        if r.isError():
+            raise ConnectionError(f'RG2 명령 실패: {r}')
+
+    def raw_width(self):
+        return self._read(267) / 10.0
+
+    def status(self):
+        """(동작 중, grip 감지)"""
+        bits = self._read(268)
+        return bool(bits & 1), bool(bits & 2)
+
+
+# ---------------------------------------------------------------- DsrMotion
+class DsrMotion(Motion):
+    def __init__(self, node, cfg, dr=None, gripper=None, connect=True):
+        super().__init__()
+        self.node, self.cfg = node, cfg
+        self.rc = cfg.load('robot')
+        self.p = _merged(self.rc)
+        self.ns = self.rc['robot'].get('namespace') or 'dsr01'
+        self.log = node.get_logger() if node is not None else None
+        self.dr, self.rg = dr, gripper
+        self._dr_lock, self._stop_lock = threading.RLock(), threading.Lock()
+        self._cache = {'robot_state': None, 'motion': None, 'busy': None, 'grip': None, 'raw': None, 't': 0.0,
+                       'error': '연결 전'}
+        self.ready = dr is not None
+        self.held = None              # 쥐고 있는 공구 (tool dict)
+        self._after = None            # retreat 가 갈 자세 (놓기 위 / 후크 앞)
+        self._closing = threading.Event()
+        if connect:
+            threading.Thread(target=self._connect, daemon=True).start()
+
+    # ------------------------------------------------------------ 연결 · 상태 읽기
+    def _info(self, msg):
+        if self.log:
+            self.log.info(msg)
+
+    def _warn(self, msg):
+        if self.log:
+            self.log.warn(msg)
+
+    def _connect(self):
+        """DSR_ROBOT2 노드·RG2 연결, TCP·툴 무게 설정 (움직이지 않음). 끝나야 ready."""
+        import rclpy
+        from dsr_msgs2.srv import CheckMotion, GetRobotState, MoveStop, SetRobotControl
+        try:
+            self._poll_node = rclpy.create_node('work_robot_dsr_state', namespace=self.ns)
+            self._stop_node = rclpy.create_node('work_robot_dsr_stop', namespace=self.ns)
+            pre = 'dsr_controller2/'
+            self._cli_state = self._poll_node.create_client(GetRobotState, pre + 'system/get_robot_state')
+            self._cli_motion = self._poll_node.create_client(CheckMotion, pre + 'motion/check_motion')
+            self._cli_stop = self._stop_node.create_client(MoveStop, pre + 'motion/move_stop')
+            self._cli_control = self._stop_node.create_client(SetRobotControl, pre + 'system/set_robot_control')
+            self._srv = (GetRobotState, CheckMotion, MoveStop, SetRobotControl)
+            if self.rg is None:
+                g = self.rc['gripper']
+                self.rg = RG2(g['host'], g.get('port', 502))
+                if not self.rg.connected:
+                    self._warn(f'RG2 연결 실패 {g["host"]}:{g.get("port", 502)}')
+            threading.Thread(target=self._poll_loop, daemon=True).start()
+            tries = 0
+            while not self._cli_state.wait_for_service(timeout_sec=1.0):
+                if self._closing.is_set() or not rclpy.ok():
+                    return
+                if tries % 10 == 0:                  # 10 초마다 한 번만 알린다
+                    self._warn('두산 서비스 기다리는 중 (dsr_bringup2 실행 확인)')
+                tries += 1
+            if self.dr is None:
+                self.dr = self._import_dsr()
+            self._setup_tool()
+            self.ready = True
+            self._info('DsrMotion 준비 완료')
+        except Exception as e:                       # noqa: BLE001
+            self._cache['error'] = f'연결 실패: {e!r}'
+            if self.log:
+                self.log.error(f'DsrMotion 연결 실패: {e!r}')
+
+    def _import_dsr(self):
+        import rclpy
+        import DR_init
+        dsr_node = rclpy.create_node('work_robot_dsr', namespace=self.ns)
+        setattr(DR_init, '__dsr__id', self.ns)        # 클래스 안에서 DR_init.__dsr__id 로 쓰면 이름이 바뀐다
+        setattr(DR_init, '__dsr__model', self.rc['robot'].get('model', 'm0609'))
+        setattr(DR_init, '__dsr__node', dsr_node)
+        import DSR_ROBOT2
+        return DSR_ROBOT2
+
+    def _setup_tool(self):
+        """core_project setup_tool 과 같은 순서: 힘 제어 해제 -> (수동 모드) 툴 무게 · TCP -> 자동 모드."""
+        dr, r = self.dr, self.p['robot']
+        with self._dr_lock:
+            for fn in (dr.release_force, dr.release_compliance_ctrl):
+                try:
+                    fn()
+                except Exception:                    # noqa: BLE001
+                    pass
+            dr.set_robot_mode(dr.ROBOT_MODE_MANUAL)
+            time.sleep(0.5)
+            dr.set_tool(r['tool_weight_name'])
+            time.sleep(0.3)
+            dr.add_tcp(r['tcp_name'], [0, 0, float(r['tcp_z_mm']), 0, 0, 0])   # 이미 있으면 실패해도 됨
+            time.sleep(0.5)
+            ok = dr.set_tcp(r['tcp_name'])
+            time.sleep(0.5)
+            dr.set_robot_mode(dr.ROBOT_MODE_AUTONOMOUS)
+            time.sleep(0.5)
+            if ok != 0:
+                raise RuntimeError(f"set_tcp('{r['tcp_name']}') 실패")
+            self._info(f'TCP {dr.get_tcp()} / 툴 무게 {dr.get_tool()}')
+
+    def _call(self, node, client, request, timeout=SERVICE_TIMEOUT_S):
+        import rclpy
+        if not client.wait_for_service(timeout_sec=timeout):
+            raise TimeoutError(f'{client.srv_name} 없음')
+        fut = client.call_async(request)
+        rclpy.spin_until_future_complete(node, fut, timeout_sec=timeout)
+        if not fut.done() or fut.result() is None:
+            raise TimeoutError(f'{client.srv_name} 응답 없음')
+        return fut.result()
+
+    def _poll_loop(self):
+        import rclpy
+        GetRobotState, CheckMotion = self._srv[0], self._srv[1]
+        while rclpy.ok() and not self._closing.is_set():
+            c = dict(self._cache)
+            try:
+                c['robot_state'] = int(self._call(self._poll_node, self._cli_state, GetRobotState.Request()).robot_state)
+                c['motion'] = int(self._call(self._poll_node, self._cli_motion, CheckMotion.Request()).status)
+                c['error'] = ''
+            except Exception as e:                   # noqa: BLE001
+                c['robot_state'] = c['motion'] = None
+                c['error'] = repr(e)
+            try:
+                if self.rg is not None and self.rg.connected:
+                    c['busy'], c['grip'] = self.rg.status()
+                    c['raw'] = self.rg.raw_width()
+                else:
+                    c['busy'] = c['grip'] = c['raw'] = None
+            except Exception:                        # noqa: BLE001
+                c['busy'] = c['grip'] = c['raw'] = None
+            c['t'] = time.monotonic()
+            self._cache = c
+            time.sleep(POLL_S)
+
+    def _gap(self, raw):
+        return float(raw) - float(self.p['gripper']['width_offset_mm'])
+
+    def _empty(self, raw):
+        g = self.p['gripper']
+        return float(raw) <= float(g['empty_raw_mm']) + float(g['empty_margin_mm'])
+
+    # ------------------------------------------------------------ Motion: 상태 · 정지 · 점검
+    def state(self):
+        c = self._cache
+        if not self.ready or c['motion'] is None:
+            motion = RobotMotion.UNKNOWN
+        else:
+            motion = RobotMotion.STOPPED if c['motion'] == 0 else RobotMotion.MOVING
+        if c['raw'] is None:
+            grip = RobotGrip.UNKNOWN
+        else:
+            grip = RobotGrip.HOLDING if (c['grip'] and not self._empty(c['raw'])) else RobotGrip.EMPTY
+        return motion, grip, c['t'] or time.monotonic()
+
+    def safety(self):
+        st = self._cache['robot_state']
+        if st is None:
+            return RobotSafety.UNKNOWN, self._cache['error'] or '상태 모름'
+        return dsr_safety(st)
+
+    def stop(self):
+        """MoveStop(DR_QSTOP). 다른 스레드에서 불린다 -> 동작용 노드가 아닌 정지 노드로. 실패하면 예외."""
+        if not hasattr(self, '_cli_stop'):
+            raise RuntimeError('두산 연결 전')
+        MoveStop = self._srv[2]
+        with self._stop_lock:
+            res = self._call(self._stop_node, self._cli_stop, MoveStop.Request(stop_mode=DR_QSTOP))
+        if not res.success:
+            raise RuntimeError('MoveStop 실패')
+
+    def recover_safe_off(self):
+        SetRobotControl = self._srv[3]
+        with self._stop_lock:
+            res = self._call(self._stop_node, self._cli_control,
+                             SetRobotControl.Request(robot_control=CONTROL_RESET_SAFET_OFF), timeout=3.0)
+        if not res.success:
+            raise RuntimeError('set_robot_control(3) 실패')
+
+    def self_check(self):
+        problems, warnings = [], []
+        c = self._cache
+        if not self.ready:
+            problems.append(f'두산 연결 안 됨 ({c["error"]})')
+        elif c['robot_state'] is None:
+            problems.append(f'두산 상태를 읽지 못함 ({c["error"]})')
+        if self.rg is None or not self.rg.connected:
+            problems.append(f'RG2 연결 안 됨 ({self.rc["gripper"].get("host")})')
+        elif c['raw'] is None:
+            problems.append('RG2 상태를 읽지 못함')
+        elif c['grip'] and not self._empty(c['raw']):
+            warnings.append(f'그리퍼가 무언가를 쥐고 있음 (폭 {self._gap(c["raw"]):.1f} mm)')
+        if not self.rc.get('board', {}).get('abc_deg'):
+            warnings.append('robot.yaml board.abc_deg 없음 -> 타공판에서 꺼내지 못함')
+        return problems, warnings
+
+    def check_pose(self, name, posx):
+        return list(posx)                    # robot_node 가 작업영역 검사로 바꿔 끼운다
+
+    def current_posx(self):
+        with self._dr_lock:
+            return [float(v) for v in self.dr.get_current_posx(self.dr.DR_BASE)[0]]
+
+    # ------------------------------------------------------------ 이동 기본
+    def _need(self):
+        self.check_abort()
+        if not self.ready or self.dr is None:
+            raise MotionError('', '두산 연결 전', ErrorCode.NOT_IMPLEMENTED)
+
+    def _ok(self, stage, what, ret):
+        if isinstance(ret, (int, float)) and ret < 0:
+            raise MotionError(stage, f'{what} 실패 (ret {ret}) - 펜던트 메시지 확인')
+
+    def _reached(self, pose):
+        cur = self.current_posx()
+        dist = math.dist(cur[:3], pose[:3])
+        ang = angle_between(cur[3:6], pose[3:6])
+        r = self.p['robot']
+        return dist <= float(r['reach_tol_mm']) and ang <= float(r['reach_tol_deg']), dist, ang
+
+    def _movel(self, stage, name, pose, fast=False, vel=None, acc=None):
+        self._need()
+        pose = self.check_pose(name, pose)
+        r = self.p['robot']
+        vel = vel or (r['vel_fast'] if fast else r['vel_slow'])
+        acc = acc or (r['acc_fast'] if fast else r['acc_slow'])
+        with self._dr_lock:
+            self._ok(stage, f'{name} movel', self.dr.movel(list(pose), vel=vel, acc=acc, ref=self.dr.DR_BASE))
+        self.check_abort()
+
+    def _joint_target(self, pose):
+        """pose 에 가는 관절해 중 지금과 가장 가까운 해 (ikin 해 공간 0~7, fkin 으로 되돌려 확인)."""
+        dr = self.dr
+        cur = [float(v) for v in dr.get_current_posj()]
+        best = None
+        for sol in range(8):
+            try:
+                q = [float(v) for v in np.asarray(dr.ikin(list(pose), sol, dr.DR_BASE), dtype=float).ravel()]
+                back = [float(v) for v in np.asarray(dr.fkin(q, dr.DR_BASE), dtype=float).ravel()]
+            except Exception:                        # noqa: BLE001
+                continue
+            if len(q) != 6 or len(back) != 6 or not all(map(math.isfinite, q)):
+                continue
+            if math.dist(back[:3], pose[:3]) > 1.0 or angle_between(back[3:6], pose[3:6]) > 1.0:
+                continue
+            q = unwrap_joints(q, cur)
+            cost = max(abs(a - b) for a, b in zip(q, cur))
+            if best is None or cost < best[1]:
+                best = (q, cost)
+        if best is None:
+            raise MotionError('', f'{[round(v, 1) for v in pose]} 에 가는 관절해가 없음', ErrorCode.UNKNOWN_POSE)
+        return best[0]
+
+    def _move_free(self, stage, name, pose):
+        """방향이 크게 바뀌는 이동: 가장 가까운 관절해로 movej (경로는 직선이 아님, 충돌 검사 없음)."""
+        self._need()
+        pose = self.check_pose(name, pose)
+        r = self.p['robot']
+        with self._dr_lock:
+            try:
+                q = self._joint_target(pose)
+            except MotionError as e:
+                raise MotionError(stage, e.message, e.code) from None
+            self._ok(stage, f'{name} movej', self.dr.movej(q, vel=r['vel'], acc=r['acc']))
+        self.check_abort()
+        ok, dist, ang = self._reached(pose)
+        if not ok:
+            raise MotionError(stage, f'{name} 목표와 {dist:.1f} mm · {ang:.1f}° 차이')
+
+    def _force(self):
+        f = self.dr.get_tool_force(self.dr.DR_BASE)
+        if not isinstance(f, (list, tuple, np.ndarray)) or len(f) < 3:
+            return math.nan
+        return math.sqrt(sum(float(v) ** 2 for v in list(f)[:3]))
+
+    def _watch_force(self, stage, start_f, limit, on_hit):
+        """비동기 이동 중 외력 변화를 본다. 넘으면 on_hit(변화) 후 정지. 반환 (넘은 변화 또는 None, 그 전 최대)."""
+        hit, peak = None, 0.0
+        time.sleep(0.15)                           # 모션 시작 전 check_motion 이 0 을 주는 것을 피한다
+        try:
+            while True:
+                if self.abort.is_set():
+                    raise MotionError(stage, 'aborted', ErrorCode.CANCELLED)
+                f = self._force()
+                if not (math.isnan(f) or math.isnan(start_f)):
+                    d = abs(f - start_f)
+                    if d > limit:
+                        self.stop()
+                        hit = d
+                        break
+                    peak = max(peak, d)
+                if self.dr.check_motion() == 0:
+                    break
+                time.sleep(0.02)
+        except MotionError:
+            self.stop()
+            raise
+        self.dr.mwait()
+        if hit is not None:
+            on_hit(hit)
+        return hit, peak
+
+    # ------------------------------------------------------------ Motion: 이동 · 그리퍼
+    def move_to(self, posx):
+        self._move_free('MOVE', 'move_to', [float(v) for v in posx])
+
+    def _open(self, tool=None):
+        t = tool or self.held or {}
+        g = t.get('grip') or {}
+        width = float(g.get('open_mm') or self.rc['gripper'].get('max_width_mm', 110))
+        force = float(g.get('force_n') or 20)
+        self._grip_move(width, force)
+
+    def _grip_move(self, width_mm, force_n):
+        if self.rg is None or not self.rg.connected:
+            raise MotionError('GRASP', 'RG2 연결 안 됨')
+        self.rg.move(width_mm, force_n)
+        end = time.monotonic() + float(self.p['gripper']['move_timeout_s'])
+        time.sleep(0.3)
+        while self.rg.status()[0]:
+            if time.monotonic() > end:
+                raise MotionError('GRASP', '그리퍼 동작이 끝나지 않음', ErrorCode.TIMEOUT)
+            time.sleep(0.1)
+
+    def grip(self, command_mm, force_n):
+        """command_mm(공구 폭 - 10)로 닫는다. 끝까지 닫혔으면(빈손) 열고 앞으로 빠진 뒤 GRASP_FAILED.
+        RG2 grip 비트는 빈손으로 끝까지 닫혀도 켜지므로 폭(원시값 <= empty_raw_mm + empty_margin_mm)으로 판단한다."""
+        self._need()
+        self._grip_move(float(command_mm), float(force_n))
+        raw = self.rg.raw_width()
+        busy, grip = self.rg.status()
+        self._info(f'grip 비트 {grip}, 폭 원시 {raw:.1f} mm (패드 간격 {self._gap(raw):.1f})')
+        if self._empty(raw) or not grip:
+            g = self.p['gripper']
+            self.held = None
+            self._grip_move(float(self._pending_open or self.rc['gripper'].get('max_width_mm', 110)), float(force_n))
+            if self._back_off_pose is not None:     # 판 앞이면 잡기 전 자리로 빠진다 (공구를 안 쥐었으므로)
+                self._movel('GRASP', 'back_off', self._back_off_pose)
+            limit = float(g['empty_raw_mm']) + float(g['empty_margin_mm'])
+            raise MotionError('GRASP', f'빈손: 끝까지 닫힘 (원시 폭 {raw:.1f} mm <= {limit:.1f})', ErrorCode.GRASP_FAILED)
+
+    def grip_width(self):
+        """패드 간격 mm (원시값 - width_offset_mm). 노드가 robot.yaml grip.<공구>.width_mm +- 허용치와 비교한다."""
+        return self._gap(self.rg.raw_width())
+
+    def release(self):
+        self._need()
+        self._open()
+        time.sleep(float(self.p['place']['release_delay_s']))
+        self.held = None
+
+    def retreat(self):
+        self._need()
+        if self._after is not None:
+            pose, self._after = self._after, None
+            self._movel('RETREAT', 'retreat', pose)
+
+    # ------------------------------------------------------------ 타공판에서 꺼내기 (실물 검증된 순서)
+    def approach_board(self, target, tool):
+        """지금 자세 = MoveTo('board') 의 depth 측정 자세 (x = board.view_x_mm, 방향 board.abc_deg).
+        벌림 -> 잡기 전(잡을 점 approach_mm 앞) -> 직선 진입. 판 앞면은 board.front_x_mm."""
+        self._need()
+        b = self.p['board']
+        abc = self.rc.get('board', {}).get('abc_deg')
+        if not abc:
+            raise MotionError('APPROACH', 'robot.yaml board.abc_deg 가 없음', ErrorCode.INVALID_REQUEST)
+        grasp = board_grasp(target.point_mm, abc, b, b.get('front_x_mm'))
+        pre = along_tool_z(grasp, -float(b['approach_mm']))
+        self.check_pose('board_grasp', grasp)
+        self.check_pose('board_pre', pre)
+        self._pending_open = float(tool['grip']['open_mm'])
+        self._grip_move(self._pending_open, float(tool['grip']['force_n']))
+        self._movel('APPROACH', 'board_pre', pre, fast=True)
+        self._back_off_pose = pre
+        self._movel('APPROACH', 'board_grasp', grasp)
+        ok, dist, ang = self._reached(grasp)
+        if not ok:
+            raise MotionError('APPROACH', f'잡는 자세와 {dist:.1f} mm · {ang:.1f}° 차이 - 닫지 않음')
+        self.held = tool
+        self._grasp = grasp
+
+    def leave_board(self, target, tool):
+        """고리에서 +z lift_mm 를 한 번에 올라가며 외력을 본다 (걸리면 정지 -> 실패). 그다음 툴 -z 로 retract_mm."""
+        self._need()
+        self._back_off_pose = None
+        b = self.p['board']
+        dr = self.dr
+        with self._dr_lock:
+            start = self._force()
+            self._ok('LIFT', 'lift amovel', dr.amovel([0, 0, float(b['lift_mm']), 0, 0, 0], vel=self.p['robot']['vel_slow'],
+                                                      acc=self.p['robot']['acc_slow'], ref=dr.DR_BASE,
+                                                      mod=dr.DR_MV_MOD_REL))
+
+            def stuck(d):
+                raise MotionError('LIFT', f'들어 올리는 중 외력 변화 {d:.1f} N > {b["lift_force_abort_n"]} N (고리 걸림?) - 쥔 채 멈춤')
+            self._watch_force('LIFT', start, float(b['lift_force_abort_n']), stuck)
+        cur = self.current_posx()
+        self._movel('LIFT', 'board_retract', along_tool_z(cur, -float(b['retract_mm'])))
+
+    # ------------------------------------------------------------ 트레이(매트)에 놓기 (실물 검증된 순서)
+    def place_tray(self, posx, tool):
+        """지금 높이 그대로 놓기 위로 평행이동 -> 그리퍼를 아래로 돌리며 놓기 위(clear_mm) -> 놓기 slow_mm 위 ->
+        마지막은 5 mm/s 로 내려가며 접촉 감지(외력 변화 > contact_n) -> 안정화. 여는 것은 release()."""
+        self._need()
+        self.held = self.held or tool
+        pl = self.p['place']
+        place = [float(v) for v in posx]
+        above = shifted(place, dz=float(pl['clear_mm']))
+        cur = self.current_posx()
+        if angle_between(cur[3:6], place[3:6]) > 30.0:      # 판에서 꺼낸 뒤 (그리퍼가 판 방향)
+            carry = [above[0], above[1], max(cur[2], above[2]), *cur[3:6]]
+            self._movel('PLACE', 'carry', carry, fast=True)
+            self._move_free('PLACE', 'place_above', above)
+        else:                                              # 작업대에서 집은 뒤 (이미 아래 방향)
+            self._movel('PLACE', 'place_above', [above[0], above[1], max(cur[2], above[2]), *above[3:6]], fast=True)
+            self._movel('PLACE', 'place_above', above)
+        near = shifted(place, dz=float(pl['slow_mm']))
+        self._movel('PLACE', 'place_near', near)
+        if pl['contact']:
+            self._place_until_contact(place)
+        else:
+            self._movel('PLACE', 'place', place, vel=pl['slow_vel'], acc=pl['slow_acc'])
+            time.sleep(float(pl['release_delay_s']))
+        self._after = above
+
+    def _place_until_contact(self, place):
+        pl, dr = self.p['place'], self.dr
+        target = self.check_pose('place_probe', shifted(place, dz=-float(pl['probe_mm'])))
+        with self._dr_lock:
+            time.sleep(0.1)
+            start = self._force()
+            self._ok('PLACE', 'place probe amovel', dr.amovel(list(target), vel=pl['slow_vel'], acc=pl['slow_acc'],
+                                                              ref=dr.DR_BASE))
+            hit, peak = self._watch_force('PLACE', start, float(pl['contact_n']), lambda d: None)
+        z = self.current_posx()[2]
+        if hit is not None:
+            self._info(f'접촉 감지 {hit:.1f} N (그 전 최대 {peak:.1f}) at z {z:.1f} (놓기 대비 {z - place[2]:+.1f}) -> {pl["settle_s"]} s')
+            time.sleep(float(pl['settle_s']))
+        else:
+            self._warn(f'접촉 없음: 놓기 아래 {place[2] - z:.1f} mm 까지 내려감 (최대 {peak:.1f} N) -> 그 자리에서 놓음')
+            time.sleep(float(pl['release_delay_s']))
+
+    # ------------------------------------------------------------ 작업대에서 집기 (실물 미검증)
+    def approach_table(self, target, tool):
+        """그리퍼 아래, 툴 +X = yaw_deg. 잡는 높이 = (top_view table_z_mm 있으면 그것, 없으면 point z) + grasp_dz_mm.
+        grasp_dz_mm 25: 닫힌 핑거 끝이 TCP 보다 22 mm 앞 -> 작업대 위 약 3 mm (가정값, 저속 확인)."""
+        self._need()
+        t = self.p['table']
+        table_z = (self.cfg.cameras.get('top_view') or {}).get('table_z_mm')
+        base_z = float(table_z) if table_z is not None else float(target.point_mm[2])
+        grasp = down_pose(target.point_mm, float(target.yaw_deg), base_z + float(t['grasp_dz_mm']))
+        above = shifted(grasp, dz=float(t['approach_mm']))
+        self.check_pose('table_grasp', grasp)
+        self.check_pose('table_above', above)
+        self._pending_open = float(tool['grip']['open_mm'])
+        self._grip_move(self._pending_open, float(tool['grip']['force_n']))
+        self._move_free('APPROACH', 'table_above', above)
+        self._back_off_pose = above
+        self._movel('APPROACH', 'table_grasp', grasp)
+        self.held = tool
+
+    def lift(self):
+        self._need()
+        self._back_off_pose = None
+        cur = self.current_posx()
+        self._movel('LIFT', 'table_lift', shifted(cur, dz=float(self.p['table']['lift_mm'])))
+
+    # ------------------------------------------------------------ 걸기 (실물 미검증)
+    def to_hang_view(self, tool, posx):
+        """쥔 채 촬영 자세로 (관절 이동, 충돌 검사 없음 -> 저속 확인). posx = 후크 자리 + hang_view (노드가 계산)."""
+        self.held = self.held or tool
+        self._move_free('TO_VIEW', 'hang_view', [float(v) for v in posx])
+
+    def hang(self, tool, ring_mm, pin_mm):
+        """꺼내기의 반대: d = pin - ring 만큼 옮기되, 걸쇠 앞(entry_mm)·위(lift_mm)에서 시작 ->
+        +x 로 들어감 -> lift_mm + drop_mm 내려 고리를 건다. release 뒤 retreat 는 -x 로 retract_mm."""
+        self._need()
+        self.held = self.held or tool
+        h = self.p['hang']
+        d = np.asarray(pin_mm, float) - np.asarray(ring_mm, float)
+        cur = self.current_posx()
+        front = shifted(cur, dx=d[0] - float(h['entry_mm']), dy=d[1], dz=d[2] + float(h['lift_mm']))
+        over = shifted(front, dx=float(h['entry_mm']))
+        down = shifted(over, dz=-(float(h['lift_mm']) + float(h['drop_mm'])))
+        for name, p in (('hang_front', front), ('hang_over', over), ('hang_down', down)):
+            self.check_pose(name, p)
+        self._movel('HANG', 'hang_front', front)
+        self._movel('HANG', 'hang_over', over)
+        self._movel('HANG', 'hang_down', down)
+        self._after = shifted(down, dx=-float(h['retract_mm']))
+
+    _pending_open = None
+    _back_off_pose = None
+    _grasp = None
