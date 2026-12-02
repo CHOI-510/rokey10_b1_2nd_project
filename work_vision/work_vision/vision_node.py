@@ -30,6 +30,7 @@ from .geometry_local import to_target
 from .depth_quality import grasp_projector
 from .detection_refinement import refine
 from .pca_grasp import analyze            # <- 팀원 코드로 교체할 곳
+from .hang_settings import CONFIG         # 걸기 설정 validated=False 수정 - JEONG
 
 
 class VisionNode(WorkNode):
@@ -215,7 +216,8 @@ class VisionNode(WorkNode):
     def check(self, req, res):
         """관제 시작 점검. 카메라마다 최근 영상(1초 이내)이 오는지, 손목 카메라는 depth 까지, 보정값·ROI 가 있는지."""
         res.model_ready = self.tool_det.ready
-        res.hang_model_ready = self.hang_det.ready
+        # res.hang_model_ready = self.hang_det.ready
+        res.hang_model_ready = self.hang_det.ready and CONFIG['validated'] and CONFIG['rectified_rgb'] # 걸기 설정 validated=False 수정 - JEONG 
         res.tray_areas_set = bool(self.cfg.tray_areas())     # 놓을 칸이 하나도 없으면(자세가 비어 있음 등) 공구를 건넬 수 없다
         recent = max(1.0, self.settle_s + 0.5)                     # udp 는 받은 시각이라 조금 더 넓게
         for view in list(req.view_ids) or list(self.cfg.cameras):
