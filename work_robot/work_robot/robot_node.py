@@ -28,7 +28,7 @@ from work_interfaces.action import MoveTo, PickPlace
 from work_interfaces.msg import RobotState
 from work_interfaces.srv import RecoverRobot, SelfCheck
 
-from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 곳
+from .dsr_motion import DsrMotion             # <- 팀원 코드로 교체할 곳 (로봇 담당 구현)
 from .motion import MotionError
 
 BOARD_POSE = 'board'                           # MoveTo: 타공판 공구 앞 (point_mm 로 계산)
