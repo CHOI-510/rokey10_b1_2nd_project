@@ -146,9 +146,22 @@ def test_motion_can_check_computed_pose(node):
     assert Motion().check_pose('x', POSE) == POSE                    # 연결 전 기본값
 
 
-def test_board_target_x_is_not_checked(node):
-    """side_view 는 y, z 만 잰다. x(판 앞면 818)는 작업영역 밖이어도 된다 -> 깊이는 DsrMotion 이 손목 depth 로"""
-    assert node.do_pick_place(pick(target=GraspTarget(point_mm=[818.0, 0.0, 300.0]))).success
+def test_board_target_is_a_tcp_target(node):
+    """타공판 target 은 비전이 손목 depth 로 잰 잡을 점 -> TCP 가 가는 곳이라 작업영역 전체를 검사한다"""
+    assert not node.do_pick_place(pick(target=GraspTarget(point_mm=[818.0, 0.0, 300.0]))).success
+    assert node.motion.calls == []
+
+
+def test_move_to_board_front_is_computed(node):
+    """MoveTo('board'): side_view 공구 중앙의 y, z + 판 앞면에서 board.approach_mm, 방향 board.abc_deg"""
+    node.cfg.load('robot')['board']['abc_deg'] = POSE[3:]
+    r = node.do_move_to(Handle(MoveTo.Goal(pose_name='board', has_point=True, point_mm=[500.0, 0.0, 200.0])))
+    assert r.success and node.motion.args[-1] == ('move_to', ([400.0, 0.0, 200.0] + POSE[3:],))
+    node.motion.calls.clear()
+    assert not node.do_move_to(Handle(MoveTo.Goal(pose_name='board'))).success                     # 좌표 없음
+    assert not node.do_move_to(Handle(MoveTo.Goal(pose_name='board', has_point=True,
+                                                  point_mm=[500.0, 9999.0, 200.0]))).success    # 작업영역 밖
+    assert node.motion.calls == []
 
 
 @pytest.mark.parametrize('change, goal', [

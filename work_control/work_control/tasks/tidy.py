@@ -10,19 +10,16 @@ STOW: 빈 후크 고르기(아무 빈 후크, side_view 좌표가 있는 것) ->
 STOW 사이사이에 FETCH 가 끼어들 수 있다 (scheduler 규칙)."""
 import math
 
-from work_common.types import JobKind, Level, Outcome, ToolLocation
+from work_common.types import JobKind, Outcome, ToolLocation
 
 from ..scheduler import Job
 from .base import TaskEnd, hold
 
 
 def _hang_ready(ctx):
-    """시작 점검에서 걸기(hang_check: 손목 영상·depth·보정·걸기 모델)가 안 되면 집기 전에 멈춘다.
-    (공구를 쥔 다음에 알게 되면 쥔 채 멈춰야 하므로). 점검 결과가 없으면 막지 않는다."""
-    item = next((i for i in getattr(ctx.node, 'preflight_items', []) if i.name == 'hang_check'), None)
-    if item is not None and item.level != Level.OK.value:
-        ctx.announce('걸기 준비가 안 돼서 정리할 수 없어요.')
-        hold(f'hang_check_not_ready: {item.detail}')
+    """시작 점검에서 걸기(hang_check: 손목 영상·depth·보정·걸기 모델)가 안 되면 집기 전에 멈춘다
+    (공구를 쥔 다음에 알게 되면 쥔 채 멈춰야 하므로)."""
+    ctx.require_ready('hang_check', '걸기 준비가 안 돼서 정리할 수 없어요.')
 
 
 def run_tidy(ctx):

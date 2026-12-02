@@ -81,7 +81,7 @@ class DepthGeometry:
 
 class BoardGeometry:
     """side_view: 픽셀 -> 타공판 앞면 위의 점 (base). 호모그래피가 (y, z) mm 를 주고 x 는 판 앞면으로 고정.
-    공구는 판 앞에 떠서 매달려 있으므로 x 는 기준값일 뿐이다 (실제 깊이는 로봇이 손목 RealSense depth 로 잰다)."""
+    공구는 판 앞에 떠서 매달려 있으므로 x 는 기준값일 뿐이다 (꺼낼 때는 공구 앞에서 손목 depth 로 다시 잰다: hook_refine)."""
 
     def __init__(self, H, board_x_mm):
         self.H, self.x = np.asarray(H, dtype=float), float(board_x_mm)

@@ -4,13 +4,13 @@
 
 | 관제가 보내는 것 | 하는 일 | 쓰는 곳 |
 |---|---|---|
-| `MoveTo(pose_name)` → `reached_posx` | `poses.yaml` 의 이름 붙인 자세로 이동 | 손목 카메라 촬영 자세 (`view_assembly`, `view_table`), 카메라 앞 비키기 (`home`) |
+| `MoveTo(pose_name)` → `reached_posx` | `poses.yaml` 의 이름 붙인 자세로 이동. `'board'` + `point_mm` 이면 그 공구 앞(판 앞 `board.approach_mm`, 방향 `board.abc_deg`)을 노드가 계산 | 손목 카메라 촬영 자세 (`view_assembly`, `view_table`, 타공판 공구 앞), 카메라 앞 비키기 (`home`) |
 | `PickPlace(tool, pick_from, place_to, target, ring/pin)` | 공구를 집어서 놓기 | 아래 4가지 조합 |
 | `RobotState` 발행 (5Hz) | 정지/동작, 파지, 안전 상태(펜던트 비상정지) | 관제가 시작·재개·다음 동작을 결정 |
 
 | PickPlace | pick_from → place_to | target | 순서 (노드가 부르는 `Motion` 함수) |
 |---|---|---|---|
-| 타공판 공구 건네기 | HOOK → TRAY | 필수. side_view 공구 seg 중앙 (`target.point_mm` 의 y, z. x 는 판 앞면 기준값) | `approach_board` → `grip` → `leave_board` → `place_tray` → `release` → `retreat` |
+| 타공판 공구 건네기 | HOOK → TRAY | 필수. 비전이 공구 앞에서 손목 depth 로 잰 잡을 점 (관제가 먼저 `MoveTo('board')`) | `approach_board` → `grip` → `leave_board` → `place_tray` → `release` → `retreat` |
 | 작업대 공구 건네기 | TABLE → TRAY | 필수 | `approach_table` → `grip` → `lift` → `place_tray` → `release` → `retreat` |
 | 정리 1단계 | TABLE → HANG_VIEW | 필수, `heading_known=true` | `approach_table` → `grip` → `lift` → `to_hang_view` (쥔 채 멈춤, 결과 `reached_posx`) |
 | 정리 2단계 | HAND → HOOK | `ring_mm`·`pin_mm` 필수 | (쥐고 있는지 폭 확인) → `hang` → `release` → `retreat` |
@@ -32,7 +32,7 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 | `stop()` | 즉시 정지 | **동작 중에 다른 스레드에서 불린다.** 동작과 별도 경로로 바로 멈춘다. 여러 번 불려도 괜찮게, 실패하면 예외 (노드가 0.5초마다 다시 부른다). 노드가 꺼질 때도 불리지만 그때는 ROS 통신이 끊겼을 수 있어 이것만 믿지 않는다 |
 | `move_to(posx)` / `current_posx()` | 이동 / 지금 자세 | posx `[x, y, z, a, b, c]` mm·deg, ZYZ, base, 설정한 TCP 기준 |
 | `grip(command_mm, force_n)` / `grip_width()` | RG2 닫기 / 실측 폭 | 노드가 `robot.yaml grip.<공구>.width_mm ± grip_ok_tolerance_mm` 로 파지 성공을 본다 |
-| `approach_board(target, tool)` · `leave_board(target, tool)` | 공구 앞 → 잡을 자세 / 들어 올려 빼기 | 다가가기 전 `tool['grip']['open_mm']` 로 벌림. `target.point_mm` 의 y, z = 공구 seg 중앙 (x 는 판 앞면 기준값). y, z 를 맞춰 판 앞 `board.approach_mm` 로 간 뒤 손목 RealSense depth 로 거리를 재고 들어감. `lift_mm` 들어 올려 뺌 |
+| `approach_board(target, tool)` · `leave_board(target, tool)` | 공구 앞 → 잡을 자세 / 들어 올려 빼기 | 다가가기 전 `tool['grip']['open_mm']` 로 벌림. `target.point_mm` = 비전이 손목 depth 로 잰 잡을 점(3D). 그 앞 `board.approach_mm` 에서 들어가 잡고 `lift_mm` 들어 올려 뺌. **카메라는 다루지 않는다** |
 | `approach_table(target, tool)` · `lift()` | 작업대 공구 위 → 잡을 자세 / 들기 | 다가가기 전 `tool['grip']['open_mm']` 로 벌림. `target` = 비전 `GraspTarget` (아래 좌표 약속) |
 | `place_tray(posx, tool)` | 트레이에 놓기 | `posx` = `poses.yaml` 트레이 칸 자세 |
 | `to_hang_view(tool, posx)` | 쥔 채 걸기 촬영 자세로 | `posx` = 후크 자리(비전) + `robot.yaml hang_view` (노드가 계산). 고리·걸쇠가 한 화면에 보이게 `hang_view` 를 맞춘다 |
@@ -58,7 +58,7 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 ## 좌표 약속 (비전 담당과 같이 지킨다)
 - 모두 **base 기준, mm, deg, 두산 posx(ZYZ), 로봇에 설정한 같은 TCP 기준.** 비전의 핸드아이도 이 TCP 기준이다. TCP 설정을 바꾸면 비전 담당에게 알린다.
 - `GraspTarget.point_mm` = 잡을 점. **z:** 손목 카메라는 depth 로 잰 공구 표면, top_view 는 작업대 윗면. 접근 높이·TCP 오프셋·내려갈 깊이는 로봇이 정한다.
-- 타공판 공구(`HOOK → TRAY`)는 side_view 가 y, z 만 잰다. 공구는 판 앞에 떠서 매달려 있으므로 깊이(x)는 손목 RealSense depth 로 잰다.
+- 타공판 공구(`HOOK → TRAY`): side_view 는 y, z 만 잰다. 관제가 로봇을 공구 앞(`MoveTo('board')`)으로 보내고 **비전이 손목 depth 로 잡을 점(3D)을 잰다**. 로봇은 그 점으로만 움직인다.
 - `yaw_deg` = 손잡이 → 머리 방향 (base +X 에서 반시계). **잡을 때 TCP +X 를 이 방향에 맞춘다.**
   그러면 집은 뒤 고리는 항상 같은 쪽에 있다. 남는 오차는 걸기 직전 `ring_mm`·`pin_mm` 으로 보정한다.
 - `heading_known=false` 인 공구는 집어서 건넬 수는 있지만 걸지 않는다 (노드가 막는다).
@@ -69,7 +69,7 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 |---|---|---|
 | `poses.yaml` | `home`, `view_table`, `view_assembly`, `tray` | 티칭값 (후크 앞 자세는 티칭하지 않는다). `home` 은 top_view·side_view 시야 밖. **`view_assembly` 는 조립 내내 머무는 자세**다 (공구를 건네고 나면 다시 돌아온다). 조립 구역이 다 보이고 작업자 손·동선과 겹치지 않게 잡는다. 바꾸면 조립 판단 정답 사진도 다시 찍어야 한다 (조립 담당에게 알린다) |
 | `robot.yaml` | `grip.<공구>.width_mm`, `open_mm`, `command_mm`, `force_n` | 공구 폭(실측), 다가가기 전 벌리는 폭(폭 + 20), 보낼 폭(공구보다 좁게), 힘. **null 이면 그 공구는 집지 않는다** |
-| `robot.yaml` | `board.approach_mm`, `board.lift_mm`, `hang_view.offset_mm`, `hang_view.abc_deg` | 타공판에서 꺼낼 때 앞에서 떨어진 거리·들어 올릴 높이, 걸기 촬영 자세(후크 자리 기준) |
+| `robot.yaml` | `board.approach_mm`, `board.lift_mm`, `board.abc_deg`, `hang_view.offset_mm`, `hang_view.abc_deg` | 타공판 공구 앞 거리·들어 올릴 높이·방향, 걸기 촬영 자세(후크 자리 기준) |
 | `robot.yaml` | `workspace_mm`, `vel`/`acc`, `gripper.host`·`port` | 작업영역 (**없으면 움직이지 않음**), 속도, RG2 툴체인저 Modbus TCP 주소 (기본 `192.168.1.1:502`) |
 
 ## 혼자 시험하기
