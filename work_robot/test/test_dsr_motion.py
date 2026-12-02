@@ -171,6 +171,19 @@ def test_down_pose_points_tool_x_along_yaw():
     assert zyz_matrix(*VIEW[3:])[:, 1] == pytest.approx([0, 0, 1], abs=1e-9)     # 툴 y = 위 (카메라가 그리퍼 위)
 
 
+def test_table_grasp_puts_head_away_from_camera():
+    """손잡이 -> 머리(yaw) = 툴 -Y (카메라 반대), 손가락(툴 X)은 공구 축에 수직. 걸기 자세에서는 툴 +Y = 위 -> 고리가 위."""
+    for yaw in (0.0, 30.0, 135.0, 270.0):
+        m = motion(pose=[400.0, 0.0, 300.0, 0.0, 180.0, 0.0])
+        m.approach_table(GraspTarget(point_mm=[400.0, 0.0, 27.2], yaw_deg=yaw, heading_known=True), TOOL)
+        R = zyz_matrix(*m.dr.pose[3:])
+        head = [math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0.0]
+        assert -R[:, 1] == pytest.approx(head, abs=1e-9)                       # 머리 = 툴 -Y
+        assert R[:, 0] @ head == pytest.approx(0.0, abs=1e-9)                  # 손가락 벌림 축 ⟂ 공구 축
+        assert R[:, 2] == pytest.approx([0, 0, -1], abs=1e-9) and m.dr.pose[2] == pytest.approx(27.2 + 25)
+    assert zyz_matrix(0.0, 90.0, 90.0)[:, 1] == pytest.approx([0, 0, 1], abs=1e-9)    # 걸기 자세: 툴 +Y(카메라·고리) = 위
+
+
 def test_state_and_safety_from_cache():
     m = motion()
     m._cache.update(robot_state=1, motion=0, grip=True, raw=34.3, t=1.0)

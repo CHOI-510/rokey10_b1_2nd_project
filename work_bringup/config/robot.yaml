@@ -75,6 +75,7 @@ table:
   approach_mm: 100            # 잡는 자세 위 이만큼에서 내려간다
   grasp_dz_mm: 25             # 잡는 TCP z = 작업대 윗면(cameras.yaml top_view.table_z_mm, 없으면 point z) + 이 값 (핑거 끝 약 3 mm 위)
   lift_mm: 100
+  yaw_offset_deg: -90         # 툴 +X = yaw_deg + 이 값 -> 손잡이→머리 = 툴 -Y (카메라 반대쪽). 손가락이 툴 X 로 벌어지는 우리 RG2 기준
 # 후크에 걸기 (DsrMotion 만 읽음, 가정값 - 실물 미검증). d = pin - ring 만큼 옮겨 건다
 hang:
   entry_mm: 60                # 걸쇠 앞 이만큼·lift_mm 위에서 시작해 +x 로 들어간다

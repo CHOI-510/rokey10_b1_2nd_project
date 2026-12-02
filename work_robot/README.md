@@ -59,7 +59,7 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 - 모두 **base 기준, mm, deg, 두산 posx(ZYZ), 로봇에 설정한 같은 TCP 기준.** 비전의 핸드아이도 이 TCP 기준이다. TCP 설정을 바꾸면 비전 담당에게 알린다.
 - `GraspTarget.point_mm` = 잡을 점. **z:** 손목 카메라는 depth 로 잰 공구 표면, top_view 는 작업대 윗면. 접근 높이·TCP 오프셋·내려갈 깊이는 로봇이 정한다.
 - 타공판 공구(`HOOK → TRAY`): side_view 는 y, z 만 잰다. 관제가 로봇을 공구 앞(`MoveTo('board')`)으로 보내고 **비전이 손목 depth 로 잡을 점(3D)을 잰다**. 로봇은 그 점으로만 움직인다.
-- `yaw_deg` = 손잡이 → 머리 방향 (base +X 에서 반시계). **잡을 때 TCP +X 를 이 방향에 맞춘다.**
+- `yaw_deg` = 손잡이 → 머리 방향 (base +X 에서 반시계). **잡을 때 머리가 손목 카메라 반대쪽(TCP −Y)을 향하게 맞춘다** (우리 RG2 는 손가락이 TCP X 로 벌어지고 카메라가 TCP +Y 쪽 → TCP +X = yaw − 90°, `robot.yaml table.yaw_offset_deg`).
   그러면 집은 뒤 고리는 항상 같은 쪽에 있다. 남는 오차는 걸기 직전 `ring_mm`·`pin_mm` 으로 보정한다.
 - `heading_known=false` 인 공구는 집어서 건넬 수는 있지만 걸지 않는다 (노드가 막는다).
 - 비전은 PCA 로 잡을 점을 준다 (`grasp_offset_mm` 은 null 유지). 방향을 모르는 공구는 좌표를 내지 않는다.

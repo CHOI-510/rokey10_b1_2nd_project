@@ -38,7 +38,7 @@ DEFAULTS = {
               'tip_board_clear_mm': 1.5, 'max_standoff_mm': 120.0, 'lift_force_abort_n': 35.0, 'lift_mm': 30.0},
     'place': {'clear_mm': 100.0, 'slow_mm': 5.0, 'slow_vel': [5, 10], 'slow_acc': [20, 20], 'contact': True,
               'probe_mm': 20.0, 'contact_n': 6.0, 'settle_s': 0.3, 'release_delay_s': 0.2},
-    'table': {'approach_mm': 100.0, 'grasp_dz_mm': 25.0, 'lift_mm': 100.0},
+    'table': {'approach_mm': 100.0, 'grasp_dz_mm': 25.0, 'lift_mm': 100.0, 'yaw_offset_deg': -90.0},
     'hang': {'entry_mm': 60.0, 'insert_mm': 20.0, 'lift_mm': 30.0, 'drop_mm': 5.0, 'retract_mm': 120.0},
 }
 
@@ -601,13 +601,16 @@ class DsrMotion(Motion):
 
     # ------------------------------------------------------------ 작업대에서 집기 (실물 미검증)
     def approach_table(self, target, tool):
-        """그리퍼 아래, 툴 +X = yaw_deg. 잡는 높이 = (top_view table_z_mm 있으면 그것, 없으면 point z) + grasp_dz_mm.
+        """그리퍼 아래, 툴 +X = yaw_deg + yaw_offset_deg(-90) -> 손잡이 -> 머리 방향이 툴 -Y (손목 카메라 반대쪽).
+        우리 RG2 는 손가락이 툴 X 로 벌어지고 카메라가 툴 +Y 쪽이라, 이렇게 잡아야 손잡이를 가로질러 쥐고
+        걸기 자세(hang_view [0, 90, 90], 툴 +Y = 위)에서 머리가 아래 · 고리가 위가 된다.
+        잡는 높이 = (top_view table_z_mm 있으면 그것, 없으면 point z) + grasp_dz_mm.
         grasp_dz_mm 25: 닫힌 핑거 끝이 TCP 보다 22 mm 앞 -> 작업대 위 약 3 mm (가정값, 저속 확인)."""
         self._need()
         t = self.p['table']
         table_z = (self.cfg.cameras.get('top_view') or {}).get('table_z_mm')
         base_z = float(table_z) if table_z is not None else float(target.point_mm[2])
-        grasp = down_pose(target.point_mm, float(target.yaw_deg), base_z + float(t['grasp_dz_mm']))
+        grasp = down_pose(target.point_mm, float(target.yaw_deg) + float(t['yaw_offset_deg']), base_z + float(t['grasp_dz_mm']))
         above = shifted(grasp, dz=float(t['approach_mm']))
         self.check_pose('table_grasp', grasp)
         self.check_pose('table_above', above)
