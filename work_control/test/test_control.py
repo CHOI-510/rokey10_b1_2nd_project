@@ -26,7 +26,7 @@ from work_control.robot_monitor import RobotMonitor  # noqa: E402
 class Io:
     def __init__(self):
         self.goals, self.cancels, self.responses = [], 0, []
-        self.sent, self.settled_at, self.requests, self.poses, self.picks = 0, 0, [], [], []
+        self.sent, self.settled_at, self.requests, self.poses, self.picks, self.moves = 0, 0, [], [], [], []
 
     def pending(self):
         return self.goals
@@ -44,6 +44,8 @@ class Io:
     def run(self, name, goal, timeout, feedback=None, abort=None):
         self.sent += 1
         self.poses.append(getattr(goal, 'pose_name', ''))
+        if hasattr(goal, 'pose_name'):
+            self.moves.append(goal)
         if hasattr(goal, 'tool_id'):
             self.picks.append(goal)
         return NS(success=True, reached_posx=[0.0] * 6, motion_started=True)
@@ -232,6 +234,12 @@ def _hang(ok=True, origin='FAKE', confidence=0.9, hook='H01', off=(0.0, 0.0)):
                                pin_mm=pin, confidence=confidence)
 
 
+def _near(tool='hammer', hook='H02'):
+    """hook_refine: 공구 앞에서 손목 depth 로 잰 잡을 점 (판 앞면보다 로봇 쪽 x)"""
+    _, y, z = _point(hook)
+    return _targets(GraspTarget(class_id=tool, point_mm=[795.0, y, z], heading_known=False, confidence=0.9))
+
+
 def _hammer(x=400.0):
     return GraspTarget(class_id='hammer', point_mm=[x, 0.0, 15.0], heading_known=True, confidence=0.9)
 
@@ -310,12 +318,34 @@ def test_stow_without_empty_hook_holds(node):
     assert e.value.reason == 'no_empty_hook' and node.io.picks == [] and node.said
 
 
-def test_fetch_from_board_sends_side_view_point(node):
-    node.io.responses = [_board(H02='hammer'), _targets(), _board(H02='')]
+def test_fetch_from_board_measures_depth_with_vision(node):
+    """side_view 좌표 -> 로봇이 공구 앞으로 -> 비전이 손목 depth 로 잡을 점 -> 로봇은 그 점으로"""
+    node.io.responses = [_board(H02='hammer'), _targets(), _near('hammer', 'H02'), _board(H02='')]
     assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))[0] == Outcome.PASS
+    move = [m for m in node.io.moves if m.pose_name == 'board'][0]
+    assert move.has_point and list(move.point_mm) == _point('H02')            # 공구 앞 자세는 로봇이 계산
+    refine = node.io.requests[2]
+    assert refine.view_id == 'robot_view' and refine.has_capture_posx and list(refine.class_filter) == ['hammer']
     goal = node.io.picks[0]
     assert (goal.pick_from, goal.pick_hook_id, goal.place_to, goal.has_target) == ('HOOK', 'H02', 'TRAY', True)
-    assert list(goal.target.point_mm) == _point('H02') and goal.target.class_id == 'hammer'
+    assert list(goal.target.point_mm) == [795.0, 200.0, 400.0]              # 비전이 depth 로 잰 3D 점
+
+
+def test_fetch_from_board_not_found_near_holds_before_pick(node):
+    node.io.responses = [_board(H02='hammer'), _targets(), _targets()]
+    with pytest.raises(TaskEnd) as e:
+        fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
+    assert e.value.reason == 'not_found_near_board:H02' and not e.value.pause and node.io.picks == [] and node.said
+
+
+def test_fetch_from_board_needs_wrist_depth(node):
+    from work_interfaces.msg import PreflightItem
+    node.preflight_items = [PreflightItem(name='hook_refine', level='WARN', detail='robot_view depth 없음')]
+    node.io.responses = [_board(H02='hammer'), _targets()]
+    with pytest.raises(TaskEnd) as e:
+        fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
+    assert e.value.reason.startswith('hook_refine_not_ready') and node.io.picks == []
+    assert not any(m.pose_name == 'board' for m in node.io.moves)              # 공구 앞으로 가지도 않음
 
 
 def test_fetch_from_board_without_point_holds(node):
@@ -327,7 +357,7 @@ def test_fetch_from_board_without_point_holds(node):
 
 def test_fetch_verify_error_blocks_but_keeps_handed(node):
     failed = InspectBoard.Response(success=False, error_code=int(ErrorCode.NO_FRAME))
-    node.io.responses = [_board(H01='hammer'), _targets(), failed]
+    node.io.responses = [_board(H01='hammer'), _targets(), _near('hammer', 'H01'), failed]
     with pytest.raises(TaskEnd) as e:
         fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
     assert e.value.pause and node.world.location('hammer') == ToolLocation.HANDED
@@ -335,7 +365,7 @@ def test_fetch_verify_error_blocks_but_keeps_handed(node):
 
 def test_real_robot_rejects_fake_vision(node):
     node.robot.origin = 'REAL'
-    node.io.responses = [_board(H01='hammer'), _targets()]   # 좌표 없이 후크 점유만 써도 막는다
+    node.io.responses = [_board(H01='hammer'), _targets(), _near('hammer', 'H01')]   # fake 비전 좌표로는 움직이지 않는다
     with pytest.raises(TaskEnd) as e:
         fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
     assert 'origin_mismatch' in e.value.reason and node.io.picks == []
@@ -574,7 +604,7 @@ def test_stop_and_cancel_are_not_attempts(node, monkeypatch):
 
 
 # ---------------- 과정별 카메라
-@pytest.mark.parametrize('process', [p for p in PROCESSES if p != 'hang_check'])
+@pytest.mark.parametrize('process', [p for p in PROCESSES if p not in ('hang_check', 'hook_refine')])
 @pytest.mark.parametrize('view', ['top_view', 'side_view', 'robot_view'])
 def test_any_process_can_use_any_camera(node, process, view):
     wrist = view == 'robot_view'
@@ -598,6 +628,18 @@ def test_any_process_can_use_any_camera(node, process, view):
 def test_hang_check_needs_wrist_camera(node, view):
     node.cfg.control['views']['hang_check'] = {'view': view}
     assert any('hang_check' in p for p in config_problems(node.cfg))
+
+
+@pytest.mark.parametrize('view', [{'view': 'robot_view', 'pose': 'view_table'}, {'view': 'side_view', 'pose': 'board'}])
+def test_hook_refine_is_wrist_at_board(node, view):
+    assert config_problems(node.cfg) == []
+    node.cfg.control['views']['hook_refine'] = view
+    assert any('hook_refine' in p for p in config_problems(node.cfg))
+
+
+def test_board_pose_only_for_hook_refine(node):
+    node.cfg.control['views']['table_refine'] = {'view': 'robot_view', 'pose': 'board'}
+    assert any("'board'" in p for p in config_problems(node.cfg))
 
 
 def test_hang_check_has_no_pose(node):
@@ -767,15 +809,24 @@ def test_check_passed_while_stopped_for_other_reason_still_needs_resume(node):
 
 
 def test_config_warnings_name_what_to_fill(node):
+    """설정 파일에 무엇이 채워져 있든 같은 결과가 나오게, 시험에 쓰는 값을 여기서 정한다."""
     from work_control.preflight import Preflight
+    for p in ('home', 'view_table', 'view_assembly'):
+        node.cfg.poses[p] = None
+    for h in node.cfg.hooks:
+        node.cfg.load('board')['hooks'][h] = None
     node.robot.summary = lambda: ('FAKE', '', '')
     check = Preflight(node)
-    assert check.config().level == 'OK'                     # fake 비전은 보정값이 필요 없음
+    check.vision_origin = 'REAL'
+    warn = check.config()                                   # fake 로봇: 자세는 안 보고, 후크 위치만 알린다
+    assert warn.level == 'WARN' and 'H01' in warn.detail and 'home' not in warn.detail and not warn.required
     node.robot.summary = lambda: ('REAL', '', '')
-    warn = check.config()                                   # 실제 로봇: 비어 있는 자세(티칭 필요)를 알린다
-    assert warn.level == 'WARN' and 'home' in warn.detail and 'tray' not in warn.detail and not warn.required
+    warn = check.config()                                   # 실제 로봇: 비어 있는 자세(티칭 필요)도 알린다
+    assert all(p in warn.detail for p in ('home', 'view_table', 'view_assembly')) and 'tray' not in warn.detail
     for p in ('home', 'view_table', 'view_assembly'):
         node.cfg.poses[p] = [400.0, 0.0, 300.0, 0.0, 180.0, 0.0]
+    for h in node.cfg.hooks:
+        node.cfg.load('board')['hooks'][h] = [790.0, 0.0, 400.0]
     assert check.config().level == 'OK'
 
 
@@ -838,11 +889,15 @@ def test_choose_hook_follows_board_order(node):
 @pytest.mark.parametrize('started', [False, True])
 def test_failure_before_motion_does_not_stop_control(node, monkeypatch, started):
     node.world.set_tool('hammer', ToolLocation.SLOT, 'H01')
-    node.io.run = lambda *a, **k: NS(success=False, error_code=int(ErrorCode.UNKNOWN_POSE), failed_stage='CHECK',
-                                     message='poses.tray 값이 없음', motion_started=started, reached_posx=[0.0] * 6)
+    def run(name, goal, *a, **k):                       # 공구 앞 이동(MoveTo)은 되고 PickPlace 가 실패
+        if not hasattr(goal, 'tool_id'):
+            return NS(success=True, reached_posx=[0.0] * 6, motion_started=True)
+        return NS(success=False, error_code=int(ErrorCode.UNKNOWN_POSE), failed_stage='CHECK',
+                  message='poses.tray 값이 없음', motion_started=started, reached_posx=[0.0] * 6)
+    node.io.run = run
     node.cfg.control['views']['board_check'] = {'view': 'side_view'}      # home 이동 없이 바로 PickPlace
     node.cfg.control['views']['table_scan'] = {'view': 'top_view'}
-    node.io.responses = [_board(H01='hammer'), _locate_with()]
+    node.io.responses = [_board(H01='hammer'), _locate_with(), _near('hammer', 'H01')]
     assert cmd(node, 'REQUEST_TOOL', '망치').accepted
     node._worker_step()
     assert node.stopped is started

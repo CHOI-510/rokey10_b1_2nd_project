@@ -30,13 +30,3 @@ def _inside(roi, dets):
             out.append(d)
     return out
 
-
-def hook_pixel(roi, dets, class_id):
-    """후크 좌표로 쓸 픽셀 (u, v). class_id 가 있으면 hook_state 가 고른 것과 같은 마스크
-    (ROI 안에 충분히 들어온 그 종류 중 신뢰도 최고) 중 ROI 안 부분의 중앙, 없으면 ROI 중앙."""
-    x0, y0, x1, y1 = roi
-    tools = [d for d in _inside(roi, dets) if class_id and d.class_id == class_id]
-    if tools:
-        ys, xs = np.nonzero(max(tools, key=lambda d: d.confidence).mask[y0:y1, x0:x1])
-        return float(xs.mean() + x0), float(ys.mean() + y0)
-    return (x0 + x1) / 2.0, (y0 + y1) / 2.0

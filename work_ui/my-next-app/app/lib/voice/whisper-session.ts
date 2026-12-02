@@ -1,8 +1,12 @@
 import { detectWakeWord, SILENCE_MS, type Conversation, type EndReason } from "./conversation";
 
 export type VoiceStatus = "off" | "starting" | "waiting" | "listening" | "finishing";
-export type VoiceSnapshot = { status: VoiceStatus; transcript: string; remaining: number; pending: number };
+export type VoiceSnapshot = { conversationId: string | null; status: VoiceStatus; transcript: string; remaining: number; pending: number };
 type Callbacks = { onChange: (snapshot: VoiceSnapshot) => void; onRecord: (record: Conversation) => void | Promise<void>; onError: (message: string) => void };
+
+const WAKE_SEGMENT_MS = 1_200;
+const COMMAND_SEGMENT_MS = 2_000;
+const SPEECH_PAUSE_MS = 300;
 
 // 완성된 MediaRecorder 파일을 순서대로 전송한다. 시간 단위로 나눈 조각은 독립된 파일이 아니다.
 export class WhisperSession {
@@ -24,6 +28,9 @@ export class WhisperSession {
   private speechAt = 0;
   private segmentAt = 0;
   private segmentHasSpeech = false;
+  private segmentSpeechAt = 0;
+  private wakePrefix = "";
+  private wakePrefixAt = 0;
   private mimeType = "";
   private pending = 0;
   private conversation?: { id: string; startedAt: string; wakeWord: string; parts: string[] };
@@ -36,7 +43,7 @@ export class WhisperSession {
   }
 
   private emit() {
-    const snapshot = { status: this.status, transcript: this.conversation?.parts.join(" ") ?? "", remaining: this.conversation ? Math.max(0, Math.ceil((SILENCE_MS - (Date.now() - this.speechAt)) / 1000)) : 5, pending: this.pending };
+    const snapshot = { conversationId: this.conversation?.id ?? null, status: this.status, transcript: this.conversation?.parts.join(" ") ?? "", remaining: this.conversation ? Math.max(0, Math.ceil((SILENCE_MS - (Date.now() - this.speechAt)) / 1000)) : 5, pending: this.pending };
     const serialized = JSON.stringify(snapshot);
     if (serialized !== this.lastSnapshot) { this.lastSnapshot = serialized; this.callbacks.onChange(snapshot); }
   }
@@ -73,10 +80,15 @@ export class WhisperSession {
         const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
         const now = Date.now();
         // 음량 기반 음성 감지: 실제 마이크와 작업장 소음에 맞춰 임계값을 조정한다.
-        if (rms > 0.02) { this.speechAt = now; this.segmentHasSpeech = true; }
+        if (rms > 0.02) {
+          if (!this.segmentHasSpeech) this.segmentSpeechAt = now;
+          this.speechAt = now;
+          this.segmentHasSpeech = true;
+        }
+        const segmentLimit = this.conversation ? COMMAND_SEGMENT_MS : WAKE_SEGMENT_MS;
         if (this.conversation && now - this.speechAt >= SILENCE_MS) {
           void this.stop("silence");
-        } else if (this.recorder?.state === "recording" && ((this.segmentHasSpeech && now - this.speechAt >= 800) || now - this.segmentAt >= 8_000)) {
+        } else if (this.recorder?.state === "recording" && ((this.segmentHasSpeech && (now - this.speechAt >= SPEECH_PAUSE_MS || now - this.segmentSpeechAt >= segmentLimit)) || now - this.segmentAt >= 8_000)) {
           this.recorder.stop();
         }
         this.emit();
@@ -96,6 +108,7 @@ export class WhisperSession {
     this.recorder = recorder;
     this.segmentAt = Date.now();
     this.segmentHasSpeech = false;
+    this.segmentSpeechAt = 0;
     const chunks: Blob[] = [];
     recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
     recorder.onerror = () => { this.callbacks.onError("마이크 녹음 중 오류가 발생했어요."); void this.stop("error"); };
@@ -103,14 +116,14 @@ export class WhisperSession {
     this.segmentDone = new Promise<void>((resolve) => { segmentResolved = resolve; });
     recorder.onstop = () => {
       const hasSpeech = this.segmentHasSpeech;
-      if (hasSpeech && !this.cancelled) this.enqueue(new Blob(chunks, { type: this.mimeType }));
+      if (hasSpeech && !this.cancelled) this.enqueue(new Blob(chunks, { type: this.mimeType }), Date.now());
       segmentResolved();
       if (this.running) this.recordSegment();
     };
     recorder.start();
   }
 
-  private enqueue(audio: Blob) {
+  private enqueue(audio: Blob, capturedAt: number) {
     if (this.pending >= 6) { this.failed = true; this.callbacks.onError("음성 변환이 지연되고 있어요. 잠시 후 다시 시작해 주세요."); void this.stop("error"); return; }
     this.pending++;
     this.queue = this.queue.then(async () => {
@@ -126,11 +139,23 @@ export class WhisperSession {
         const text = typeof result.text === "string" ? result.text.trim() : "";
         if (!text) return;
         if (!this.conversation) {
-          const wake = detectWakeWord(text);
-          if (!wake) return; // 호출어를 감지하기 전의 주변 음성은 저장하지 않는다.
+          // 짧은 파일 경계에서 “하이” / “로키”로 나뉜 호출어도 확인한다.
+          // 이 임시 문자열은 대화 기록이나 입력창에 전달하지 않는다.
+          const prefix = capturedAt - this.wakePrefixAt <= SILENCE_MS ? this.wakePrefix : "";
+          const wake = detectWakeWord(text) ?? detectWakeWord(`${prefix} ${text}`);
+          if (!wake) {
+            this.wakePrefix = `${prefix} ${text}`.slice(-80);
+            this.wakePrefixAt = capturedAt;
+            return;
+          }
+          this.wakePrefix = "";
+          this.wakePrefixAt = 0;
           this.conversation = { id: crypto.randomUUID(), startedAt: new Date().toISOString(), wakeWord: wake.wakeWord, parts: wake.command ? [wake.command] : [] };
           this.speechAt = Math.max(this.speechAt, Date.now());
           if (this.running) this.status = "listening";
+          // UI/입력창에 즉시 전달하고, 응답을 기다리는 동안 녹음한 후속 발화도 바로 전송한다.
+          this.emit();
+          if (this.running && this.segmentHasSpeech && this.recorder?.state === "recording") this.recorder.stop();
         } else {
           this.conversation.parts.push(text);
         }
@@ -181,6 +206,8 @@ export class WhisperSession {
         this.conversation = undefined;
         this.recorder = undefined;
         this.speechAt = 0;
+        this.wakePrefix = "";
+        this.wakePrefixAt = 0;
         void this.start();
       }
     });

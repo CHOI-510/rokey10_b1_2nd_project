@@ -1,13 +1,13 @@
 # STATUS: DONE | 관제
 """공구 꺼내서 건네기 (FETCH).
-1. 타공판(board_check: 점유 + side_view 로 잰 공구 중앙) -> 있으면 빈 트레이 칸 확인 -> PickPlace(HOOK -> 트레이 칸)
-   로봇이 그 점 앞으로 가서 들어가 잡고 들어 올려 뺀다 (공구 두께는 로봇이 tools.yaml 로)
+1. 타공판(board_check: 점유 + side_view 로 잰 공구 중앙) -> 있으면 빈 트레이 칸 확인
+   -> hook_refine: 로봇이 그 공구 앞으로(MoveTo 'board') -> 비전이 손목 RealSense depth 로 잡을 점(3D)
+   -> PickPlace(HOOK -> 트레이 칸, 그 점): 로봇이 들어가 잡고 들어 올려 뺀다 (로봇은 카메라를 쓰지 않는다)
 2. 작업대(table_scan) -> 있으면 빈 트레이 칸 확인 -> PickPlace(TABLE -> 트레이 칸)
 3. 둘 다 없으면 HANDED 기록 여부에 따라 안내
 순서는 world 의 마지막 기록으로 정한다 (FLOOR 였으면 작업대 먼저).
 트레이 칸이 모두 차 있으면 집기 전에 멈추고 작업자에게 알린다 (겹쳐 놓지 않는다)."""
 from work_common.types import Outcome, ToolLocation
-from work_interfaces.msg import GraspTarget
 
 from .base import hold
 
@@ -42,9 +42,13 @@ def _from_board(ctx, tool, cfg):
         ctx.announce(f'{ctx.tool_name(tool)}가 타공판에 있는데 위치를 못 쟀어요.')
         hold(f'no_board_point:{hook}')
     tray = ctx.free_tray(tool)                          # 집기 전에 놓을 곳부터 정한다
-    target = GraspTarget(class_id=tool, point_mm=point, yaw_deg=0.0, heading_known=False,
-                         confidence=float(state.confidence))
-    ctx.event(f'{tool} @ {hook} 꺼내기 {[round(v) for v in point]}')
+    ctx.require_ready('hook_refine', f'손목 카메라 준비가 안 돼서 {ctx.tool_name(tool)}를 타공판에서 꺼낼 수 없어요.')
+    near = ctx.locate('hook_refine', [tool], point=point)   # 공구 앞에서 손목 depth 로 잡을 점
+    if not near:
+        ctx.announce(f'{ctx.tool_name(tool)}를 가까이서 찾지 못했어요.')
+        hold(f'not_found_near_board:{hook}')
+    target = near[0]
+    ctx.event(f'{tool} @ {hook} 꺼내기 {[round(v) for v in target.point_mm]}')
     ctx.pick_place(tool, 'HOOK', 'TRAY', tray, pick_hook_id=hook, target=target)
     ctx.world.set_tool(tool, ToolLocation.HANDED, tray)  # 동작 결과는 확인 단계와 따로 기록
     if cfg['verify_board_after']:

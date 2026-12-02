@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-Camera = Literal["TOP", "SIDE", "ROBOT"]
+Camera = Literal["TOP VIEW", "SIDE VIEW", "ROBOT GRIPPER"]
 
 
 class CameraState(BaseModel):

@@ -106,7 +106,7 @@ ros2 run work_control cli resume                                   # 다시 점�
 | **손목 카메라 공구 좌표 (Depth)** | ✅ | ✅ | ❌ `NO_DEPTH` |
 | 요청 뒤 쓰는 영상 | 0.2초 이후 | 0.2초 이후 | **2.5초 이후** (촬영 시각이 없어서 더 기다림) |
 
-고정 카메라 좌표에는 보정값, 후크 확인에는 후크 영역(`hook_rois`), 후크 좌표에는 side_view 보정이 필요하다.
+고정 카메라 좌표에는 보정값, 후크 확인에는 후크 영역(`hook_rois`), 후크 위치에는 `board.yaml` 고정값이 필요하다.
 파트별로 채울 설정값과 그 상태는 [work_bringup/config/README.md](work_bringup/config/README.md) 에 있다.
 
 - **real:** 이미 다른 터미널에서 `cobot_camera` 가 실행 중이면 같은 장치를 두 번 열게 되므로 `topic` 을 쓴다.

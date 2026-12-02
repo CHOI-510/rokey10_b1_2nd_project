@@ -8,7 +8,7 @@ from functools import partial
 
 from fast_api.integrations.rosbridge import RosbridgeClient
 
-VIEWS = {"TOP": "top_view", "SIDE": "side_view", "ROBOT": "robot_view"}
+VIEWS = {"TOP VIEW": "top_view", "SIDE VIEW": "side_view", "ROBOT GRIPPER": "robot_view"}
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
 
 

@@ -131,6 +131,38 @@ Next.js는 `.env.local`의 `FASTAPI_URL`로 FastAPI 서버 주소를 설정한�
 
 ## 검증
 
+### ROS 원본과 FastAPI 수신 비교
+
+저장소 루트에서 ROS 환경을 source한 시스템 Python으로 실행한다. 이 도구는
+카메라를 재시작하거나 파라미터를 변경하지 않는다. 결과의 `received_hz`는 이 PC에
+실제로 도착한 빈도이며, 송신 PC의 발행 빈도를 뜻하지 않는다.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+python3 work_ui/fast_api/scripts/check_camera_transport.py --seconds 20
+```
+
+원본 수신부터 낮으면 송신 PC·네트워크·DDS 구간을 먼저 확인한다. 원본은 일정한데
+API의 `age_s`만 증가하면 rosbridge 전달과 JPEG 검증 구간을 확인한다.
+`publishers`가 여러 개면 송신 PC에서 중복 프로세스와 남은 DDS 발견 정보를 구분한다.
+노드 이름만 보고 임의로 프로세스를 종료하지 않는다.
+
+### 송신 측 전송량 조절
+
+`config/camera-compression-low-bandwidth.yaml`은 송신 PC의 JPEG 압축 노드용
+품질 60 설정이다. 실행 중인 노드에 자동 적용되지는 않는다. 송신 PC의 압축 노드
+실행 명령에 `--ros-args --params-file <파일의 절대 경로>`를 추가하거나 기존
+실행 설정의 같은 파라미터에 병합한다. 실제 노드 이름이 다르면 맞춰야 한다.
+적용 후 `out.compressed.jpeg_quality` 또는 사용 중인 `out.jpeg_quality`를 조회해
+60이 반영됐는지 확인하고 위 진단을 다시 실행한다.
+
+해상도·FPS는 송신 프로그램의 설정 위치를 확인한 뒤 컬러 영상 기준
+640×480, 5 FPS부터 비교한다. 로봇 비전도 같은 원본을 사용하면 필요한 성능을
+확인하고 웹 전용 미리보기에서 먼저 낮춘다. 깊이·정렬·로봇 제어 설정은 변경하지 않는다.
+수신 PC의 `CAMERA_FPS`만 낮춰서는 PC 사이 ROS 전송량이 줄지 않는다.
+QoS는 현재의 `best_effort`, 최신 프레임 큐 1을 유지한다. 실측 비교에서
+`reliable` 구독으로 개선되지 않았으므로 일괄 변경하지 않는다.
+
 ```bash
 cd work_ui/fast_api
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
