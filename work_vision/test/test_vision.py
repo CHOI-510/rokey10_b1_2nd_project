@@ -101,22 +101,20 @@ def test_no_depth_is_error_not_nan():
 def test_grasp_offset_from_handle_end():
     d, ax = _tool()
     geo = HomographyGeometry(np.eye(3), 10.0)                          # 1px = 1mm
-    t = _locate(geo, d, ax, None, {'grasp_offset_mm': 30, 'thickness_mm': 20})
+    t = _locate(geo, d, ax, None, {'grasp_offset_mm': 30})
     assert abs(np.linalg.norm(np.array(t.point_mm[:2]) - ax.handle_end) - 30) < 1e-6
-    assert t.point_mm[2] == 30.0                                       # z 는 공구 윗면 (작업대 + 두께)
+    assert t.point_mm[2] == 10.0                                       # z 는 작업대 윗면 (잡는 높이는 로봇)
     with pytest.raises(ValueError):
-        _locate(geo, d, ax, None, {'grasp_offset_mm': 9999, 'thickness_mm': 20})
-    with pytest.raises(ValueError):
-        _locate(geo, d, ax, None, {})                                  # 두께를 모르면 z 도 모른다
+        _locate(geo, d, ax, None, {'grasp_offset_mm': 9999})
 
 
 
 def test_null_grasp_offset_preserves_pca_grasp():
     d, ax = _tool()
     geo = HomographyGeometry(np.eye(3), 10.0)
-    t = _locate(geo, d, ax, None, {'grasp_offset_mm': None, 'thickness_mm': 20})
+    t = _locate(geo, d, ax, None, {'grasp_offset_mm': None})
     np.testing.assert_allclose(t.point_mm[:2], ax.grasp)
-    assert t.point_mm[2] == 30.0
+    assert t.point_mm[2] == 10.0
 
 
 # ---------------- 프레임
@@ -168,8 +166,6 @@ def test_wait_returns_when_frame_arrives(hub):
 def vision():
     n = VisionNode.__new__(VisionNode)                                 # ROS 통신 없이 로직만
     n.cfg = Config()
-    for tool in n.cfg.tools.values():
-        tool['thickness_mm'] = 20
     n.cfg.tray_areas = lambda: []                                      # 트레이 칸 영역 (poses.yaml 놓는 자세에서 계산)
     for v in n.cfg.cameras.values():
         v['hook_rois'] = {'H01': ROI}
@@ -335,10 +331,9 @@ def test_tray_occupancy_is_reported_for_any_class(vision):
     assert r.success and list(r.tray_occupied) == ['tray'] and r.targets == []
 
 
-def test_missing_thickness_is_calibration_error(vision):
-    vision.cfg.tools['hammer']['thickness_mm'] = None
-    r = find(vision)
-    assert not r.success and r.error_code == ErrorCode.NO_CALIBRATION and 'thickness' in r.reason
+def test_top_view_z_is_table_surface(vision):
+    r = find(vision)                                                   # 공구 높이 설정 없이도 좌표를 준다
+    assert r.success and r.targets[0].point_mm[2] == 10.0
 
 
 def test_check_reports_each_camera_without_detecting(vision):

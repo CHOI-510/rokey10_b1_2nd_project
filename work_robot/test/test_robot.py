@@ -78,7 +78,6 @@ def node():
     n.cfg, n.motion, n.lock, n.busy = Config(), FakeMotion(), threading.Lock(), False
     n.cfg.load('robot')['grip']['hammer'].update(width_mm=25.0, command_mm=20.0)
     n.cfg.load('robot')['hang_view'] = {'offset_mm': [-250.0, 0.0, 0.0], 'abc_deg': POSE[3:]}
-    n.cfg.tools['hammer']['thickness_mm'] = 20.0
     n.cfg.poses['tray'] = POSE
     n.workspace, n.grip_tol, n.max_width = {'x': [200, 700], 'y': [-400, 400], 'z': [20, 700]}, 6, 110
     n.watch, n.lost, n.stop_at, n.goal_seq = ControlWatch(1.0), '', 0.0, 0
@@ -122,8 +121,8 @@ def test_full_sequences(node):
 
 @pytest.mark.parametrize('goal', [
     target(float('nan')), target(9999.0), target(yaw=float('nan')), dict(pick_from='TABLE', has_target=False),
-    dict(tool_id='cutter'), dict(tool_id='없음'), dict(pick_hook_id='H09'), dict(place_id='tray_2'),
-    dict(has_target=False), dict(target=GraspTarget(point_mm=[900.0, 0.0, 300.0])),    # 꺼내기: 좌표 없음 / 판 너머
+    dict(tool_id='없음'), dict(pick_hook_id='H09'), dict(place_id='tray_2'),
+    dict(has_target=False), dict(target=GraspTarget(point_mm=[818.0, 9999.0, 300.0])),  # 꺼내기: 좌표 없음 / y 범위 밖
     dict(place_to='HOOK', place_id='H01'), dict(place_to='HOOK', place_id='H01', **target()),
     dict(place_to='HANG_VIEW', place_id='H01'), dict(place_to='HANG_VIEW', place_id='H01', **target()),  # hook_mm 없음
     dict(place_to='HANG_VIEW', place_id='H01', hook_mm=[float('nan')] * 3, **target()),
@@ -134,8 +133,12 @@ def test_bad_goal_never_moves(node, goal):
     assert not res.success and res.failed_stage == 'CHECK' and node.motion.calls == []
 
 
+def test_board_target_x_is_not_checked(node):
+    """side_view 는 y, z 만 잰다. x(판 앞면 818)는 작업영역 밖이어도 된다 -> 깊이는 DsrMotion 이 손목 depth 로"""
+    assert node.do_pick_place(pick(target=GraspTarget(point_mm=[818.0, 0.0, 300.0]))).success
+
+
 @pytest.mark.parametrize('change, goal', [
-    (lambda c: c.tools['hammer'].update(thickness_mm=None), {}),             # 꺼낼 때 잡는 깊이를 모름
     (lambda c: c.load('robot').update(hang_view={'offset_mm': None, 'abc_deg': POSE[3:]}),
      dict(place_to='HANG_VIEW', place_id='H01', hook_mm=HOOK, **target()))])   # 걸기 촬영 자세를 모름
 def test_missing_robot_config_never_moves(node, change, goal):
@@ -349,7 +352,7 @@ def test_tool_is_given_to_motion(node):
     assert node.do_pick_place(pick(**hang_goal())).success
     args = dict(node.motion.args)                                   # 동작 이름 -> 받은 인자
     board, tool = args['approach_board']
-    assert list(board.point_mm) == BOARD and tool['id'] == 'hammer' and tool['thickness_mm'] == 20.0
+    assert list(board.point_mm) == BOARD and tool['id'] == 'hammer'
     assert tool['grip']['width_mm'] == 25.0                         # 그리퍼 값은 robot.yaml grip
     assert args['leave_board'][1]['id'] == args['place_tray'][1]['id'] == args['approach_table'][1]['id'] == 'hammer'
     assert args['to_hang_view'][0]['id'] == 'hammer' and args['to_hang_view'][1] == POSE   # 후크 자리 + offset
@@ -374,8 +377,7 @@ def test_self_check_reports_without_moving(node):
     node.cfg.load('robot')['grip']['cutter']['width_mm'] = None
     r = node.on_check(SelfCheck.Request(), SelfCheck.Response())
     assert any('grip 값' in w and 'cutter' in w for w in r.warnings)
-    assert any('thickness_mm' in w and 'hammer' not in w for w in r.warnings)
-    assert not any('hang_view' in w for w in r.warnings)
+    assert not any('hang_view' in w for w in r.warnings)                           # 걸기 자세 채움
     node.workspace, node.watch = None, ControlWatch(1.0)
     r = node.on_check(SelfCheck.Request(), SelfCheck.Response())
     assert not r.success and len(r.problems) == 2

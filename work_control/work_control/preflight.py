@@ -11,7 +11,7 @@ table_refine       -     손목 카메라 영상·depth·보정값 (없으면 �
 hang_check         -     손목 카메라 영상·depth·보정값, 걸기 모델(ring·pin) (없으면 정리(걸기)를 못 함)
 assembly           -     조립 판단 서비스·자체 점검(API 키)·조립 사진 카메라. FAIL 이면 조립 시작을 막는다
 voice              -     문장 해석 서비스 (없으면 버튼·CLI 만)
-config             -     실제 로봇에 쓸 자세가 비어 있는지, 고정 카메라 좌표에 쓸 두께가 없는 공구
+config             -     실제 로봇에 쓸 자세가 비어 있는지
 필수 항목이 하나라도 FAIL 이면 READY 가 되지 않는다. 필수가 아닌 FAIL 은 그 기능만 못 쓴다."""
 from work_common import names
 from work_common.types import SAFETY_HALT, Level, Origin, RobotGrip, RobotMotion
@@ -165,9 +165,4 @@ class Preflight:
             empty = [p for p in used_poses(cfg) if cfg.poses.get(p) is None]
             if empty:
                 warnings.append(f'비어 있는 자세(티칭 필요): {", ".join(empty)}')
-        scan = cfg.control['views']['table_scan']['view']
-        if self.vision_origin == Origin.REAL.value and not cfg.is_wrist(scan):
-            thin = sorted(t for t, c in cfg.tools.items() if c.get('thickness_mm') is None)
-            if thin:
-                warnings.append(f'thickness_mm 가 없어 {scan} 로 좌표를 못 구하는 공구: {", ".join(thin)}')
         return item('config', warnings=warnings)

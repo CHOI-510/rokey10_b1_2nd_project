@@ -749,11 +749,11 @@ def test_config_warnings_name_what_to_fill(node):
     node.robot.summary = lambda: ('FAKE', '', '')
     check = Preflight(node)
     assert check.config().level == 'OK'                     # fake 비전은 보정값이 필요 없음
-    check.vision_origin = 'REAL'
-    warn = check.config()
-    assert warn.level == 'WARN' and 'thickness_mm' in warn.detail and not warn.required
-    for t in node.cfg.tools.values():
-        t['thickness_mm'] = 20
+    node.robot.summary = lambda: ('REAL', '', '')
+    warn = check.config()                                   # 실제 로봇: 비어 있는 자세(티칭 필요)를 알린다
+    assert warn.level == 'WARN' and 'home' in warn.detail and 'tray' not in warn.detail and not warn.required
+    for p in ('home', 'view_table', 'view_assembly'):
+        node.cfg.poses[p] = [400.0, 0.0, 300.0, 0.0, 180.0, 0.0]
     assert check.config().level == 'OK'
 
 

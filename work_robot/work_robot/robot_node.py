@@ -129,9 +129,6 @@ class RobotNode(WorkNode):
                          if not all(self.cfg.grip(t).get(k) is not None for k in GRIP_KEYS))
         if missing:
             warnings.append(f'robot.yaml grip 값이 없어 집을 수 없는 공구: {", ".join(missing)}')
-        thin = sorted(t for t, c in self.cfg.tools.items() if c.get('thickness_mm') is None)
-        if thin:
-            warnings.append(f'tools.yaml thickness_mm 가 없어 타공판에서 꺼낼 수 없는 공구: {", ".join(thin)}')
         hv = self.cfg.load('robot').get('hang_view') or {}
         if not (hv.get('offset_mm') and hv.get('abc_deg')):
             warnings.append('robot.yaml hang_view 가 없어 정리(걸기)를 못 함')
@@ -323,6 +320,16 @@ class RobotNode(WorkNode):
             raise MotionError('CHECK', f'{name} 이 작업영역 밖: {values[:3]}', ErrorCode.INVALID_REQUEST)
         return values
 
+    def _check_yz(self, name, value):
+        """숫자 3개이고 y, z 만 작업영역 안인지 (x 는 판 앞면 기준값이라 검사하지 않음)."""
+        values = self._numbers(name, value, 3)
+        if not self.workspace:
+            raise MotionError('CHECK', 'robot.yaml workspace_mm 을 먼저 정해야 함', ErrorCode.INVALID_REQUEST)
+        limits = [self._numbers(f'workspace_mm.{k}', self.workspace.get(k), 2) for k in 'yz']
+        if not all(lo <= v <= hi for v, (lo, hi) in zip(values[1:], limits)):
+            raise MotionError('CHECK', f'{name} 의 y, z 가 작업영역 밖: {values[1:]}', ErrorCode.INVALID_REQUEST)
+        return values
+
     def _pose(self, name):
         return self._check_point(f'poses.{name}', self.cfg.poses.get(name), 6)
 
@@ -373,16 +380,13 @@ class RobotNode(WorkNode):
                 raise MotionError('CHECK', f'{goal.tool_id} 그리퍼 값이 범위를 벗어남', ErrorCode.INVALID_REQUEST)
             if goal.pick_from in ('TABLE', 'HOOK') and target is None:
                 raise MotionError('CHECK', f'{goal.pick_from} 집기에는 target 필요', ErrorCode.INVALID_REQUEST)
-            if goal.pick_from == 'HOOK' and tool.get('thickness_mm') is None:
-                raise MotionError('CHECK', f'tools.yaml {goal.tool_id}.thickness_mm 가 없음 (잡는 깊이)',
-                                  ErrorCode.INVALID_REQUEST)
             if goal.place_to == 'HANG_VIEW' and not (target and target.heading_known):
                 raise MotionError('CHECK', '걸기에는 heading 이 확정된 target 필요', ErrorCode.INVALID_REQUEST)
             if target is not None:
-                point = list(target.point_mm)
-                if goal.pick_from == 'HOOK':           # 판 앞면 x -> 공구 앞면 (두께만큼 로봇 쪽)
-                    point[0] -= float(tool['thickness_mm'])
-                self._check_point('target', point, 3)
+                if goal.pick_from == 'HOOK':           # side_view 는 y, z 만 잰다. 깊이(x)는 DsrMotion 이 손목 depth 로
+                    self._check_yz('target', target.point_mm)
+                else:
+                    self._check_point('target', target.point_mm, 3)
                 if not math.isfinite(target.yaw_deg):
                     raise MotionError('CHECK', 'target.yaw_deg 가 숫자가 아님', ErrorCode.INVALID_REQUEST)
             ring = pin = None
@@ -391,7 +395,7 @@ class RobotNode(WorkNode):
                     raise MotionError('CHECK', 'HAND -> HOOK 에는 ring_mm/pin_mm 필요', ErrorCode.INVALID_REQUEST)
                 ring = self._check_point('ring_mm', goal.ring_mm, 3)
                 pin = self._check_point('pin_mm', goal.pin_mm, 3)
-            tool = dict(tool, id=goal.tool_id, grip=grip)   # 두께·그리퍼 값을 Motion 에 넘긴다
+            tool = dict(tool, id=goal.tool_id, grip=grip)   # 그리퍼 값을 Motion 에 넘긴다
             pick_hook = self._hook(goal.pick_hook_id) if goal.pick_from == 'HOOK' else None
             place_hook = self._hook(goal.place_id) if goal.place_to in ('HOOK', 'HANG_VIEW') else None
             tray = self._pose(goal.place_id) if goal.place_to == 'TRAY' else None

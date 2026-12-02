@@ -1,0 +1,72 @@
+// 노드 구성도 (main 기준). 실선 = 서비스·Action (요청 → 응답), 점선 = 토픽, 회색 점선 = ROS 밖 통신
+// 인터페이스 전체 목록은 docs/INTERFACES.md
+digraph N {
+  rankdir=LR; splines=true; nodesep=0.3; ranksep=1.0; newrank=true;
+  graph [fontname="Noto Sans CJK KR", fontsize=13, bgcolor=white, pad=0.3, labeljust=l];
+  node  [fontname="Noto Sans CJK KR", fontsize=12, shape=box, style="rounded,filled", penwidth=1.2, margin="0.16,0.08", width=2.6];
+  edge  [fontname="Noto Sans CJK KR", fontsize=10, color="#5F5E5A", fontcolor="#2C2C2A", penwidth=1.0, arrowsize=0.7];
+
+  // ---------- 1열: 사람
+  W   [label="작업자", shape=oval, fillcolor="#F1EFE8", color="#5F5E5A", width=1.2];
+  OP  [label="관제 담당", shape=oval, fillcolor="#F1EFE8", color="#5F5E5A", width=1.2];
+  TAB [label="브라우저\n(태블릿 · PC)", shape=oval, fillcolor="#F1EFE8", color="#5F5E5A", width=1.2];
+
+  // ---------- 2열: 입출력 노드
+  VOICE [label=<<b>work_voice</b> · voice_node<br/><font point-size="10">마이크 → 문장 → 관제<br/>ParseCommand 서버 (키워드 → gpt-4o)<br/>STT · 해석은 OpenAI API</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
+  TTS   [label=<<b>work_tts</b> · tts_node<br/><font point-size="10">/work/announce → 스피커</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
+  GUI   [label=<<b>work_admin_gui</b> · admin_gui<br/><font point-size="10">관제 모니터 (tkinter, 카메라 미리보기)</font>>, fillcolor="#EEEDFE", color="#534AB7"];
+  API   [label=<<b>API 서버</b> (FastAPI, ROS 밖)<br/><font point-size="10">/api/status · command · stop<br/>기록은 MongoDB 에서 읽음</font>>, fillcolor="#E6F1FB", color="#185FA5"];
+  RB    [label=<<b>rosbridge_websocket</b> :9090 + rosapi<br/><font point-size="10">허용: 토픽 3 · 서비스 2</font>>, fillcolor="#E6F1FB", color="#185FA5"];
+
+  // ---------- 3열: 관제
+  CTRL [label=<<b>work_control</b> · control_node<br/><font point-size="10">명령 입구 · 큐 · 작업 순서 · 시작 점검<br/>CHECKING → READY / BUSY /<br/>WAIT_WORKER / STOPPED</font>>, fillcolor="#EEEDFE", color="#534AB7", penwidth=2.2, width=3.0, height=1.3];
+
+  // ---------- 4열: 파트 노드
+  VIS  [label=<<b>work_vision</b> · vision_node<br/><font point-size="10">YOLO 검출 · PCA 파지점 · 후크 ROI</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
+  ROB  [label=<<b>work_robot</b> · robot_node<br/><font point-size="10">Action 서버 · 관제 신호 감시<br/>안전 상태 · DsrMotion</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
+  ASM  [label=<<b>work_assembly</b> · assembly_node<br/><font point-size="10">조립 사진 → PASS / FAIL / UNSURE</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
+  DBN  [label=<<b>work_database</b> · db_node<br/><font point-size="10">결과 · 로그 저장</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
+  FAKE [label=<<b>work_fake_world</b> · fake_world<br/><font point-size="10">mode:=fake 에서 vision · robot · assembly 를<br/>같은 이름 · 같은 타입으로 대신</font>>, fillcolor="#FAEEDA", color="#BA7517", style="rounded,filled,dashed"];
+
+  // ---------- 5열: 드라이버 · 외부
+  CAM [label=<<b>cobot_camera</b> (camera_mode:=real)<br/><font point-size="10">또는 udp_camera (udp) / 다른 PC (topic)</font>>, fillcolor="#F4F3EE", color="#888780"];
+  DSR [label=<<b>두산 드라이버</b> /dsr01<br/><font point-size="10">dsr_bringup2 · DSR_ROBOT2</font>>, fillcolor="#F4F3EE", color="#888780"];
+  RG2 [label=<<b>OnRobot RG2</b><br/><font point-size="10">Modbus TCP 502 (ROS 밖)</font>>, fillcolor="#F4F3EE", color="#888780"];
+  AI  [label=<<b>OpenAI API</b><br/><font point-size="10">whisper-1 · gpt-4o (HTTPS)</font>>, fillcolor=white, color="#888780", style="rounded,dashed"];
+  MDB [label=<<b>MongoDB</b><br/><font point-size="10">task_results · event_logs</font>>, shape=cylinder, fillcolor="#E6F1FB", color="#185FA5"];
+
+  {rank=same; W; OP; TAB;}
+  {rank=same; VOICE; TTS; GUI; API;}
+  {rank=same; RB; CTRL;}
+  {rank=same; VIS; ROB; ASM; DBN; FAKE;}
+  {rank=same; CAM; DSR; RG2; AI; MDB;}
+
+  // 사람
+  W -> VOICE [label="음성"];
+  TTS -> W [label="말", style=dashed];
+  OP -> GUI;
+  TAB -> API [label="HTTP\n0.5초 폴링", color="#185FA5"];
+
+  // 입출력 ↔ 관제
+  VOICE -> CTRL [label="JobCommand(TEXT)\n← ParseCommand · control_status", dir=both];
+  CTRL -> TTS [label="/work/announce", style=dashed];
+  GUI -> CTRL [label="JobCommand · EmergencyStop\n← control_status · event_log", dir=both];
+  API -> RB [label="ws://localhost:9090", color="#185FA5", dir=both];
+  RB -> CTRL [label="JobCommand · EmergencyStop\n← control_status · announce · event_log", dir=both];
+
+  // 관제 ↔ 파트
+  CTRL -> VIS [label="LocateTools · InspectBoard\nCaptureImage · CheckVision"];
+  CTRL -> ROB [label="Action MoveTo · PickPlace\nSelfCheck · RecoverRobot"];
+  CTRL -> ROB [label="heartbeat 10Hz (끊기면 1초 안에 정지)", style=dashed, color="#A32D2D", fontcolor="#791F1F"];
+  ROB -> CTRL [label="RobotState 5Hz\n(정지·그리퍼·안전 상태)", style=dashed];
+  CTRL -> ASM [label="JudgeAssembly · SelfCheck"];
+  CTRL -> DBN [label="task_result\n+ event_log (모든 노드)", style=dashed];
+  CTRL -> FAKE [label="fake 모드: 같은 서비스·Action", style=dotted, color="#BA7517", fontcolor="#854F0B"];
+
+  // 파트 ↔ 드라이버 · 외부
+  VIS -> CAM [label="/camera/{top,side,robot}_view\n+ robot_depth", style=dashed, dir=back];
+  ROB -> DSR [label="DSR 서비스\n이동 · 정지 · 상태"];
+  ROB -> RG2 [label="잡기 · 폭", color="#888780", style=dotted];
+  ASM -> AI [label="사진 판단", color="#888780", style=dotted];
+  DBN -> MDB [label="insert", color="#888780"];
+}

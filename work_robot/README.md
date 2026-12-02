@@ -32,7 +32,7 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 | `stop()` | 즉시 정지 | **동작 중에 다른 스레드에서 불린다.** 동작과 별도 경로로 바로 멈춘다. 여러 번 불려도 괜찮게, 실패하면 예외 (노드가 0.5초마다 다시 부른다). 노드가 꺼질 때도 불리지만 그때는 ROS 통신이 끊겼을 수 있어 이것만 믿지 않는다 |
 | `move_to(posx)` / `current_posx()` | 이동 / 지금 자세 | posx `[x, y, z, a, b, c]` mm·deg, ZYZ, base, 설정한 TCP 기준 |
 | `grip(command_mm, force_n)` / `grip_width()` | RG2 닫기 / 실측 폭 | 노드가 `robot.yaml grip.<공구>.width_mm ± grip_ok_tolerance_mm` 로 파지 성공을 본다 |
-| `approach_board(target, tool)` · `leave_board(target, tool)` | 공구 앞 → 잡을 자세 / 들어 올려 빼기 | `target.point_mm` = 공구 seg 중앙(판 앞면 x). `robot.yaml board.approach_mm`·`lift_mm`, 잡는 깊이는 `tool['thickness_mm']` |
+| `approach_board(target, tool)` · `leave_board(target, tool)` | 공구 앞 → 잡을 자세 / 들어 올려 빼기 | `target.point_mm` 의 y, z = 공구 seg 중앙 (x 는 판 앞면 기준값). y, z 를 맞춰 판 앞 `board.approach_mm` 로 간 뒤 손목 RealSense depth 로 거리를 재고 들어감. `lift_mm` 들어 올려 뺌 |
 | `approach_table(target, tool)` · `lift()` | 작업대 공구 위 → 잡을 자세 / 들기 | `target` = 비전 `GraspTarget` (아래 좌표 약속) |
 | `place_tray(posx, tool)` | 트레이에 놓기 | `posx` = `poses.yaml` 트레이 칸 자세 |
 | `to_hang_view(tool, posx)` | 쥔 채 걸기 촬영 자세로 | `posx` = 후크 자리(비전) + `robot.yaml hang_view` (노드가 계산). 고리·걸쇠가 한 화면에 보이게 `hang_view` 를 맞춘다 |
@@ -68,7 +68,6 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 | `poses.yaml` | `home`, `view_table`, `view_assembly`, `tray` | 티칭값 (후크 앞 자세는 티칭하지 않는다). `home` 은 top_view·side_view 시야 밖. **`view_assembly` 는 조립 내내 머무는 자세**다 (공구를 건네고 나면 다시 돌아온다). 조립 구역이 다 보이고 작업자 손·동선과 겹치지 않게 잡는다. 바꾸면 조립 판단 정답 사진도 다시 찍어야 한다 (조립 담당에게 알린다) |
 | `robot.yaml` | `grip.<공구>.width_mm`, `open_mm`, `command_mm`, `force_n` | 공구 폭(실측), 다가가기 전 벌리는 폭(폭 + 20), 보낼 폭(공구보다 좁게), 힘. **null 이면 그 공구는 집지 않는다** |
 | `robot.yaml` | `board.approach_mm`, `board.lift_mm`, `hang_view.offset_mm`, `hang_view.abc_deg` | 타공판에서 꺼낼 때 앞에서 떨어진 거리·들어 올릴 높이, 걸기 촬영 자세(후크 자리 기준) |
-| `tools.yaml` | `thickness_mm` | 공구 두께 (비전과 같이 씀). 없으면 타공판에서 꺼내지 않는다 |
 | `robot.yaml` | `workspace_mm`, `vel`/`acc`, `gripper.host` | 작업영역 (**없으면 움직이지 않음**), 속도, RG2 주소 (**실제 IP 는 커밋하지 않는다**) |
 
 ## 혼자 시험하기
@@ -101,7 +100,7 @@ PYTHONPATH=work_common:work_robot:$PYTHONPATH python3 -m pytest -q work_robot/te
 - [ ] `state()`·`safety()` 가 실제 값이고 막히지 않는다 (5Hz)
 - [ ] 동작 중 STOP / 펜던트 비상정지 / 관제 강제 종료에서 모두 멈췄다 (위 2~4)
 - [ ] `self_check()` 가 움직이지 않고, DSR·RG2 가 꺼져 있으면 `problems` 를 준다
-- [ ] `poses.yaml`, `robot.yaml grip`·`hang_view`, `tools.yaml thickness_mm`, `workspace_mm` 을 채웠다 (못 채운 것을 PR 에 적는다)
+- [ ] `poses.yaml`, `robot.yaml grip`·`hang_view`, `workspace_mm` 을 채웠다 (못 채운 것을 PR 에 적는다)
 - [ ] HOOK → TRAY, TABLE → TRAY, TABLE → HOOK 를 각각 몇 번 해 봤는지, 실패한 단계(`failed_stage`)를 PR 에 적는다
 - [ ] `work_robot/test` 통과
 - [ ] 실제 IP(`gripper.host`, 로봇 주소)를 커밋하지 않았다

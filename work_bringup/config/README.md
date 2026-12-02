@@ -1,68 +1,146 @@
-# 설정값 채우기 (파트별)
+# 설정 (config v0.4)
 
-원칙: **매번 바뀌는 좌표는 config 에 없다** (공구·후크·고리·걸쇠 위치는 비전이 재서 메시지로 보낸다).
-config 에는 한 번 재면 안 바뀌는 값만 두고, 파일마다 담당이 한 명이다. 남의 파일 값은 대신 채우지 않는다.
+## 원칙
+- **매번 바뀌는 좌표는 config 에 없다.** 공구·후크·고리·걸쇠 위치는 비전이 재서 메시지로 보낸다.
+- **config 에는 한 번 재면 안 바뀌는 값만** 둔다. 파일마다 담당이 한 명이다. 남의 파일 값은 대신 채우지 않는다.
+- 값이 `null` 이면 그 기능은 **움직이기 전에 거절**한다 (추측해서 움직이지 않는다). 시작 점검(preflight)에 무엇이 비었는지 나온다.
 
-상태: ✅ 채움 · ⚠️ 가정값 (실측 후 확인) · ⬜ 비어 있음 (비어 있으면 그 기능은 움직이기 전에 거절)
+## 파일별 담당
 
-## 로봇 — `robot.yaml`, `poses.yaml`
+| 파일 | 담당 | 들어 있는 것 |
+|---|---|---|
+| `robot.yaml` | 로봇 | 연결·속도, 그리퍼, 작업영역, 공구별 그리퍼 값(`grip`), 꺼내기 거리(`board`), 걸기 촬영 자세(`hang_view`) |
+| `poses.yaml` | 로봇 | 고정 자세 4개 (`home`, `view_table`, `view_assembly`, `tray`) |
+| `calib/robot_view_hand_eye.yaml` | 로봇 (읽는 쪽은 비전) | 손목 카메라 핸드-아이 |
+| `cameras.yaml` | 비전 | 카메라 토픽·보정, 후크 영역, 트레이 칸 크기, 비전 전용 공구 값 |
+| `calib/top_view_homography.yaml`, `calib/side_view_board.yaml` | 비전 | 고정 카메라 보정 |
+| `tools.yaml` | 공통 | 공구 이름(4종), 음성 이름 |
+| `board.yaml` | 공통 | 후크 이름 `H01~H04` |
+| `control.yaml` | 관제 | 작업 순서, 과정별 카메라, 대기 시간 |
+| `recipe.yaml`, `../../work_assembly/config/criteria.yaml` | 조립 | 조립 순서, 판단 기준 |
+| `voice.yaml`, `llm.yaml` | 음성 | 키워드, 모델 |
 
+상태: ✅ 채움 · ⚠️ 가정값 (실측 후 확인) · ⬜ 비어 있음
+
+---
+
+## 로봇 담당
+
+### 채울 값
 | 값 | 상태 | 무엇 | 비어 있으면 |
 |---|---|---|---|
-| `robot.yaml workspace_mm` | ✅ | x 150~805, y ±300, z 20~650 (셀 실측) | 아예 안 움직임 |
-| `robot.yaml grip.<공구>.width_mm` | ✅ | 잡는 부분 폭: 드라이버 24, 해머 12.5, 렌치 26, 커터 29 | 그 공구 안 집음 |
-| `robot.yaml grip.<공구>.open_mm` | ✅ | 다가가기 전 벌림 = 폭 + 20 | 〃 |
-| `robot.yaml grip.<공구>.command_mm` | ⚠️ | 잡을 때 보내는 폭 = 폭 − 10 (실제로 잡아 보고 조정) | 〃 |
-| `robot.yaml grip.<공구>.force_n` | ✅ | 20 N | 〃 |
-| `robot.yaml gripper.host` | ⬜ | RG2 IP (**커밋하지 않는다**) | 그리퍼 연결 안 됨 |
-| `robot.yaml board.approach_mm`, `lift_mm` | ✅ | 꺼낼 때 공구 앞 100 mm 에서 들어감, 30 mm 들어 올려 뺌 | — |
-| `robot.yaml hang_view.offset_mm`, `abc_deg` | ⬜ | 걸기 촬영 자세 = 후크 자리 + offset, 방향 abc. 공구를 쥔 채 고리·걸쇠가 손목 카메라 한 화면에 보이게 한 번 맞춤 | 정리(걸기) 안 함 |
-| `poses.yaml tray` | ✅ | 매트 위 놓기 자세 (실측) | 건네기 안 함 |
-| `poses.yaml home` | ⬜ | top_view·side_view 시야 밖 자세 | 실제 로봇이면 후크 확인·작업대 찾기 전에 비키지 못해 그 작업이 멈춤 |
+| `robot.yaml hang_view.offset_mm` | ⚠️ | 걸기 촬영 자세 = 후크 자리(비전) + 이 값. 처음 값 `[-250, 0, 0]` (판에서 250 mm 앞, 같은 높이) | 정리(걸기) 안 함 |
+| `robot.yaml hang_view.abc_deg` | ⚠️ | 그 자세의 방향 (ZYZ). 처음 값 `[0, 90, 0]` (그리퍼가 판(+x)을 향함). 저속으로 확인하고 고리·걸쇠가 한 화면에 들어오게 조정 | 〃 |
+| `poses.yaml home` | ⬜ | top_view·side_view 시야 밖 자세 | 후크 확인·작업대 찾기 전에 못 비켜서 그 작업이 멈춤 |
 | `poses.yaml view_assembly` | ⬜ | 조립 확인 손목 카메라 자세 (조립 중 머무는 자리) | 조립 판단 안 됨 |
 | `poses.yaml view_table` | ⬜ | top_view 가 공구 위/아래를 모를 때 다시 보는 자세 | 방향 모르는 공구는 정리 안 함 |
-| `calib/robot_view_hand_eye.yaml` | ⚠️ | 기존 손목 핸드-아이 (TCP Z 208.4). 통합 후 비전 좌표와 티칭 자세 2~3곳 비교 | 손목 카메라 좌표 없음 |
+| `robot.yaml grip.<공구>.command_mm` | ⚠️ | 잡을 때 보내는 폭 = 폭 − 10. 실제로 잡아 보고 조정 | — |
+| `calib/robot_view_hand_eye.yaml` | ⚠️ | 통합 후 비전 좌표와 티칭 자세를 2~3곳 비교 | — |
 
-## 비전 — `cameras.yaml`, `calib/`
+이미 채운 값: `workspace_mm`, `poses.yaml tray`, `grip`(폭·벌림·힘), `board.approach_mm`(100), `board.lift_mm`(30),
+`gripper.host`(192.168.1.1, 툴체인저 Modbus TCP, port 502)
 
+> **왜 `hang_view` 가 필요한가:** 걸 때 로봇은 공구를 쥔 채 후크 앞으로 가서 손목 카메라로 고리·걸쇠를 본다.
+> side_view 는 후크 **위치**만 주므로, 그 위치에서 **얼마나 떨어져 어느 방향으로 설지**는 로봇이 정해야 한다.
+> 후크마다 티칭하던 자세 4개(예전 `hang_H0x`)를 이 한 세트로 대신한다 (꺼낼 때의 `board.approach_mm` 와 같은 종류의 값).
+
+| 공구 | width_mm | open_mm (+20) | command_mm (−10) | force_n |
+|---|---|---|---|---|
+| screwdriver | 24 | 44 | 14 | 20 |
+| hammer | 12.5 | 32.5 | 2.5 | 20 |
+| wrench | 26 | 46 | 16 | 20 |
+| cutter | 29 | 49 | 19 | 20 |
+
+### 고칠 코드 (`work_robot/dsr_motion_template.py` → 팀원 DsrMotion)
+`motion.py` 함수 이름·인자가 바뀌었다. 후크 티칭 자세는 없다.
+
+| 이전 | 지금 | 할 일 |
+|---|---|---|
+| `approach_hook(hook, tool, target)` | `approach_board(target, tool)` | `tool['grip']['open_mm']` 로 벌림 → y, z 를 맞춰 판 앞 `board.approach_mm` 로 간 뒤 손목 RealSense depth 로 거리를 재고 들어감 |
+| `leave_hook(hook, tool)` | `leave_board(target, tool)` | `board.lift_mm` 들어 올려 걸쇠에서 빼고 앞(−x)으로 나옴 |
+| `approach_table(target, tool)` | 그대로 | 다가가기 전 `open_mm` 로 벌림 추가 |
+| `to_hang_view(hook, tool, posx)` | `to_hang_view(tool, posx)` | `posx` 는 노드가 계산해서 준다 (후크 자리 + `hang_view`) |
+| `hang(hook, tool, ring_mm, pin_mm)` | `hang(tool, ring_mm, pin_mm)` | (pin − ring) 보정해서 걸기 |
+
+`tool` = `tools.yaml` 항목 + `id` + `grip`(`robot.yaml grip.<공구>`). 그리퍼 값 검사(폭 < open_mm ≤ 110 등)와 작업영역 검사는 `robot_node` 가 이미 한다.
+
+---
+
+## 비전 담당
+
+### 채울 값
 | 값 | 상태 | 무엇 | 비어 있으면 |
 |---|---|---|---|
-| `side_view.hook_rois.H01~H04` | ⬜ | 후크별 픽셀 영역 `[x0, y0, x1, y1]` | 후크 확인 안 됨 (시작 점검 FAIL) |
-| `side_view.board_homography` | ⬜ | `calib/side_view_board.yaml`: 픽셀 → 타공판 앞면 (y, z) mm. 예시 `side_view_board.example.yaml` | 후크·공구 좌표 없음 → 타공판에서 꺼내기·걸기 안 함 |
-| `side_view.board_x_mm` | ✅ | 판 앞면 x 818 (로봇 실측) | 〃 |
-| `top_view.homography` + `table_z_mm` | ⬜ | `calib/top_view_homography.yaml` (예시 있음) + 작업대 높이 | 작업대 공구 좌표 없음 (시작 점검 FAIL) |
-| `tray_half_mm` | ⚠️ | 트레이 칸 = `poses.yaml tray` ± 100 mm (매트 크기 실측 후 확정) | 공구 찾기 안 함 |
-| `robot_view.depth_scale_m` | ✅ | 0.001 (cobot_camera 로그 값과 같은지 확인) | — |
-| `robot_view.ignore_roi` | ✅ | 그리퍼 손가락 영역 | — |
-| `tools.<공구>.handle_end` | ✅ | PCA 폭 비교 규칙 (wide/narrow) | — |
-| `tools.<공구>.grasp_offset_mm` | ⬜ (선택) | 손잡이 끝에서 잡을 거리. 없으면 마스크 길이 25% | 잡는 위치가 공구 길이에 따라 달라짐 |
-| `min_confidence` | ✅ | 검출 신뢰도 하한 0.5 | — |
+| `cameras.yaml side_view.hook_rois.H01~H04` | ⬜ | 후크별 픽셀 영역 `[x0, y0, x1, y1]` (아래 설명) | 후크 확인 안 됨 (**시작 점검 FAIL**) |
+| `cameras.yaml side_view.board_homography` | ⬜ | `calib/side_view_board.yaml`: 픽셀 → 타공판 앞면 (y, z) mm (예시 `side_view_board.example.yaml`) | 후크·공구 좌표 없음 → 타공판에서 꺼내기·걸기 안 함 |
+| `cameras.yaml top_view.homography` | ⬜ | `calib/top_view_homography.yaml` 파일 만들기 (예시 있음) | 작업대 공구 좌표 없음 (**시작 점검 FAIL**) |
+| `cameras.yaml top_view.table_z_mm` | ⬜ | 작업대 윗면의 **base z (mm)**. TCP(Z 208.4 설정)를 작업대 윗면에 대고 펜던트의 z 를 읽는다. top_view 좌표의 z 는 이 값 (잡는 높이는 로봇이 정함) | 〃 |
+| `cameras.yaml tray_half_mm` | ⚠️ | 트레이 칸 = `poses.yaml tray` x, y ± 100 mm. 매트 크기 실측 후 확정 | 공구 찾기 안 함 |
+| `cameras.yaml tools.<공구>.grasp_offset_mm` | ⬜ 선택 | 손잡이 끝에서 잡을 거리. 없으면 마스크 길이 25% | 잡는 위치가 공구 길이에 따라 달라짐 |
+| `cameras.yaml robot_view.depth_scale_m` | ⚠️ | 0.001. cobot_camera 실행 로그 값과 같은지 확인 | — |
 
-## 로봇·비전 같이 — `tools.yaml`
+이미 채운 값: `side_view.board_x_mm`(818, 로봇 실측), `robot_view.ignore_roi`, `tools.<공구>.handle_end`, `min_confidence`(0.5)
 
-| 값 | 상태 | 무엇 | 비어 있으면 |
-|---|---|---|---|
-| `tools.<공구>.thickness_mm` | ⬜ | 공구 두께 (실측). 비전 = top_view 높이, 로봇 = 타공판에서 잡는 깊이 | 작업대 좌표 없음, 타공판에서 안 꺼냄 |
+> **왜 `hook_rois` 가 필요한가:** 공구 모델(tool_best.pt)은 공구 4종만 찾고 **후크는 찾지 않는다**.
+> 그래서 "H02 가 비었다", "빈 H02 는 화면 어디다" 를 알려면 side_view 화면에서 후크 4곳의 영역을 한 번 정해 둬야 한다
+> (카메라와 후크가 고정이라 한 번만). 공구가 어느 영역에 걸려 있는지로 후크별 점유·공구 종류를 정하고,
+> 그 공구 마스크 중앙(꺼내기) 또는 영역 중앙(빈 후크, 걸기)을 side_view 보정(`board_homography`)으로 base y, z 로 바꿔 준다.
+> 후크(걸쇠)를 검출하는 클래스를 side_view 모델에 추가하면 영역 없이 바꿀 수 있다 (`board.py hook_pixel`).
 
-## 관제 — `control.yaml`
+### 코드 (`work_vision`)
+- `InspectBoard` 가 후크마다 좌표를 준다 (`HookState.has_point`, `point_mm`):
+  차 있으면 그 공구 마스크 중 ROI 안 부분의 중앙, 비었으면 ROI 중앙 (`board.py hook_pixel`).
+  빈 후크 자리를 걸쇠 검출로 바꾸고 싶으면 `hook_pixel` 만 고치면 된다.
+- 모델 클래스(`Cutter`, `Wrench`, `Screwdriver`, `Hammer`)는 detector 가 자동으로 소문자로 바꿔 `tools.yaml` 키와 맞춘다.
+  모델을 다시 학습하거나 이름을 바꿀 필요 없다. **detector 를 교체해도 이 규칙을 유지**한다.
+- 걸기 모델 클래스 `pin`, `ring` 은 그대로 쓴다.
 
-전부 채워져 있음. 바꿀 때만: `fetch.trays`(칸을 늘리면 `poses.yaml` 자세도 추가), `views`(과정별 카메라), `timeouts_s`.
+---
 
-## 조립·음성 — `recipe.yaml`, `voice.yaml`, `llm.yaml`, `work_assembly/config/criteria.yaml`
+## 관제
+채울 값 없음. 바꿀 때만: `fetch.trays`(칸을 늘리면 `poses.yaml` 에 같은 이름 자세 추가), `views`(과정별 카메라), `timeouts_s`.
 
+## 조립·음성
 | 값 | 상태 | 무엇 |
 |---|---|---|
-| `recipe.yaml` | ⚠️ | 예시 제품(demo_toy). 실제 조립 순서·안내·공구로 |
-| `criteria.yaml` | ⚠️ | 예시. 단계별 판단 기준 문장, 정답 사진(`references`), `min_confidence` |
+| `recipe.yaml` | ⚠️ | 예시 제품(demo_toy). 실제 조립 순서·안내·공구 4종 중에서 |
+| `work_assembly/config/criteria.yaml` | ⚠️ | 예시. 단계별 판단 문장, 정답 사진(`references`), `min_confidence` |
 | `voice.yaml wakeword` | ⚠️ | '로키' (팀에서 확정) |
-| `llm.yaml` | ✅ | gpt-4o, whisper-1 |
 
 ## 설정 파일 밖 (실행할 때)
-
 | 값 | 어디 |
 |---|---|
-| 공구 모델 | `tool_model:=<경로>/tool_best.pt` (클래스 Cutter·Wrench·Screwdriver·Hammer → 소문자로 자동 매칭) |
-| 걸기 모델 | `hang_model:=<경로>/hang_best.pt` (클래스 pin·ring) |
-| OpenAI 키, MongoDB | 저장소 루트 `.env` (`.env.example` 참고, **커밋하지 않는다**) |
+| 공구 모델 | `tool_model:=<경로>/tool_best.pt` |
+| 걸기 모델 | `hang_model:=<경로>/hang_best.pt` |
+| OpenAI 키, MongoDB | 저장소 루트 `.env` (`.env.example` 참고) |
 
-`.pt`, `.env`, 실제 IP 는 git 에 올리지 않는다.
+`.pt`, `.env` 는 git 에 올리지 않는다.
+
+---
+
+## 없앤 것 (예전 브랜치에서 쓰던 키)
+
+| 예전 | 지금 |
+|---|---|
+| `board.yaml hooks.H05`, `H06` | 후크 4개 (`H01~H04`) |
+| `board.yaml hooks.*.default_tool`, `size` / `tools.yaml hook_size` / `control.yaml tidy.any_hook` | 없음. 어느 공구든 빈 후크 아무 데나 |
+| `board.yaml hooks.*.view_pose`, `hang_view_pose`, `default_grasp_posx` / `poses.yaml board_H01~06`, `hang_H01~06` | 없음. 후크·공구 좌표는 비전(side_view), 걸기 촬영 자세는 `robot.yaml hang_view` 로 계산 |
+| `board.yaml hooks.*.approach_dir`, `lift_mm` | `robot.yaml board.approach_mm`, `lift_mm` (한 세트) |
+| `board.yaml hooks.*.rois.<카메라>` | `cameras.yaml <카메라>.hook_rois` |
+| `board.yaml tray_areas_mm` | `poses.yaml tray` ± `cameras.yaml tray_half_mm` 로 계산 |
+| `board.yaml holder`, `tools.yaml loop_to_grasp_mm`, `robot.yaml vel_slow` | 없음 (아무 코드도 읽지 않았음) |
+| `tools.yaml grip_command_mm`, `grip_width_mm`, `grip_force_n` | `robot.yaml grip.<공구>.command_mm`, `width_mm`, `force_n` (+ `open_mm`) |
+| `tools.yaml thickness_mm` | 없음. 잡는 부분 폭은 `robot.yaml grip.<공구>.width_mm`, 꺼낼 때 깊이는 손목 RealSense depth, top_view z 는 작업대 윗면 |
+| `tools.yaml handle_end`, `grasp_offset_mm` | `cameras.yaml tools.<공구>.handle_end`, `grasp_offset_mm` |
+| `control.yaml vision.min_confidence` (비전 검출용) | `cameras.yaml min_confidence` (관제 기준은 `control.yaml` 에 그대로) |
+| `control.yaml fetch.refine_with_wrist`, `views.hook_refine` | 없음. 꺼낼 때는 항상 side_view 좌표 |
+| `poses.yaml tray_2` | 없음. 칸을 늘리면 `fetch.trays` 와 자세 추가 |
+| `tools.yaml spanner` | 없음. 공구 모델이 4종. 음성 '스패너' 는 `wrench` |
+
+## 바뀐 인터페이스
+- `HookState`: `has_point`, `point_mm[3]` 추가 (side_view 좌표)
+- `PickPlace`: `hook_mm[3]` 추가 (`TABLE → HANG_VIEW`). `HOOK → TRAY` 는 `target` 필수 (side_view 공구 중앙)
+
+## 흐름
+- **꺼내기:** 비전 side_view(공구 seg 중앙 y, z) → 관제 → 로봇: 벌림 → y, z 맞춰 판 앞 100 mm → 손목 RealSense depth 로 거리 재고 들어가 잡기 → 들어 올려 빼기 → tray
+- **걸기:** 비전 top_view(작업대 공구) + side_view(빈 후크 자리) → 로봇: 집어서 쥔 채 촬영 자세(후크 자리 + `hang_view`) → 비전 hang_model(ring, pin) → 로봇: 보정해서 걸기

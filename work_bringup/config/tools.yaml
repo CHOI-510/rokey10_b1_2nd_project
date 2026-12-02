@@ -1,19 +1,13 @@
 # [공통 이름표] 공구 정의. 키(tool_id)는 recipe, LLM, DB, UI 에서 모두 똑같이 쓴다.
 # 비전 모델(tool_best.pt) 클래스 Cutter·Wrench·Screwdriver·Hammer 는 소문자로 바꿔서 이 키와 맞춘다 (detector).
-# 여기는 여러 파트가 같이 쓰는 값만 둔다.
-#   names_ko     : 음성 명령·안내 문장 (음성·관제)
-#   thickness_mm : 공구 두께 (실측). 비전 = top_view 로 공구 윗면 높이 계산, 로봇 = 타공판에서 잡는 깊이 계산
-# 그리퍼 폭·힘은 로봇 담당 robot.yaml grip, 축 계산용 값은 비전 담당 cameras.yaml tools 에 있다.
+#   names_ko : 음성 명령·안내 문장 (음성·관제)
+# 잡는 부분 폭(그리퍼 폭)·힘은 로봇 담당 robot.yaml grip, 축 계산용 값은 비전 담당 cameras.yaml tools 에 있다.
 tools:
   screwdriver:
     names_ko: [드라이버, 스크류드라이버, 십자드라이버]
-    thickness_mm: null
   hammer:
     names_ko: [망치, 해머]
-    thickness_mm: null
   wrench:
     names_ko: [몽키, 몽키스패너, 렌치, 스패너]
-    thickness_mm: null
   cutter:
     names_ko: [커터, 커터칼, 칼]
-    thickness_mm: null

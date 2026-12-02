@@ -38,8 +38,8 @@ fake 는 모두 [fake_world.py](../work_fake/work_fake/fake_world.py) 에 있고
 | 파트 | 교체할 파일 | 지킬 것 | 채울 설정 |
 |---|---|---|---|
 | 비전 | `detector_template.py` | `Detector(model_path, conf)`, `ready`, `run(bgr) -> [Detection]` | `cameras.yaml`(보정·`hook_rois`·`tray_half_mm`·`tools`), `calib/*.yaml` |
-| | `pca_template.py` | `analyze(mask, handle_end, loop_mask) -> AxisResult`, 못 잡으면 `ValueError` | `cameras.yaml tools` handle_end·grasp_offset_mm, `tools.yaml` thickness_mm |
-| 로봇 | `dsr_motion_template.py` | `class DsrMotion(Motion)`, `motion.py` 의 함수 전부 (`self_check()`·`safety()`·`recover_safe_off()` 포함) | `robot.yaml` workspace_mm·grip·board·hang_view, `poses.yaml`(home·tray·view_*), `tools.yaml` thickness_mm |
+| | `pca_template.py` | `analyze(mask, handle_end, loop_mask) -> AxisResult`, 못 잡으면 `ValueError` | `cameras.yaml tools` handle_end·grasp_offset_mm |
+| 로봇 | `dsr_motion_template.py` | `class DsrMotion(Motion)`, `motion.py` 의 함수 전부 (`self_check()`·`safety()`·`recover_safe_off()` 포함) | `robot.yaml` workspace_mm·grip·board·hang_view, `poses.yaml`(home·tray·view_*) |
 | 조립 판단 | `judge_template.py` | `Judge(llm, criteria, ref_dir)`, `judge(step_id, jpeg) -> Judgement` | `work_assembly/config/criteria.yaml`, `references/` |
 | 음성 | `mic_template.py` | `listen(node)` 에서 `node.send_text(문장)` 반복 | `voice.yaml` |
 | | `tts_template.py` | `Speaker(node)`, `say(text)` | |
@@ -67,9 +67,9 @@ FAIL 이면 아래 "채울 것"부터 본다. WARN 은 그 기능만 못 쓰는 
 
 | 파트 | 점검 항목 | 통과하려면 채울 것 |
 |---|---|---|
-| 로봇 | `robot` (필수) | `DsrMotion.state()` 가 실제 값, `self_check()` 구현, 펜던트 비상정지가 풀려 있음, `robot.yaml workspace_mm`, 관제 켜 두기. WARN: `safety()` 미구현(펜던트 비상정지 감지 안 됨)·그리퍼 값·`thickness_mm`·`hang_view`·쓰는 자세(`config`) |
+| 로봇 | `robot` (필수) | `DsrMotion.state()` 가 실제 값, `self_check()` 구현, 펜던트 비상정지가 풀려 있음, `robot.yaml workspace_mm`, 관제 켜 두기. WARN: `safety()` 미구현(펜던트 비상정지 감지 안 됨)·그리퍼 값·`hang_view`·쓰는 자세(`config`) |
 | 비전 | `board_check` (필수) | 후크 카메라 영상, `tool_model`, `cameras.yaml <카메라>.hook_rois`. WARN: 타공판 좌표 보정(`board_homography`) |
-| | `table_scan` (필수) | 작업대 카메라 영상, `tool_model`, 그 카메라 보정값, `tray_half_mm`. WARN: `thickness_mm`(`config`) |
+| | `table_scan` (필수) | 작업대 카메라 영상, `tool_model`, 그 카메라 보정값, `tray_half_mm` |
 | | `table_refine` | 손목 영상 + depth(`align_depth: true`), `hand_eye` |
 | 조립 판단 (LLM) | `assembly` | `.env OPENAI_API_KEY`, 조립 사진 카메라 영상. WARN: 정답 사진 없는 단계. FAIL 이면 조립 시작만 막힘 |
 | 음성 | `voice` | `voice_node` 실행 (없으면 WARN, 버튼·CLI 는 됨) |

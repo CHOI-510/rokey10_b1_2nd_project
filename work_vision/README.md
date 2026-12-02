@@ -54,7 +54,7 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 - `yaw_deg` = 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. 로봇은 **TCP +X 를 이 방향에 맞춰** 잡는다. 그래서 걸 때 고리가 항상 같은 쪽에 온다.
 - `cameras.yaml tools.<공구>.grasp_offset_mm` 을 넣으면 `grasp` 대신 **손잡이 끝에서 그 거리**를 잡는다. **정리(걸기)를 하려면 꼭 채운다.**
   비워 두면 마스크 길이의 비율로 잡아서 고리와 잡는 점의 거리가 매번 달라지고, 고정 동작으로 건 공구가 후크에서 어긋난다 (시작 점검이 WARN 으로 알려 준다). 값은 로봇 담당과 맞춘다.
-- 고정 카메라(`top_view`): 호모그래피(픽셀 → 작업대 XY) + `table_z_mm` + 공구 `thickness_mm`.
+- 고정 카메라(`top_view`): 호모그래피(픽셀 → 작업대 XY) + `table_z_mm` (z = 작업대 윗면. 공구 높이는 모르므로 잡는 높이는 로봇이 정한다).
 - 손목 카메라(`robot_view`): 정렬된 depth(`align_depth: true`) + camera_info + 촬영 자세(`capture_posx` = MoveTo 의 `reached_posx`) + 핸드아이 `T_tcp_cam`.
   핸드아이는 **로봇에 설정한 TCP 기준**이다. 플랜지 기준 결과는 `T_tcp_cam = inv(T_flange_tcp) @ T_flange_cam` 으로 바꿔 넣는다.
 - 좌표가 NaN 이거나 믿을 수 없으면 내보내지 않는다 (노드가 막는다).
@@ -69,7 +69,6 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 | `cameras.yaml` | `side_view.board_homography`, `board_x_mm` | 픽셀 → 타공판 앞면 (y, z) mm, 판 앞면 x. 예시 `calib/side_view_board.example.yaml` |
 | `cameras.yaml` | `tray_half_mm` | 트레이 칸 영역 = `poses.yaml` 놓는 자세 x, y ± 이 값. **null 이면 공구를 찾지 않는다** |
 | `cameras.yaml` | `tools.<공구>.grasp_offset_mm`, `handle_end` | 비전만 쓰는 공구 값 |
-| `tools.yaml` | `thickness_mm` | 공구 두께 실측 (로봇과 같이 쓴다) |
 
 캘리브레이션 파일을 추가하면 다시 빌드한다. 실제 IP 가 들어간 설정은 커밋하지 않는다.
 
@@ -128,7 +127,7 @@ PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/
 | 증상 | 원인 / 해결 |
 |---|---|
 | `NOT_IMPLEMENTED tool_model not loaded` | `tool_model:=` 경로를 안 줬거나 파일이 없다 |
-| `NO_CALIBRATION` | 그 카메라의 `homography`+`table_z_mm` / `hand_eye`, `tray_half_mm`, 후크 ROI, 공구 `thickness_mm` 중 빠진 것 (`reason` 에 적혀 있다) |
+| `NO_CALIBRATION` | 그 카메라의 `homography`+`table_z_mm` / `hand_eye`, `tray_half_mm`, 후크 ROI 중 빠진 것 (`reason` 에 적혀 있다) |
 | `NO_FRAME` | 영상이 안 온다. `ros2 topic hz /camera/top_view/image_raw`, 같은 `ROS_DOMAIN_ID`·RMW 인지, 카메라를 두 번 열지 않았는지 (`real` vs `topic`) |
 | `NO_DEPTH` | 손목 depth 가 없거나 color 와 시각이 다르다. `align_depth: true`, udp 모드는 depth 없음 |
 | 공구는 잡히는데 방향이 반대 | 고리 마스크가 공구와 안 겹친다(노드는 마스크를 조금 넓혀서 찾는다), 또는 `handle_end` 규칙이 그 공구에 안 맞는다 |

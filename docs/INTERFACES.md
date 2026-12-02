@@ -48,7 +48,7 @@
 | `table_refine` | - | 손목 카메라 영상·depth·보정값. 없으면 그 과정만 못 씀 (WARN) |
 | `assembly` | - | 조립 판단 자체 점검(API 키, 정답 사진), 조립 사진 카메라. FAIL 이면 `START_ASSEMBLY` 만 막힌다 |
 | `voice` | - | 문장 해석 서비스. 없으면 버튼·CLI 만 (WARN) |
-| `config` | - | 실제 로봇에 보낼 자세 중 비어 있는 것, (실제 비전이면) `thickness_mm` 없는 공구 (WARN) |
+| `config` | - | 실제 로봇에 보낼 자세 중 비어 있는 것 (WARN) |
 
 - 필수 항목이 하나라도 FAIL 이면 `STOPPED` + `hold_reason`(무엇이 왜) + 안내 말. 고친 뒤 **RESUME 하면 다시 점검**하고, 통과해야 `READY` 가 된다.
   점검을 통과하기 전에는 STOP 을 눌러도 이 조건이 풀리지 않는다.
@@ -93,7 +93,7 @@
 - **트레이 칸:** `control.yaml fetch.trays` 순서로 비전이 비었다고 한 첫 칸에 놓는다. 칸 이름은 `poses.yaml` 놓는 자세 이름이고, 영역은 그 자세 x, y ± `cameras.yaml tray_half_mm` 로 계산한다.
   다 차 있으면 **집기 전에** 작업자에게 알리고 그 작업만 HOLD 한다 (겹쳐 놓지 않음).
 - **후크:** 어느 공구든 빈 후크 아무 데나(`board.yaml hooks` 순서로 첫 빈 후크) 건다. 후크·공구 좌표는 side_view 로 비전이 잰다(`HookState.point_mm`): 차 있으면 공구 seg 중앙, 비었으면 후크 자리. 좌표가 없는 후크로는 꺼내거나 걸지 않는다.
-- **타공판에서 꺼내기:** `PickPlace(HOOK → TRAY)` 의 `target.point_mm` = 공구 seg 중앙(판 앞면 x). 로봇이 `robot.yaml board.approach_mm` 앞에서 들어가 `tools.yaml thickness_mm` 로 잡는 깊이를 정한다.
+- **타공판에서 꺼내기:** `PickPlace(HOOK → TRAY)` 의 `target.point_mm` 의 y, z = 공구 seg 중앙 (x 는 판 앞면 기준값. 공구는 판 앞에 떠서 매달려 있다). 로봇이 판 앞 `robot.yaml board.approach_mm` 로 가서 손목 RealSense depth 로 거리를 재고 들어가 잡는다.
 - **걸기 촬영 자세:** `PickPlace(TABLE → HANG_VIEW)` 의 `hook_mm` + `robot.yaml hang_view` 로 로봇이 계산한다 (티칭 자세 없음).
   `true` 면 맞는 크기의 빈 후크 아무 데나 건다. 걸기 자세는 LocateHang 의 `ring_mm`·`pin_mm` 으로 로봇이 보정한다.
 - **움직이기 전 실패:** `MoveTo`·`PickPlace` 결과의 `motion_started=false`(설정·좌표 검사에서 실패)는 로봇이 움직이지 않은 것이므로 관제를 멈추지 않고 그 작업만 HOLD 한다.
@@ -181,7 +181,7 @@
 - 로봇 base 기준, 길이 mm, 각도 deg. 자세는 두산 posx `[x, y, z, a, b, c]` (ZYZ). 변환은 `work_common/geometry.py` 만 쓴다.
 - `yaw_deg`: 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. `heading_known=false` 면 집을 수는 있지만 걸 수 없다.
 - **TCP +X = 손잡이 → 머리.** 그래서 집은 뒤 고리는 항상 같은 쪽이고, 걸기는 고정 동작이다.
-- **`point_mm` 의 z 는 공구 윗면이다** (모든 카메라 공통). 고정 카메라는 작업대 높이 + `thickness_mm`, 손목 카메라는 depth 로 구한다.
+- **`point_mm` 의 z:** 손목 카메라는 depth 로 잰 공구 표면, 고정 카메라(top_view)는 작업대 윗면(`table_z_mm`). 잡는 높이는 로봇이 정한다.
 - **posx·`capture_posx`·핸드아이는 모두 로봇에 설정한 같은 TCP 기준이다.** 플랜지 기준 핸드아이는 `T_tcp_cam = inv(T_flange_tcp) @ T_flange_cam` 으로 바꿔서 넣는다.
 - **트레이 안의 공구는 집거나 정리하지 않는다** (트레이 칸 영역, base 좌표라 어떤 카메라에도 적용). 공구 중심이나 잡을 점이 트레이 안이면 뺀다.
 - 그리퍼 값은 `robot.yaml grip.<공구>` 에 둘로 나눈다: `command_mm`(보내는 폭, 보통 공구보다 좁게), `width_mm`(잡았을 때 측정되는 폭).
