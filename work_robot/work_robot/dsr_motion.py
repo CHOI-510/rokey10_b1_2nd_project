@@ -39,7 +39,7 @@ DEFAULTS = {
     'place': {'clear_mm': 100.0, 'slow_mm': 5.0, 'slow_vel': [5, 10], 'slow_acc': [20, 20], 'contact': True,
               'probe_mm': 20.0, 'contact_n': 6.0, 'settle_s': 0.3, 'release_delay_s': 0.2},
     'table': {'approach_mm': 100.0, 'grasp_dz_mm': 25.0, 'lift_mm': 100.0},
-    'hang': {'entry_mm': 60.0, 'lift_mm': 30.0, 'drop_mm': 5.0, 'retract_mm': 120.0},
+    'hang': {'entry_mm': 60.0, 'insert_mm': 20.0, 'lift_mm': 30.0, 'drop_mm': 5.0, 'retract_mm': 120.0},
 }
 
 
@@ -632,15 +632,24 @@ class DsrMotion(Motion):
 
     def hang(self, tool, ring_mm, pin_mm):
         """꺼내기의 반대: d = pin - ring 만큼 옮기되, 걸쇠 앞(entry_mm)·위(lift_mm)에서 시작 ->
-        +x 로 들어감 -> lift_mm + drop_mm 내려 고리를 건다. release 뒤 retreat 는 -x 로 retract_mm."""
+        +x 로 entry_mm + insert_mm 들어감 (pin_mm 은 손목 depth 로 잰 걸쇠 앞쪽 = 끝 근처라 그대로 놓으면 끝에 걸쳐 빠진다)
+        -> lift_mm + drop_mm 내려 고리를 건다. release 뒤 retreat 는 -x 로 retract_mm.
+        움직이기 전에 거절: 핑거 끝이 판 앞면(board.front_x_mm) - tip_board_clear_mm 를 넘을 때."""
         self._need()
         self.held = self.held or tool
         h = self.p['hang']
         d = np.asarray(pin_mm, float) - np.asarray(ring_mm, float)
         cur = self.current_posx()
         front = shifted(cur, dx=d[0] - float(h['entry_mm']), dy=d[1], dz=d[2] + float(h['lift_mm']))
-        over = shifted(front, dx=float(h['entry_mm']))
+        over = shifted(front, dx=float(h['entry_mm']) + float(h['insert_mm']))
         down = shifted(over, dz=-(float(h['lift_mm']) + float(h['drop_mm'])))
+        b = self.p['board']
+        if b.get('front_x_mm') is not None:
+            tip = over[0] + float(b['finger_tip_ahead_mm'])
+            limit = float(b['front_x_mm']) - float(b['tip_board_clear_mm'])
+            if tip > limit:
+                raise MotionError('HANG', f'핑거 끝 x {tip:.1f} 가 판 앞면 {b["front_x_mm"]} - 여유 {b["tip_board_clear_mm"]} 를 넘음 '
+                                  f'(걸쇠 x {pin_mm[0]:.1f} + 들어갈 {h["insert_mm"]} mm) - 쥔 채 멈춤', ErrorCode.INVALID_REQUEST)
         for name, p in (('hang_front', front), ('hang_over', over), ('hang_down', down)):
             self.check_pose(name, p)
         self._movel('HANG', 'hang_front', front)

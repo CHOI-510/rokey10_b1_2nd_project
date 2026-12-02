@@ -78,6 +78,7 @@ table:
 # 후크에 걸기 (DsrMotion 만 읽음, 가정값 - 실물 미검증). d = pin - ring 만큼 옮겨 건다
 hang:
   entry_mm: 60                # 걸쇠 앞 이만큼·lift_mm 위에서 시작해 +x 로 들어간다
+  insert_mm: 20               # 걸쇠 끝(pin_mm, 손목 depth 로 잰 앞쪽)보다 이만큼 더 들어가서 놓는다 (끝에 걸쳐 빠지지 않게)
   lift_mm: 30
   drop_mm: 5                  # 걸쇠 높이보다 이만큼 더 내려 고리를 건다
   retract_mm: 120             # 놓은 뒤 -x 로 빠지는 거리
