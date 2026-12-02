@@ -87,12 +87,14 @@
 | 정리 2단계: 쥔 공구를 건다 | HAND | HOOK (`place_id` = 후크) | `has_hang` + `ring_mm`·`pin_mm` (LocateHang 그대로) |
 
 정리 순서: `PickPlace(TABLE → HANG_VIEW)` → `LocateHang(capture_posx = reached_posx)` → `PickPlace(HAND → HOOK)`.
-1·2단계 사이에는 로봇이 공구를 쥐고 있다. 관제는 2단계 전에 그리퍼가 `HOLDING` 인지 확인하고, LocateHang 이 실패하면 **공구를 쥔 채 멈추고(pause) 작업자에게 알린다.**
+1·2단계 사이에는 로봇이 공구를 쥐고 있다. 관제는 2단계 전에 그리퍼가 `HOLDING` 인지 확인하고, LocateHang 이 실패하거나
+**잰 걸쇠(`pin_mm`)가 그 후크의 side_view 자리와 y, z 로 `control.yaml tidy.pin_match_mm`(60) 넘게 떨어지면** 공구를 쥔 채 멈추고(pause) 작업자에게 알린다.
+- **시작 점검에서 `hang_check` 가 OK 가 아니면**(손목 depth·보정·걸기 모델 없음, 예: `camera_mode:=udp`) TIDY·STOW 는 **집기 전에** 알리고 HOLD 한다.
 걸기 보정(`pin - ring`)과 경로 계획은 로봇이 한다.
 
 트레이에서 바로 집는 동작은 없다. 작업자가 다 쓴 공구를 작업대에 놓으면 정리한다.
 - **트레이 칸:** `control.yaml fetch.trays` 순서로 비전이 비었다고 한 첫 칸에 놓는다. 칸 이름은 `poses.yaml` 놓는 자세 이름이고, 영역은 그 자세 x, y ± `cameras.yaml tray_half_mm` 로 계산한다.
-  다 차 있으면 **집기 전에** 작업자에게 알리고 그 작업만 HOLD 한다 (겹쳐 놓지 않음).
+  다 차 있으면 **집기 전에** 작업자에게 알리고 그 작업만 HOLD 한다 (겹쳐 놓지 않음). 놓는 자세가 비어 있는(null) 칸은 쓰지 않는다.
 - **후크:** 어느 공구든 빈 후크 아무 데나(`board.yaml hooks` 순서로 첫 빈 후크) 건다. 후크·공구 좌표는 side_view 로 비전이 잰다(`HookState.point_mm`): 차 있으면 공구 seg 중앙, 비었으면 후크 자리. 좌표가 없는 후크로는 꺼내거나 걸지 않는다.
 - **타공판에서 꺼내기:** `PickPlace(HOOK → TRAY)` 의 `target.point_mm` 의 y, z = 공구 seg 중앙 (x 는 판 앞면 기준값. 공구는 판 앞에 떠서 매달려 있다). 로봇이 판 앞 `robot.yaml board.approach_mm` 로 가서 손목 RealSense depth 로 거리를 재고 들어가 잡는다.
 - **걸기 촬영 자세:** `PickPlace(TABLE → HANG_VIEW)` 의 `hook_mm` + `robot.yaml hang_view` 로 로봇이 계산한다 (티칭 자세 없음).
@@ -187,6 +189,7 @@
 - 그리퍼 값은 `robot.yaml grip.<공구>`: `width_mm`(잡는 부분 폭 = 잡았을 때 측정되는 폭), `open_mm`(다가가기 전 벌림, 폭 + 20), `command_mm`(보내는 폭, 공구보다 좁게), `force_n`.
 - 비전은 잡을 점과 방향만 주고(`cameras.yaml tools.grasp_offset_mm` 반영), 접근 자세·TCP 오프셋·높이는 로봇이 정한다.
 - 좌표가 NaN 이거나 작업영역 밖이면 움직이지 않는다 (`robot.yaml workspace_mm`). 이동 **경로**는 검사하지 않는다.
+  비전이 잰 점 중 TCP 가 직접 가지 않는 것(타공판 공구 중앙, `ring_mm`·`pin_mm`)은 y, z 만 검사하고, 그걸로 계산한 TCP 자세는 로봇 코드가 `check_pose` 로 검사한다.
 
 ## 카메라
 카메라 3대를 과정마다 골라 쓴다. 관제 코드는 과정 이름만 쓰고, 카메라와 자세는 `control.yaml views` 에서 정한다.

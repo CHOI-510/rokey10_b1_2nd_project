@@ -53,6 +53,13 @@ def test_board_point_is_tool_center_or_hook_center():
     assert list(BoardGeometry(np.eye(3), 818.0).point((159.5, 129.5))) == [818.0, 159.5, 129.5]
 
 
+def test_board_point_uses_same_mask_as_occupancy():
+    mine = det('hammer', 120, 140, 150, 170)                               # ROI 안에 걸린 공구
+    other = Detection('hammer', 0.99, det('hammer', 100, 300, 195, 260).mask)   # 옆 공구, 신뢰도 더 높고 ROI 에 살짝 걸침
+    assert hook_state(ROI, [mine, other], 'loop')[:2] == (True, 'hammer')
+    assert hook_pixel(ROI, [mine, other], 'hammer') == (159.5, 129.5)      # 좌표도 같은 마스크
+
+
 def test_board_point_for_empty_and_unknown_hooks(vision):
     vision.dets = []
     empty = vision.inspect_board(InspectBoard.Request(view_id='side_view'), InspectBoard.Response()).hooks[0]

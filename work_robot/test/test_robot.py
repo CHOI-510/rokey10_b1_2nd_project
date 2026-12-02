@@ -127,10 +127,23 @@ def test_full_sequences(node):
     dict(place_to='HANG_VIEW', place_id='H01'), dict(place_to='HANG_VIEW', place_id='H01', **target()),  # hook_mm 없음
     dict(place_to='HANG_VIEW', place_id='H01', hook_mm=[float('nan')] * 3, **target()),
     hang_goal(has_hang=False), hang_goal(ring_mm=[float('nan')] * 3),
-    hang_goal(pin_mm=[9999.0, 0.0, 0.0]), hang_goal(place_to='TRAY', place_id='tray')])
+    hang_goal(pin_mm=[400.0, 9999.0, 0.0]), hang_goal(place_to='TRAY', place_id='tray')])
 def test_bad_goal_never_moves(node, goal):
     res = node.do_pick_place(pick(**goal))
     assert not res.success and res.failed_stage == 'CHECK' and node.motion.calls == []
+
+
+def test_measured_pin_x_is_not_a_tcp_target(node):
+    """비전이 잰 걸쇠는 판 근처(x 810)일 수 있다. 공구를 쥔 뒤 그 이유로 거절하지 않는다 (걸기 TCP 자세는 Motion 이 check_pose 로)"""
+    assert node.do_pick_place(pick(**hang_goal(pin_mm=[810.0, 0.0, 400.0], ring_mm=[808.0, 0.0, 395.0]))).success
+
+
+def test_motion_can_check_computed_pose(node):
+    node.motion.check_pose = lambda name, posx: node._check_point(name, posx, 6)   # robot_node.__init__ 와 같게
+    assert node.motion.check_pose('hang', POSE) == POSE
+    with pytest.raises(Exception):
+        node.motion.check_pose('hang', [900.0, 0.0, 200.0, 0.0, 90.0, 0.0])
+    assert Motion().check_pose('x', POSE) == POSE                    # 연결 전 기본값
 
 
 def test_board_target_x_is_not_checked(node):

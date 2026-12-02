@@ -222,11 +222,14 @@ def _targets(*targets, origin='FAKE'):
     return LocateTools.Response(success=True, origin=origin, targets=list(targets))
 
 
-def _hang(ok=True, origin='FAKE', confidence=0.9):
+def _hang(ok=True, origin='FAKE', confidence=0.9, hook='H01', off=(0.0, 0.0)):
+    """손목으로 잰 고리·걸쇠. 걸쇠는 그 후크의 side_view 자리(_point)에서 off(y, z)만큼 떨어진 곳."""
     if not ok:
         return LocateHang.Response(success=False, error_code=int(ErrorCode.HANG_NOT_SEEN), origin=origin)
-    return LocateHang.Response(success=True, origin=origin, ring_mm=[300.0, 448.0, 395.0],
-                               pin_mm=[302.0, 450.0, 400.0], confidence=confidence)
+    _, y, z = _point(hook)
+    pin = [790.0, y + off[0], z + off[1]]                   # 걸쇠 끝은 판보다 로봇 쪽 (x < 818)
+    return LocateHang.Response(success=True, origin=origin, ring_mm=[pin[0] - 2, pin[1] - 2, pin[2] - 5],
+                               pin_mm=pin, confidence=confidence)
 
 
 def _hammer(x=400.0):
@@ -259,7 +262,7 @@ def test_stow_hangs_in_two_steps_with_ring_and_pin(node):
     assert (first.pick_from, first.place_to, first.place_id) == ('TABLE', 'HANG_VIEW', 'H01')
     assert list(first.hook_mm) == _point('H01')                    # 촬영 자세는 로봇이 후크 좌표로 계산
     assert (second.pick_from, second.place_to, second.has_hang) == ('HAND', 'HOOK', True)
-    assert list(second.ring_mm) == [300.0, 448.0, 395.0] and list(second.pin_mm) == [302.0, 450.0, 400.0]
+    assert list(second.pin_mm) == [790.0, 100.0, 400.0] and list(second.ring_mm) == [788.0, 98.0, 395.0]
     hang_req = node.io.requests[2]
     assert hang_req.hook_id == 'H01' and hang_req.view_id == node.cfg.control['views']['hang_check']['view']
     assert node.robot.holding_checks.count(True) == 1            # 2단계만 공구를 쥔 상태를 확인
@@ -274,8 +277,27 @@ def test_stow_hang_not_seen_pauses_holding_tool(node, hang):
     assert node.world.location('hammer') == ToolLocation.UNKNOWN and node.said
 
 
+def test_stow_stops_holding_tool_if_pin_is_not_at_hook(node):
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _hang(off=(90.0, 0.0))]   # 화면 가운데 걸쇠가 옆 후크 것
+    with pytest.raises(TaskEnd) as e:
+        tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))
+    assert e.value.pause and e.value.reason.startswith('pin_not_at_hook:H01') and len(node.io.picks) == 1
+    assert node.world.location('hammer') == ToolLocation.UNKNOWN and node.said
+
+
+@pytest.mark.parametrize('kind', [JobKind.TIDY, JobKind.STOW])
+def test_no_hang_check_means_no_pick(node, kind):
+    from work_interfaces.msg import PreflightItem
+    node.preflight_items = [PreflightItem(name='hang_check', level='WARN', detail='robot_view depth 없음')]
+    runner = tidy.run_tidy if kind == JobKind.TIDY else tidy.run_stow
+    with pytest.raises(TaskEnd) as e:
+        runner(TaskContext(node, Job(kind, 'hammer')))
+    assert e.value.reason.startswith('hang_check_not_ready') and not e.value.pause
+    assert node.io.requests == [] and node.io.picks == [] and node.said    # 비전도 로봇도 부르지 않음
+
+
 def test_stow_picks_any_empty_hook_with_point(node):
-    node.io.responses = [_board(H01='wrench', H02='', H03='', no_point=('H02',)), _targets(_hammer()), _hang(),
+    node.io.responses = [_board(H01='wrench', H02='', H03='', no_point=('H02',)), _targets(_hammer()), _hang(hook='H03'),
                          _board(H03='hammer')]
     assert tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))[1] == 'stowed:H03'
     assert node.io.picks[0].place_id == 'H03' and list(node.io.picks[0].hook_mm) == _point('H03')
@@ -781,6 +803,15 @@ def test_fetch_uses_free_tray_slot(node):
     assert node.io.picks[-1].place_id == 'tray_2'
     rec = node.world.tools['hammer']
     assert rec.location == ToolLocation.HANDED and rec.hook_id == 'tray_2'
+
+
+def test_tray_without_pose_is_not_used(node):
+    _two_trays(node)
+    node.cfg.poses['tray_2'] = None                              # 티칭 전 칸: 비전이 영역을 못 정하니 비어 보인다
+    node.io.responses = [_board(H01=''), _locate_with(_hammer(), trays=['tray'])]
+    with pytest.raises(TaskEnd) as e:
+        fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
+    assert e.value.reason == 'tray_full' and node.io.picks == []
 
 
 @pytest.mark.parametrize('on_board', [True, False])

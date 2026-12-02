@@ -144,7 +144,8 @@ class TaskContext:
         모두 차 있으면 작업자에게 알리고 hold (겹쳐 놓지 않는다)."""
         if self.trays_seen is None:
             self.locate('table_scan', [tool])
-        free = [t for t in self.cfg.control['fetch']['trays'] if t not in self.trays_seen]
+        free = [t for t in self.cfg.control['fetch']['trays']
+                if t not in self.trays_seen and self.cfg.poses.get(t)]     # 놓는 자세가 없는 칸은 쓰지 않음
         if not free:
             self.announce('트레이가 모두 차 있어요. 다 쓴 공구를 작업대에 놓아 주세요.')
             hold('tray_full')

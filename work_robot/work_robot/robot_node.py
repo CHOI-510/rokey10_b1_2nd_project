@@ -41,6 +41,7 @@ class RobotNode(WorkNode):
     def __init__(self):
         super().__init__('work_robot')
         self.motion = DsrMotion(self, self.cfg)
+        self.motion.check_pose = lambda name, posx: self._check_point(name, posx, 6)   # 계산한 자세의 작업영역 검사
         self.lock, self.busy = threading.Lock(), False
         rc = self.cfg.load('robot')
         self.workspace, self.max_width = rc['workspace_mm'], rc['gripper']['max_width_mm']
@@ -393,8 +394,9 @@ class RobotNode(WorkNode):
             if goal.pick_from == 'HAND':
                 if not goal.has_hang:
                     raise MotionError('CHECK', 'HAND -> HOOK 에는 ring_mm/pin_mm 필요', ErrorCode.INVALID_REQUEST)
-                ring = self._check_point('ring_mm', goal.ring_mm, 3)
-                pin = self._check_point('pin_mm', goal.pin_mm, 3)
+                # 비전이 잰 고리·걸쇠 위치는 TCP 가 갈 자리가 아니다 -> y, z 만. 계산한 걸기 자세는 Motion 이 check_pose 로
+                ring = self._check_yz('ring_mm', goal.ring_mm)
+                pin = self._check_yz('pin_mm', goal.pin_mm)
             tool = dict(tool, id=goal.tool_id, grip=grip)   # 그리퍼 값을 Motion 에 넘긴다
             pick_hook = self._hook(goal.pick_hook_id) if goal.pick_from == 'HOOK' else None
             place_hook = self._hook(goal.place_id) if goal.place_to in ('HOOK', 'HANG_VIEW') else None

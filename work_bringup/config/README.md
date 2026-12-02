@@ -98,7 +98,7 @@
 ---
 
 ## 관제
-채울 값 없음. 바꿀 때만: `fetch.trays`(칸을 늘리면 `poses.yaml` 에 같은 이름 자세 추가), `views`(과정별 카메라), `timeouts_s`.
+채울 값 없음. `tidy.pin_match_mm`(60): 손목으로 잰 걸쇠가 side_view 후크 자리와 이만큼 안이어야 그 후크에 건다 (후크 간격보다 작게). 바꿀 때만: `fetch.trays`(칸을 늘리면 `poses.yaml` 에 같은 이름 자세 추가), `views`(과정별 카메라), `timeouts_s`.
 
 ## 조립·음성
 | 값 | 상태 | 무엇 |

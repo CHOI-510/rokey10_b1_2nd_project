@@ -42,13 +42,14 @@ from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 �
 | `recover_safe_off()` | `set_robot_control(3)` | `SAFE_OFF` 일 때만 서보를 켠다. 움직이지 않는다 |
 
 - 각 동작 함수는 **시작할 때 `self.check_abort()`** 를 부른다 (STOP 뒤에 다음 동작이 시작되지 않게).
+- **여기서 계산한 TCP 자세**(꺼내기 접근점·잡는 자세, 걸기 자세 등)는 움직이기 전에 **`self.check_pose(이름, posx)`** 로 작업영역을 검사한다 (밖이면 `MotionError`). 노드가 `workspace_mm` 으로 연결해 준다.
 - 실패는 `MotionError(단계, 설명, 에러코드)` 로 알린다. 노드가 `failed_stage` 와 함께 관제에 보낸다.
 - `tool` 은 `tools.yaml` 의 그 공구 항목 + `'id'` + `'grip'`(`robot.yaml grip.<공구>`: `width_mm`·`open_mm`·`command_mm`·`force_n`). 걸 때 고리 위치는 `hang` 이 받는 `ring_mm` 을 쓴다.
 - `rclpy.init` / `spin`, Action 서버, 취소 처리는 노드에 이미 있다. 팀원 코드에서 만들지 않는다.
 
 ## 노드가 이미 해 주는 것 (건드리지 않는다)
 - **움직이기 전 검사:** 자세가 있는지, 좌표가 숫자인지, `robot.yaml workspace_mm` 안인지(타공판 target 은 y, z 만), 그리퍼 값 범위(폭 < `open_mm` ≤ 110), TABLE·HOOK 에 target 이 있는지,
-  정리 1단계에 `heading_known` 인지, 걸기 촬영 자세(후크 자리 + `hang_view`)가 작업영역 안인지, 2단계에 `ring_mm`·`pin_mm` 이 숫자이고 작업영역 안인지. 여기서 실패하면 `motion_started=false` → 관제는 그 작업만 보류한다. **이동 경로는 검사하지 않는다.**
+  정리 1단계에 `heading_known` 인지, 걸기 촬영 자세(후크 자리 + `hang_view`)가 작업영역 안인지, 2단계에 `ring_mm`·`pin_mm` 이 숫자이고 y, z 가 작업영역 안인지 (x 는 비전이 잰 판 근처 값이라 검사하지 않는다 → 걸기 자세는 `check_pose`). 여기서 실패하면 `motion_started=false` → 관제는 그 작업만 보류한다. **이동 경로는 검사하지 않는다.**
 - **관제 신호 감시:** 관제가 0.1초마다 heartbeat 를 보낸다. 동작 중에 **1초 끊기거나 관제가 다시 켜지면 스스로 `stop()`.** 관제 신호가 없으면 goal 을 받지 않는다.
   → **로봇만 시험할 때도 관제를 켜 둔다.**
 - **안전 상태:** `safety()` 가 정상이 아니면 하던 동작을 끝내고(`ROBOT_SAFETY_STOP`) 새 goal 을 받지 않는다.

@@ -11,7 +11,9 @@
 - approach_board·approach_table 은 다가가기 전에 그리퍼를 tool['grip']['open_mm'] 로 벌린다 (공구 폭 + 20)
 - 후크 앞 자세는 티칭하지 않는다. 꺼낼 때는 비전이 side_view 로 잰 공구 중앙(target.point_mm 의 y, z. x 는 판 앞면 기준값),
   걸 때는 robot_node 가 후크 자리 + robot.yaml hang_view 로 계산한 자세를 받는다. 걸 때 고리 위치는 LocateHang 의 ring_mm
-- safety() 는 5Hz 로 불린다 (state() 처럼 막히지 않게). 펜던트 비상정지를 관제가 알아차리는 유일한 길이다"""
+- safety() 는 5Hz 로 불린다 (state() 처럼 막히지 않게). 펜던트 비상정지를 관제가 알아차리는 유일한 길이다
+- 노드가 미리 검사할 수 없는, 여기서 계산한 TCP 자세(꺼내기 접근점·걸기 자세 등)는 움직이기 전에
+  self.check_pose(이름, posx) 로 작업영역을 검사한다 (밖이면 MotionError). 노드가 robot.yaml workspace_mm 으로 연결해 준다"""
 import threading
 import time
 
@@ -52,6 +54,10 @@ class MotionError(Exception):
 class Motion:
     def __init__(self):
         self.abort = threading.Event()         # STOP 이 오면 켜지고, 새 goal 을 받을 때 꺼진다
+
+    def check_pose(self, name, posx):
+        """계산한 TCP 자세의 작업영역 검사. robot_node 가 실제 검사로 바꿔 끼운다."""
+        return list(posx)
 
     def check_abort(self):
         if self.abort.is_set():

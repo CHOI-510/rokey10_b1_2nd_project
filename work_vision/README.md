@@ -5,7 +5,7 @@
 
 | 서비스 | 쓰는 곳 | 내가 채울 것 |
 |---|---|---|
-| `InspectBoard` → `HookState[]` | 후크에 공구가 있는지, 무슨 공구인지, 후크마다 좌표 (꺼내기·걸기) | 검출 모델, `cameras.yaml side_view.hook_rois`. 좌표(`point_mm` 의 y, z: 차 있으면 공구 seg 중앙, 비었으면 영역 중앙)는 side_view 보정(`board_homography` + `board_x_mm`)이 있을 때 |
+| `InspectBoard` → `HookState[]` | 후크에 공구가 있는지, 무슨 공구인지, 후크마다 좌표 (꺼내기·걸기). 좌표는 점유를 판정한 **같은 마스크**에서 구한다 | 검출 모델, `cameras.yaml side_view.hook_rois`. 좌표(`point_mm` 의 y, z: 차 있으면 공구 seg 중앙, 비었으면 영역 중앙)는 side_view 보정(`board_homography` + `board_x_mm`)이 있을 때 |
 | `LocateTools` → `GraspTarget[]` + `tray_occupied` | 작업대 공구의 잡을 점·방향 (건네기, 정리) | 검출 모델, 축 계산, 보정값, 트레이 칸 크기(`tray_half_mm`) |
 | `LocateHang` → `ring_mm`, `pin_mm` | 정리할 때 걸기 직전. 로봇이 공구를 쥔 채 그 후크 앞 촬영 자세(후크 좌표 + `robot.yaml hang_view`)에 와 있다 | 걸기 모델(`hang_model`: `ring`, `pin`), 손목 핸드아이 |
 | `CaptureImage` → 사진 1장 | 조립 확인 사진 (GPT-4o 는 work_assembly 담당) | 없음 (이미 됨) |
@@ -46,7 +46,8 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 ### 3. 걸기 모델: `hang_model` (`ring`, `pin`)
 - 손목 카메라 전용 모델. 공구 끝단의 고리(`ring`)와 타공판 걸쇠(`pin`)만 학습한다. 노드 파라미터 `hang_model:=<.pt>`.
 - 검출기는 공구 모델과 같은 `Detector` 를 쓴다. 다른 검출기를 쓰려면 `vision_node.py` 의 `self.hang_det` 한 줄을 바꾼다.
-- 노드(`locate_hang`)가 고르는 규칙: `ring` 은 신뢰도 최고, `pin` 은 화면 가운데에 가장 가까운 것. 둘 다 **같은 프레임**에서 마스크 중심 → depth → base.
+- 노드(`locate_hang`)가 고르는 규칙: `ring` 은 신뢰도 최고, `pin` 은 화면 가운데에 가장 가까운 것 (촬영 자세가 그 후크를 가운데에 둔다.
+  관제가 고른 걸쇠가 side_view 후크 자리와 `tidy.pin_match_mm` 안인지 다시 확인한다). 둘 다 **같은 프레임**에서 마스크 중심 → depth → base.
   `ignore_roi` 는 쓰지 않는다 (공구를 쥔 화면). 하나라도 안 보이면 `HANG_NOT_SEEN`.
 
 ## 좌표 약속 (로봇 담당과 같이 지킨다)
