@@ -85,6 +85,20 @@ def test_camera_mode_reaches_vision_and_gui(launch_file):
     assert 'udp_camera' not in n and n['vision_node']['topic_format'] == 'compressed'
 
 
+def test_assembly_monitor_roi(launch_file, tmp_path):
+    model = tmp_path / 'm.pt'
+    model.write_bytes(b'')
+    n = nodes(launch_file, assembly_monitor='true', assembly_stage_model=str(model))
+    assert n['assembly_stage_node']['roi'] == [0.0, 0.0, 1.0, 1.0]            # 문자열이 아니라 float 리스트
+    n = nodes(launch_file, assembly_monitor='true', assembly_stage_model=str(model),
+              assembly_stage_roi='0.2, 0.15, 0.8, 0.85')
+    assert n['assembly_stage_node']['roi'] == [0.2, 0.15, 0.8, 0.85]
+    for bad in ('[0, 0, 1]', '[0.5, 0, 0.2, 1]', 'abc', '[0, 0, 1.5, 1]'):
+        with pytest.raises(ValueError) as e:
+            launch_file.read_args({'assembly_stage_roi': bad})
+        assert 'assembly_stage_roi' in str(e.value)
+
+
 def test_models_reach_vision(launch_file):
     n = nodes(launch_file, vision='true')
     assert n['vision_node']['tool_model'] == n['vision_node']['hang_model'] == 'none'     # 안 주면 none (노드는 뜸)

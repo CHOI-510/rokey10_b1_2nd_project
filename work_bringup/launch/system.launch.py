@@ -58,6 +58,17 @@ WEB_SERVICES = ['/work/job_command', '/work/emergency_stop']
 WEB_CAMERA_TOPICS = ['/camera/*/image_raw/compressed']
 
 
+def parse_roi(text):
+    """'[l, t, r, b]' 또는 'l,t,r,b' -> [float x4] (0~1, l<r, t<b). 잘못되면 None."""
+    try:
+        roi = [float(v) for v in text.strip().strip('[]').split(',')]
+    except ValueError:
+        return None
+    if len(roi) != 4 or not (0 <= roi[0] < roi[2] <= 1 and 0 <= roi[1] < roi[3] <= 1):
+        return None
+    return roi
+
+
 def read_args(given):
     """실행 인자를 검사한다. 반환: {이름: 값} (true / false 는 bool). 잘못되면 ValueError."""
     unknown = sorted(set(given) - set(ARGS))
@@ -76,8 +87,12 @@ def read_args(given):
         problems.append(f'rosbridge_port:={a["rosbridge_port"]} 는 1~65535 이어야 함')
     if a['assembly_monitor'] == 'true' and not os.path.exists(os.path.expanduser(a['assembly_stage_model'])):
         problems.append('assembly_stage_model에 존재하는 모델 경로를 지정해야 함')
+    roi = parse_roi(a['assembly_stage_roi'])
+    if roi is None:
+        problems.append(f'assembly_stage_roi:={a["assembly_stage_roi"]} 는 [left, top, right, bottom] (0~1) 이어야 함')
     if problems:
         raise ValueError('실행 인자 오류\n- ' + '\n- '.join(problems))
+    a['assembly_stage_roi'] = roi              # 노드에는 float 4개 리스트로 넘긴다
     for name in ('vision', 'robot', 'assembly'):
         if a[name] == 'auto':
             a[name] = 'true' if a['mode'] == 'real' else 'false'
@@ -205,10 +220,10 @@ def build(a):
         out.append(node('work_robot', 'robot_node', real))
     if a['assembly_monitor']:
         out.append(Node(package='work_assembly', executable='assembly_stage_node', output='screen',
-                        prefix=a['assembly_stage_python'], parameters=[{
+                        prefix=a['assembly_stage_python'] or None, parameters=[{
                             'backend': a['assembly_stage_backend'], 'model_path': a['assembly_stage_model'],
                             'camera_topic': a['assembly_stage_topic'], 'source': a['assembly_stage_format'],
-                            'roi': ParameterValue(a['assembly_stage_roi'], value_type=list[float]),
+                            'roi': a['assembly_stage_roi'],
                         }]))
     if a['assembly']:
         out.append(node('work_assembly', 'assembly_node', real))
