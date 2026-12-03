@@ -51,6 +51,7 @@ tools:
 # 걸기 직전 고리·걸쇠 위치 (LocateHang, Hang v4). 코드 기본값은 work_vision/hang_settings.py, 여기 값이 우선.
 # 실측 전에는 validated·rectified_rgb 를 false 로 둔다 -> 시작 점검에서 걸기 '준비 안 됨' (정리는 공구를 집기 전에 멈춤)
 hang:
+  selection_roi: [160, 0, 480, 480]  # Hang 후보 중심만 제한; 원본 마스크와 Depth 유지
   validated: true           
   rectified_rgb: true        # 컬러 영상이 왜곡 보정(rectified)됐고 camera_info K 와 맞는지 확인했으면 true
   image_size_wh: [640, 480]   # 보정할 때의 해상도. 실제 영상과 다르면 실패
