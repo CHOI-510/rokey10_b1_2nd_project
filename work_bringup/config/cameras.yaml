@@ -21,10 +21,10 @@ cameras:
     depth: null
     board_homography: calib/side_view_board.yaml  # 참고용. 현재 후크 좌표는 board.yaml 사용
     hook_rois:                                   # 후크마다 볼 영역 (픽셀 [x0, y0, x1, y1]). 점유·공구 종류 판단
-      H01: [40, 40, 195, 420]
-      H02: [195, 40, 330, 420]
-      H03: [330, 40, 455, 420]
-      H04: [455, 40, 600, 420]
+      H01: [88, 65, 209, 385]
+      H02: [209, 65, 322, 385]
+      H03: [322, 65, 436, 385]
+      H04: [436, 65, 560, 385]
   robot_view:
     mount: wrist                                  # 손목 카메라: 촬영 자세가 필요
     color: /camera/robot_view/image_raw
