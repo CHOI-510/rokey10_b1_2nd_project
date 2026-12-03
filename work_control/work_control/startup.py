@@ -2,9 +2,12 @@
 """시작할 때 설정을 검사한다. 잘못된 카메라·자세·단계 설정을 시연 중이 아니라 바로 알 수 있게."""
 from work_common.recipe import step_ids
 
-PROCESSES = ('board_check', 'table_scan', 'hook_refine', 'hang_check', 'assembly')
+PROCESSES = ('board_check', 'table_scan', 'hook_refine', 'table_refine', 'hang_check', 'assembly')
 # hang_check 는 pose 를 쓰지 않는다: 로봇이 공구를 쥔 채 후크 좌표(비전) + robot.yaml hang_view 로 계산한 자세로 간다
 BOARD_POSE = 'board'      # hook_refine 전용: 타공판 공구 앞. 로봇이 side_view 좌표 + robot.yaml board 로 계산 (MoveTo point_mm)
+TABLE_POSE = 'table'      # table_refine 전용: 작업대 공구 위. 로봇이 top_view 좌표 + robot.yaml table.view_* 로 계산 (MoveTo point_mm)
+REFINE_POSES = {'hook_refine': BOARD_POSE, 'table_refine': TABLE_POSE}   # 손목 depth 로 다시 재는 과정 -> 좌표로 계산하는 자세
+POINT_POSES = frozenset(REFINE_POSES.values())                          # poses.yaml 이 아니라 MoveTo point_mm 로 계산하는 자세
 
 
 def config_problems(cfg):
@@ -21,12 +24,14 @@ def config_problems(cfg):
             if pose:
                 out.append('views.hang_check: pose 를 쓰지 않음 (로봇이 후크 좌표로 계산)')
             continue
-        if process == 'hook_refine':
-            if not cfg.is_wrist(view) or pose != BOARD_POSE:
-                out.append(f"views.hook_refine: 손목 카메라 + pose: {BOARD_POSE} 여야 함 ({view}, {pose})")
+        if process in REFINE_POSES:
+            want = REFINE_POSES[process]
+            if not cfg.is_wrist(view) or pose != want:
+                out.append(f"views.{process}: 손목 카메라 + pose: {want} 여야 함 ({view}, {pose})")
             continue
-        if pose == BOARD_POSE:
-            out.append(f'views.{process}: pose {BOARD_POSE!r} 는 hook_refine 에서만 쓴다')
+        if pose in POINT_POSES:
+            owner = next(p for p, q in REFINE_POSES.items() if q == pose)
+            out.append(f'views.{process}: pose {pose!r} 는 {owner} 에서만 쓴다')
             continue
         if cfg.is_wrist(view) and not pose:
             out.append(f'views.{process}: 손목 카메라({view})는 pose 가 필요함')

@@ -83,6 +83,11 @@ table:
   grasp_dz_mm: 24             # 잡는 TCP z = 작업대 윗면(cameras.yaml top_view.table_z_mm, 없으면 point z) + 이 값 (핑거 끝 약 2 mm 위, 2026-12-03 25 -> 24)
   lift_mm: 100
   yaw_offset_deg: -90         # 툴 +X = yaw_deg + 이 값 -> 손잡이→머리 = 툴 -Y (카메라 반대쪽). 손가락이 툴 X 로 벌어지는 우리 RG2 기준
+  # 집기 전 손목 depth 측정 자세 (MoveTo 'table', 관제 table_refine). 로봇 노드가 top_view 공구 좌표로 계산한다
+  #   카메라 목표 = 공구 (x, y, z + view_height_mm), TCP = 카메라 목표 - R(view_abc_deg) @ view_cam_in_tool_mm
+  view_abc_deg: [0.0, 180.0, 90.0]          # 그리퍼 아래(툴 z = base -z), 툴 +Y(카메라) = base +x. poses.yaml hang_via 와 같은 방향
+  view_height_mm: 400                       # 카메라에서 공구(top_view z = 작업대 윗면)까지. D435 최소 약 280. 망치가 화면에 다 들어오게 저속 확인
+  view_cam_in_tool_mm: [33.9, 77.8, -179.4] # 손목 카메라 위치 (툴 좌표) = calib/robot_view_hand_eye.yaml T_tcp_cam 의 이동값. 재보정하면 같이 바꿀 것
 # MoveIt (DsrMotion 만 읽음). 큰 이동은 move_group 으로 충돌 없는 경로를 계획하고 DSR movej/movesj 로 실행한다
 #   move_group 은 /dsr01 에 뜬다: system.launch.py robot:=true 면 같이 (moveit:=auto), 따로는 ros2 launch work_bringup moveit.launch.py
 #   계획 모델 = m0609_gz (rg2 · 손목 카메라), 관절 한계 = config/moveit/joint_limits.yaml (dsr_motion.py JOINT_LIMIT_DEG 와 같게)

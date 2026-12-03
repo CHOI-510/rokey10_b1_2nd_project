@@ -18,6 +18,7 @@ from rclpy.duration import Duration
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from std_msgs.msg import String
+from work_common import geometry as geo
 from work_common import names
 from work_common.control_watch import ControlWatch
 from work_common.errors import ErrorCode
@@ -32,6 +33,7 @@ from .dsr_motion import DsrMotion             # <- 팀원 코드로 교체할 �
 from .motion import MotionError
 
 BOARD_POSE = 'board'                           # MoveTo: 타공판 공구 앞 (point_mm 로 계산)
+TABLE_POSE = 'table'                           # MoveTo: 작업대 공구 위 (point_mm = top_view 좌표로 계산)
 GRIP_KEYS = ('command_mm', 'width_mm', 'force_n', 'open_mm')      # robot.yaml grip.<공구>
 STOP_WAIT_S = 5.0
 STOP_RETRY_S = 0.5
@@ -382,6 +384,24 @@ class RobotNode(WorkNode):
             z = self._numbers('robot.yaml board.view_z_mm', [board.get('view_z_mm')], 1)[0]
         return self._check_point('board_view', [view_x, y, z] + abc, 6)
 
+    def _table_view(self, goal):
+        """작업대 손목 depth 측정 자세: 손목 카메라가 top_view 로 찾은 공구 바로 위에서 아래를 본다.
+        카메라는 TCP 에서 떨어져 있어(robot.yaml table.view_cam_in_tool_mm = hand_eye T_tcp_cam 의 이동값,
+        툴 좌표) 그리퍼 방향에 따라 base 기준 위치가 바뀐다 -> 방향(view_abc_deg)으로 돌려서 TCP 를 역산한다.
+          카메라 목표 = (공구 x, 공구 y, 공구 z + view_height_mm),  TCP = 카메라 목표 - R(abc) @ cam_in_tool
+        예: abc [0, 180, 90] (툴 +Y = base +x), cam_in_tool [34, 78, -179] -> TCP = 공구 xy - (78, 34), z = 공구 z + 높이 - 179"""
+        if not goal.has_point:
+            raise MotionError('CHECK', "MoveTo 'table' 에는 point_mm 필요", ErrorCode.INVALID_REQUEST)
+        table = self.cfg.load('robot').get('table') or {}
+        abc = self._numbers('robot.yaml table.view_abc_deg', table.get('view_abc_deg'), 3)
+        height = self._numbers('robot.yaml table.view_height_mm', [table.get('view_height_mm')], 1)[0]
+        cam = self._numbers('robot.yaml table.view_cam_in_tool_mm', table.get('view_cam_in_tool_mm'), 3)
+        x, y, z = self._numbers('point_mm', goal.point_mm, 3)
+        R = geo.posx_to_matrix([0.0, 0.0, 0.0, *abc])[:3, :3]
+        off = R @ cam
+        tcp = [x - off[0], y - off[1], z + height - off[2]]
+        return self._check_point('table_view', [float(v) for v in tcp] + abc, 6)
+
     def _hang_view(self, hook_mm):
         """걸기 촬영 자세 = 후크 위치(board.yaml) + robot.yaml hang_view.offset_mm, 방향 hang_view.abc_deg."""
         hv = self.cfg.load('robot').get('hang_view') or {}
@@ -400,7 +420,12 @@ class RobotNode(WorkNode):
     # ------------------------------------------------------------ actions
     def do_move_to(self, handle):
         def body(goal, res, stage):
-            kind, target = ('posx', self._board_view(goal)) if goal.pose_name == BOARD_POSE else self._pose(goal.pose_name)
+            if goal.pose_name == BOARD_POSE:
+                kind, target = 'posx', self._board_view(goal)
+            elif goal.pose_name == TABLE_POSE:
+                kind, target = 'posx', self._table_view(goal)
+            else:
+                kind, target = self._pose(goal.pose_name)
             stage('MOVE', 10, goal.pose_name)
             if kind == 'joints':
                 self.motion.move_joints(goal.pose_name, target)

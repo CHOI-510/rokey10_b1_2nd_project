@@ -35,6 +35,7 @@ scenario 파라미터
 실행 중 "사람이 고쳤다"를 흉내 내기 (점검 실패 -> 고침 -> 재개 시험):
   ros2 param set /work_fake_world scenario normal
   바로 바뀌는 것은 점검·판단처럼 물어볼 때마다 보는 값이다. 처음에 만든 상황(공구 위치, 트레이)은 그대로다."""
+import math
 import random
 import threading
 import time
@@ -69,7 +70,7 @@ class FakeWorld(WorkNode):
         self.grasp_fail_once = self.scenario == 'grasp_fail'
         self.judge_once = self.scenario in ('judge_fail', 'judge_error')
         self.pose = ''                                # 마지막 MoveTo 자세 (손목 카메라가 보는 곳)
-        self.look_point = None                        # MoveTo 'board' 의 공구 좌표 (그 앞에서 손목 카메라가 봄)
+        self.look_point = None                        # MoveTo 'board' / 'table' 의 공구 좌표 (그 앞·위에서 손목 카메라가 봄)
         self.hold_once = self.scenario == 'hold_after_grasp'
         self.no_frame_once = self.scenario == 'no_frame'
         self.late_once = self.scenario == 'late_accept'
@@ -225,6 +226,18 @@ class FakeWorld(WorkNode):
                                            heading_known=False, confidence=0.93)
                                for h, c in self.hooks.items()
                                if c and (not req.class_filter or c in req.class_filter) and self._looking_at(h)]
+            res.success, res.error_code = True, int(ErrorCode.OK)
+            return self._stamp(res)
+        if wrist and self.pose == 'table':                  # 작업대 공구 위: 손목 depth 로 잰 잡을 점 (top_view 와 수 mm 차이)
+            with self.lock:
+                items = dict(self.table)
+                items.update({tool: self._drop_xy(slot) for slot, tool in self.tray.items() if tool})
+            want, look = set(req.class_filter), self.look_point
+            res.targets = [GraspTarget(class_id=t, point_mm=[xy[0] + 3.0, xy[1] - 2.0, 40.0], yaw_deg=90.0,
+                                       heading_known=True, confidence=0.9)
+                           for t, xy in items.items()
+                           if (not want or t in want) and not self._heading_unsure(t)
+                           and look is not None and math.hypot(xy[0] - look[0], xy[1] - look[1]) < 60.0]
             res.success, res.error_code = True, int(ErrorCode.OK)
             return self._stamp(res)
         with self.lock:
@@ -434,8 +447,8 @@ class FakeWorld(WorkNode):
         g = handle.request
 
         def on_stage(_stage, res):
-            if g.pose_name == 'board' and not g.has_point:
-                return ErrorCode.INVALID_REQUEST, "fake: MoveTo 'board' 에 point_mm 없음"
+            if g.pose_name in ('board', 'table') and not g.has_point:
+                return ErrorCode.INVALID_REQUEST, f"fake: MoveTo '{g.pose_name}' 에 point_mm 없음"
             self.pose, res.reached_posx = g.pose_name, [0.0] * 6
             self.look_point = list(g.point_mm) if g.has_point else None
             return None

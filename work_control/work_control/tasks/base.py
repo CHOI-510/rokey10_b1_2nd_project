@@ -13,7 +13,7 @@ from work_interfaces.msg import GraspTarget
 from work_interfaces.srv import CaptureImage, InspectBoard, JudgeAssembly, LocateHang, LocateTools
 
 from ..clients import CallError
-from ..startup import BOARD_POSE
+from ..startup import POINT_POSES
 
 ROBOT_WAIT_S = 2.0
 
@@ -73,10 +73,11 @@ class TaskContext:
 
     def look(self, process, point=None):
         """과정에 정해진 카메라를 준비한다. 반환: (카메라, 손목 카메라면 촬영 자세 아니면 None)
-        point: pose 가 'board'(hook_refine) 일 때 그 앞으로 갈 side_view 공구 좌표"""
+        point: pose 가 'board'(hook_refine) / 'table'(table_refine) 일 때 로봇이 측정 자세를 계산할 공구 좌표
+               (side_view 후크 좌표 / top_view 공구 좌표)"""
         v = self.cfg.control['views'][process]
         view, pose = v['view'], v.get('pose')
-        posx = self.move_to(pose, point if pose == BOARD_POSE else None) if pose else None
+        posx = self.move_to(pose, point if pose in POINT_POSES else None) if pose else None
         return view, posx if self.cfg.is_wrist(view) else None
 
     def capture(self, process):
@@ -111,7 +112,7 @@ class TaskContext:
         return point if h.has_point and all(math.isfinite(v) for v in point) else None
 
     def locate(self, process, classes=(), point=None):
-        """-> GraspTarget[] (confidence 기준 이상만, 높은 순). point: hook_refine 에서 공구 앞으로 갈 좌표"""
+        """-> GraspTarget[] (confidence 기준 이상만, 높은 순). point: hook_refine·table_refine 에서 측정 자세를 계산할 좌표"""
         view, capture_posx = self.look(process, point)
         req = LocateTools.Request(job_id=self.job.job_id, view_id=view, class_filter=list(classes))
         if capture_posx is not None:
@@ -154,6 +155,29 @@ class TaskContext:
                 return t
         self.announce('공구를 놓을 자리가 정해지지 않았어요.')
         hold('no_drop_pose')
+
+    def refine_on_table(self, tool, rough):
+        """작업대에서 집기 직전 (FETCH·STOW 공통). rough = table_scan(top_view) 결과.
+        로봇이 그 공구 위(MoveTo 'table', robot.yaml table.view_*)로 가서 손목 depth 로 잡을 점을 다시 잰다.
+        -> 잡을 점 (GraspTarget). 위치·yaw 축은 손목 결과를 쓴다.
+           손목이 머리 방향(heading)을 모르면 top_view 방향을 빌린다: 손목 yaw 와 yaw+180 중 top_view yaw 에 가까운 쪽.
+        못 찾으면 알리고 멈춘다 (아직 공구를 쥐기 전이라 pause 하지 않는다)."""
+        name = self.tool_name(tool)
+        self.require_ready('table_refine', f'손목 카메라 준비가 안 돼서 {name}를 작업대에서 집을 수 없어요.')
+        near = self.locate('table_refine', [tool], point=rough.point_mm)
+        if not near:
+            self.announce(f'{name}를 가까이서 찾지 못했어요.')
+            hold(f'not_found_near_table:{tool}')
+        target = near[0]
+        if not target.heading_known and rough.heading_known:
+            flip = abs(_angle_diff(target.yaw_deg, rough.yaw_deg)) > 90.0
+            target.yaw_deg = float((target.yaw_deg + (180.0 if flip else 0.0)) % 360.0)
+            target.heading_known = True
+            self.event(f'{tool} 손목 방향 모름 -> top_view 방향 사용 (yaw {target.yaw_deg:.0f}, top {rough.yaw_deg:.0f})')
+        d = math.hypot(target.point_mm[0] - rough.point_mm[0], target.point_mm[1] - rough.point_mm[1])
+        self.event(f'{tool} 손목 depth {[round(v) for v in target.point_mm]} yaw {target.yaw_deg:.0f} '
+                   f'(top_view 와 xy {d:.0f} mm, yaw {_angle_diff(target.yaw_deg, rough.yaw_deg):+.0f}°)')
+        return target
 
     def at_drop_place(self, target):
         """target 이 놓는 자리(poses.yaml) x, y 에서 fetch.handed_radius_mm 안인지. 방금 건넨 공구를 다시 집지 않기 위해."""
@@ -200,9 +224,9 @@ class TaskContext:
 
     def move_to(self, pose_name, point=None):
         """이미 그 자세에 있고 그 뒤로 로봇이 움직이지 않았으면 다시 보내지 않는다 (확인 전 비키기가 반복되지 않게).
-        point: pose_name 'board' 일 때 로봇이 그 앞 자세를 계산할 좌표 (MoveTo point_mm)"""
-        if pose_name == BOARD_POSE and point is None:
-            hold("MoveTo 'board' 에 공구 좌표가 없음")
+        point: pose_name 'board' / 'table' 일 때 로봇이 측정 자세를 계산할 좌표 (MoveTo point_mm)"""
+        if pose_name in POINT_POSES and point is None:
+            hold(f"MoveTo '{pose_name}' 에 공구 좌표가 없음")
         key = pose_name if point is None else (pose_name, tuple(round(float(v), 1) for v in point))
         at = self.node.at_pose
         if at and at[0] == key and self.node.robot.moved_at <= at[2]:
@@ -222,7 +246,7 @@ class TaskContext:
 
     def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None, hang=None, hook_mm=None):
         """pick_from: HOOK / TABLE / HAND, place_to: TRAY / HOOK / HANG_VIEW
-        target: 잡을 점 (TABLE: LocateTools top_view, HOOK: hook_refine 손목 depth), hook_mm: 걸 후크 위치 (HANG_VIEW)
+        target: 잡을 점 (TABLE: table_refine 손목 depth, HOOK: hook_refine 손목 depth), hook_mm: 걸 후크 위치 (HANG_VIEW)
         hang: LocateHang 응답 (HAND -> HOOK 일 때). 반환: PickPlace 결과 (HANG_VIEW 면 reached_posx 를 씀)"""
         # 실제 로봇은 실제 비전 정보로만 움직인다 (좌표뿐 아니라 후크 점유도 포함)
         self.node.at_pose = None
@@ -268,6 +292,11 @@ def _code(value):
         return ErrorCode(value).name
     except ValueError:
         return f'code={value}'
+
+
+def _angle_diff(a, b):
+    """a - b 를 [-180, 180) 으로."""
+    return (float(a) - float(b) + 180.0) % 360.0 - 180.0
 
 
 def _finite(target):
