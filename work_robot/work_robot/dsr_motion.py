@@ -38,13 +38,14 @@ DEFAULTS = {
               'tool_weight_kg': 1.53, 'tool_cog_mm': [13.52, 79.74, 0.12], 'tool_inertia': [0.0] * 6,
               'vel': 60, 'acc': 60, 'vel_fast': [100, 60], 'acc_fast': [200, 120],
               'vel_slow': [60, 60], 'acc_slow': [90, 90], 'reach_tol_mm': 3.0, 'reach_tol_deg': 2.0,
-              'singularity': 'var_vel', 'home_joints': None, 'home_match_mm': 5.0, 'home_match_deg': 3.0},
+              'singularity': 'var_vel',
+              'home_joints': None, 'view_assembly_joints': None, 'home_match_mm': 5.0, 'home_match_deg': 3.0},
     'gripper': {'width_offset_mm': 10.3, 'empty_raw_mm': 11.2, 'empty_margin_mm': 3.0, 'move_timeout_s': 5.0},
     'board': {'approach_mm': 100.0, 'front_x_mm': None, 'retract_mm': 150.0, 'grasp_depth_mm': -4.0, 'finger_tip_ahead_mm': 22.0,
               'tip_board_clear_mm': 1.5, 'max_standoff_mm': 120.0, 'lift_force_abort_n': 35.0, 'lift_mm': 30.0},
     'place': {'clear_mm': 100.0, 'slow_mm': 5.0, 'slow_vel': [5, 10], 'slow_acc': [20, 20], 'contact': True,
               'probe_mm': 20.0, 'contact_n': 6.0, 'settle_s': 0.3, 'release_delay_s': 0.2},
-    'table': {'approach_mm': 100.0, 'grasp_dz_mm': 25.0, 'lift_mm': 100.0, 'yaw_offset_deg': -90.0},
+    'table': {'approach_mm': 100.0, 'grasp_dz_mm': 24.0, 'lift_mm': 100.0, 'yaw_offset_deg': -90.0},
     'moveit': {'enabled': True, 'required': True, 'group': 'manipulator', 'vel_scale': 0.2, 'acc_scale': 0.2,
                'planning_time': 5.0, 'attempts': 3, 'max_points': 12, 'ik_candidates': 3, 'settle_s': 3.0,
                'ompl_execute': False,
@@ -756,24 +757,27 @@ class DsrMotion(Motion):
         return hit, peak
 
     # ------------------------------------------------------------ Motion: 이동 · 그리퍼
+    JOINT_POSES = (('home', 'home_joints'), ('view_assembly', 'view_assembly_joints'))   # poses.yaml 이름, robot.yaml 키
+
     def _home_joints_for(self, posx):
-        """목표가 poses.yaml home 과 같으면 robot.yaml robot.home_joints (없으면 None).
+        """목표가 poses.yaml home · view_assembly 와 같으면 (이름, robot.yaml 의 관절값). 아니면 (None, None).
         대기 자세 (0, -55, 116, 0, 85, 90) 는 TCP 가 몸통 앞(x 약 169)이라 어깨 특이점 근처 -> 좌표로 역기구학을 풀면
-        1축 134° 처럼 엉뚱한 해만 나온다 (가상 2026-12-03). 그래서 home 은 관절값으로 간다."""
+        1축 134° 처럼 엉뚱한 해만 나온다 (가상 2026-12-03). 그래서 팀이 관절값으로 정한 자세는 관절값으로 간다."""
         r = self.p['robot']
-        home, joints = (self.cfg.poses or {}).get('home'), r.get('home_joints')
-        if not home or not joints or len(joints) != 6:
-            return None
-        dist = math.dist([float(v) for v in posx[:3]], [float(v) for v in home[:3]])
-        if dist > float(r['home_match_mm']) or angle_between(posx[3:6], home[3:6]) > float(r['home_match_deg']):
-            return None
-        return [float(v) for v in joints]
+        for name, key in self.JOINT_POSES:
+            pose, joints = (self.cfg.poses or {}).get(name), r.get(key)
+            if not pose or not joints or len(joints) != 6:
+                continue
+            dist = math.dist([float(v) for v in posx[:3]], [float(v) for v in pose[:3]])
+            if dist <= float(r['home_match_mm']) and angle_between(posx[3:6], pose[3:6]) <= float(r['home_match_deg']):
+                return name, [float(v) for v in joints]
+        return None, None
 
     def move_to(self, posx):
         posx = [float(v) for v in posx]
-        joints = self._home_joints_for(posx)
+        name, joints = self._home_joints_for(posx)
         if joints is not None:
-            self._move_free('MOVE', 'home', posx, joints=joints)
+            self._move_free('MOVE', name, posx, joints=joints)
         else:
             self._move_free('MOVE', 'move_to', posx)
 
