@@ -16,3 +16,4 @@ node_modules/
 out/
 dist/
 work_assembly/models/
+*.engine
