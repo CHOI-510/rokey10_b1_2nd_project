@@ -355,14 +355,16 @@ class RobotNode(WorkNode):
         return hook_id
 
     def _board_view(self, goal):
-        """손목 depth 측정 자세 = 후크 위치의 y, z + x = board.view_x_mm, 방향 board.abc_deg.
-        잡으러 들어가는 거리(board.approach_mm)와는 별개다."""
+        """손목 depth 측정 자세 = 후크 위치의 y + x = board.view_x_mm, z = board.view_z_mm (없으면 후크 z),
+        방향 board.abc_deg. 잡으러 들어가는 거리(board.approach_mm)와는 별개다."""
         if not goal.has_point:
             raise MotionError('CHECK', "MoveTo 'board' 에는 point_mm 필요", ErrorCode.INVALID_REQUEST)
         board = self.cfg.load('robot').get('board') or {}
         view_x = self._numbers('robot.yaml board.view_x_mm', [board.get('view_x_mm')], 1)[0]
         abc = self._numbers('robot.yaml board.abc_deg', board.get('abc_deg'), 3)
         _, y, z = self._numbers('point_mm', goal.point_mm, 3)
+        if board.get('view_z_mm') is not None:          # 측정 높이 고정 (후크마다 y 만 바뀜)
+            z = self._numbers('robot.yaml board.view_z_mm', [board.get('view_z_mm')], 1)[0]
         return self._check_point('board_view', [view_x, y, z] + abc, 6)
 
     def _hang_view(self, hook_mm):

@@ -142,6 +142,7 @@ class FakePlanner:
 def motion(pose=VIEW, object_raw=34.3, planner=None):
     m = DsrMotion(None, Config(), dr=FakeDR(pose), gripper=FakeRG(object_raw), connect=False,
                   planner=planner or FakePlanner())
+    m.p['board']['front_x_mm'] = 818.0       # 시험 기하는 판 앞면 818 기준으로 고정 (실제 설정값과 무관하게)
     m.stops = []
     m.stop = lambda: m.stops.append(1)
     return m

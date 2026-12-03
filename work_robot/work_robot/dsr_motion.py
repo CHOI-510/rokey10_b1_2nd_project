@@ -48,7 +48,7 @@ DEFAULTS = {
                'planning_time': 5.0, 'attempts': 3, 'max_points': 12, 'ik_candidates': 3, 'settle_s': 3.0,
                'ompl_execute': False,
                'held_tool_box_mm': [40.0, 250.0, 40.0], 'held_tool_offset_mm': [0.0, 0.0, 0.0],
-               'scene': {'desk_z_mm': 7.2, 'desk_x_mm': [-400.0, 818.0], 'desk_half_width_mm': 321.0,
+               'scene': {'desk_z_mm': 7.2, 'desk_x_mm': [-400.0, 912.0], 'desk_half_width_mm': 321.0,
                          'board_thick_mm': 20.0, 'board_half_width_mm': 277.5, 'board_center_y_mm': -8.5,
                          'board_height_mm': 555.0, 'mat_size_mm': [515.0, 515.0], 'mat_thick_mm': 20.0,
                          'operator_zone_y_mm': -321.0, 'operator_zone_depth_mm': 1000.0, 'operator_zone_height_mm': 2000.0}},
@@ -550,7 +550,7 @@ class DsrMotion(Motion):
             return None
         if not self._scene_done:
             m = self.p['moveit']
-            front = self.p['board'].get('front_x_mm') or 818.0
+            front = self.p['board'].get('front_x_mm') or 912.0
             p.set_world(scene_boxes(m['scene'], front, self.cfg.poses.get('tray')))
             p.detach_tool(quiet=True)
             self._scene_done, self._held_attached = True, False

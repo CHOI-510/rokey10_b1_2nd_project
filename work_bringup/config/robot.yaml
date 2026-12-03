@@ -30,8 +30,9 @@ gripper:
   empty_margin_mm: 3.0        # 원시값 <= 11.2 + 3 이면 빈손 -> 열고 잡기 전 자리로 빠진 뒤 GRASP 실패
 control_timeout_s: 1.0        # 동작 중 관제 신호(0.1초마다)가 이만큼 끊기면 스스로 정지
 # 목표점·자세 허용 범위 (base, mm). 없으면 움직이지 않음. 경로는 검사하지 않음
-# 셀 실측: 판 앞면 x 818, 테이블 y +-321, 작업자 구역 y < -321
-workspace_mm: {x: [150, 805], y: [-300, 300], z: [20, 650]}
+# 셀 실측: 판 앞면 x 912 (2026-12-03 판을 뒤로 옮기고 다시 잼. 예전 818 은 305 mm 자를 300 mm 로 읽은 오차 포함), 테이블 y +-321, 작업자 구역 y < -321
+# x 상한 890 = 판 앞면 912 - 핑거 끝 22 (판을 향한 자세의 실제 한계 912 - 22 - 1.5 = 888.5 는 DsrMotion 이 따로 검사)
+workspace_mm: {x: [150, 890], y: [-300, 300], z: [20, 650]}
 # 공구별 그리퍼 값. 하나라도 없으면 그 공구는 집지 않음
 #   width_mm  : 잡는 부분 폭 (실측). 잡은 뒤 재지는 폭이 이 값 +- grip_ok_tolerance_mm 면 파지 성공
 #   open_mm   : 다가가기 전에 벌리는 폭 = width_mm + 20
@@ -46,12 +47,13 @@ grip:
 #   1) MoveTo('board'): 그 후크 위치(board.yaml)의 y, z, x = view_x_mm, 방향 abc_deg -> 비전이 손목 depth 로 잡을 점을 잰다
 #   2) PickPlace: 그 점 앞 approach_mm 에서 들어가 잡고 lift_mm 들어 올려 뺀다 (1 의 측정 위치와는 별개)
 board:
-  view_x_mm: 450              # 손목 카메라 depth 측정 위치 (base x). depth 가 가장 잘 재지는 거리 (비전 담당 확인). 공구에서 약 300 mm
+  view_x_mm: 500              # 손목 카메라 depth 측정 위치 (base x). x 450 은 후크 z 350 에서 두산 자기 충돌(알람 9012)로 멈춤 (가상 2026-12-03)
+  view_z_mm: 300              # depth 측정 높이 (base z) 고정. y 는 후크(공구)마다 board.yaml 값. null 이면 후크 z
   abc_deg: [0.0, 90.0, 90.0]  # 그리퍼(손목 카메라)가 판(+x)을 향하는 방향 (ZYZ). 우리 티칭값 [0, 90, 87.6~89.5] 기준 (카메라가 그리퍼 위)
   approach_mm: 100            # 잡을 점 앞 이만큼(-x)에서 직선으로 들어간다 (core_project 실물 시험값)
   lift_mm: 30                 # 잡은 뒤 들어 올려 걸쇠에서 빼는 높이
   # 아래는 DsrMotion 만 읽음 (core_project 실물 시험값)
-  front_x_mm: 818             # 타공판 앞면 x (base, mm). 셀 실측 (예전 cameras.yaml side_view.board_x_mm)
+  front_x_mm: 912             # 타공판 앞면 x (base, mm). 셀 실측 2026-12-03 (판을 뒤로 옮김)
   retract_mm: 150             # 들어 올린 뒤 앞(툴 -z)으로 빠지는 거리
   grasp_depth_mm: -4.0        # 잡는 TCP x = 비전이 잰 손잡이 앞면 x + 이 값 (드라이버 실측 4.07 mm, 공구마다 확인)
   finger_tip_ahead_mm: 22     # 닫힌 핑거 끝이 TCP 보다 앞선 거리
@@ -98,7 +100,7 @@ moveit:
   held_tool_offset_mm: [0, 0, 0]    # 상자 중심 = tool0 (tcp_z_mm + x, y, z). tool0 +x = 플랜지 정면, z = 손가락 벌림
   scene:                      # 충돌 장면 상자 (base, mm). 셀 실측 (core_project pegboard.yaml)
     desk_z_mm: 7.2
-    desk_x_mm: [-400, 818]
+    desk_x_mm: [-400, 912]
     desk_half_width_mm: 321
     board_thick_mm: 20
     board_half_width_mm: 277.5
