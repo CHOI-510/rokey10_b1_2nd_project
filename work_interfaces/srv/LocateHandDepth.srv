@@ -1,0 +1,12 @@
+# APPROACH가 끝난 뒤 새 손목 RGB-D 프레임에서 손바닥 좌표를 확정한다.
+string job_id
+string view_id                   # robot_view
+float64[2] xy_mm                 # 탑뷰에서 도출한 base XY(mm), 탐색 기준
+float64[6] capture_posx          # HandOff(APPROACH)의 실제 도착 TCP (mm/deg)
+---
+bool success                     # 유효하고 안정적인 손 위치를 확정했을 때만 true
+int32 error_code
+string reason
+string origin                    # REAL / FAKE
+builtin_interfaces/Time stamp    # 사용한 새 RGB-D 프레임의 촬영 시각
+float64[3] point_mm              # 최종 손바닥 좌표 (base XYZ, mm)

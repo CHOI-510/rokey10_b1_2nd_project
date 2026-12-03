@@ -26,6 +26,8 @@ scenario 파라미터
   pendant_estop     : 첫 PickPlace 에서 공구를 든 채 펜던트 비상정지 -> 3초 뒤 버튼을 풂(SAFE_OFF) -> 5초 뒤 공구를 빼냄
   no_hand           : 손 찾기(LocateHand)에서 손이 안 보임
   fist              : 손은 보이지만 주먹 (palm_open=false)
+  hand_no_depth     : 손목 카메라에서 손의 깊이를 측정하지 못함
+  hand_not_received : 작업자의 공구 인수가 확인되지 않음
 놓는 자리(트레이)의 공구도 작업대 공구처럼 보인다 (트레이 칸 규칙 없음). 작업자가 쓰고 나서 작업대 다른 곳에 내려놓는다고
 가정한다: 조립 판단이 PASS 일 때, 그리고 정리 스캔 때.
 
@@ -52,10 +54,10 @@ from work_common.qos import EVENT_QOS, HEARTBEAT_QOS
 from work_common.types import SAFETY_HALT, Origin, RobotGrip, RobotMotion, RobotSafety, Verdict
 from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
-from work_interfaces.action import MoveTo, PickPlace
+from work_interfaces.action import HandOff, MoveTo, PickPlace
 from work_interfaces.msg import GraspTarget, HookState, RobotState, ViewCheck
-from work_interfaces.srv import (CaptureImage, CheckVision, InspectBoard, JudgeAssembly, LocateHand, LocateHang, LocateTools,
-                                 RecoverRobot, SelfCheck)
+from work_interfaces.srv import (CaptureImage, CheckVision, InspectBoard, JudgeAssembly, LocateHand, LocateHandDepth,
+                                 LocateHang, LocateTools, RecoverRobot, SelfCheck)
 
 
 class FakeWorld(WorkNode):
@@ -94,12 +96,15 @@ class FakeWorld(WorkNode):
             self._remove_from_hooks('cutter')
             self.table['cutter'] = (350.0, 120.0)
         self.capture_count = 0
+        self.handoff_job = ''
 
         # 내 파트만 진짜로 붙일 때 해당 쪽 fake 를 끈다 (launch: vision:=true / robot:=true / assembly:=true / hands:=true)
         provide_vision = self.declare_parameter('provide_vision', True).value
         provide_robot = self.declare_parameter('provide_robot', True).value
         provide_judge = self.declare_parameter('provide_judge', True).value
         provide_hands = self.declare_parameter('provide_hands', True).value
+        handoff = self.declare_parameter('handoff_enabled', False).value
+        provide_hand_xy = self.declare_parameter('provide_hand_xy', False).value
         g = ReentrantCallbackGroup()
         if provide_vision:
             self.create_service(InspectBoard, names.INSPECT_BOARD, self.inspect_board, callback_group=g)
@@ -107,12 +112,16 @@ class FakeWorld(WorkNode):
             self.create_service(LocateHang, names.LOCATE_HANG, self.locate_hang, callback_group=g)
             self.create_service(CaptureImage, names.CAPTURE_IMAGE, self.capture_image, callback_group=g)
             self.create_service(CheckVision, names.CHECK_VISION, self.check_vision, callback_group=g)
+            if handoff:
+                self.create_service(LocateHandDepth, names.LOCATE_HAND_DEPTH, self.locate_hand_depth, callback_group=g)
         if provide_judge:
             self.create_service(JudgeAssembly, names.JUDGE_ASSEMBLY, self.judge, callback_group=g)
             self.create_service(SelfCheck, names.CHECK_ASSEMBLY, self.check_judge, callback_group=g)
         if provide_hands:
             self.create_service(LocateHand, names.LOCATE_HAND, self.locate_hand, callback_group=g)
             self.create_service(SelfCheck, names.CHECK_HANDS, self.check_hands, callback_group=g)
+        if provide_hand_xy:
+            self.create_service(LocateHand, names.LOCATE_HAND_XY, self.locate_hand_xy, callback_group=g)
         self._servers = []
         if provide_robot:
             self.state_pub = self.create_publisher(RobotState, names.ROBOT_STATE, EVENT_QOS)
@@ -124,6 +133,8 @@ class FakeWorld(WorkNode):
                       cancel_callback=lambda _: CancelResponse.ACCEPT)
             self._servers = [ActionServer(self, MoveTo, names.MOVE_TO, self.move_to, **kw),
                              ActionServer(self, PickPlace, names.PICK_PLACE, self.pick_place, **kw)]
+            if handoff:
+                self._servers.append(ActionServer(self, HandOff, names.HANDOFF, self.handoff, **kw))
             self.create_service(SelfCheck, names.CHECK_ROBOT, self.check_robot, callback_group=g)
             self.create_service(RecoverRobot, names.RECOVER_ROBOT, self.recover_robot, callback_group=g)
         self.add_on_set_parameters_callback(self._on_params)
@@ -337,6 +348,21 @@ class FakeWorld(WorkNode):
         res.origin, res.success = Origin.FAKE.value, True
         return res
 
+    def locate_hand_xy(self, req, res):
+        self.locate_hand(req, res)
+        res.stamp = req.image.header.stamp
+        return res
+
+    def locate_hand_depth(self, req, res):
+        with self.lock:
+            if (req.view_id != 'robot_view' or self.scenario == 'hand_no_depth'
+                    or (self.handoff_job and (self.handoff_job != req.job_id or self.pose != 'handoff_view'))):
+                res.error_code, res.reason = int(ErrorCode.NO_DEPTH), 'fake: 손 깊이 없음'
+            else:
+                res.success = True
+                res.point_mm = [*req.xy_mm, 55.0]
+        return self._stamp(res)
+
     # ---------------- 조립 판단 (사진은 보지 않고 시나리오대로 답한다)
     def judge(self, req, res):
         res.origin = Origin.FAKE.value
@@ -475,17 +501,9 @@ class FakeWorld(WorkNode):
                 if self.grasp_fail_once:
                     self.grasp_fail_once = False
                     return ErrorCode.GRASP_FAILED, 'fake: gripper fully closed'
-                if g.pick_from == 'HOOK' and self.hooks.get(g.pick_hook_id) == g.tool_id:
-                    self.hooks[g.pick_hook_id] = ''
-                elif g.pick_from == 'TABLE' and g.tool_id in self.table:
-                    self.table.pop(g.tool_id)
-                elif g.pick_from == 'TABLE' and g.tool_id in self.tray.values():   # 놓는 자리에 있던 공구
-                    for slot, t in self.tray.items():
-                        if t == g.tool_id:
-                            self.tray[slot] = ''
-                else:
+                if not self._grasp_tool(g.tool_id, g.pick_from, g.pick_hook_id):
                     return ErrorCode.GRASP_FAILED, f'{g.tool_id} not found at {g.pick_hook_id or g.pick_from}'
-                self.held, res.grip_width_mm = g.tool_id, 25.0
+                res.grip_width_mm = 25.0
             if stage == 'TRANSFER' and self.estop_once:      # 공구를 든 채 펜던트 비상정지
                 self.estop_once, self.safety = False, RobotSafety.EMERGENCY_STOP
                 self.event('fake: 펜던트 비상정지 버튼 누름 (3초 뒤 풂)', 'WARN', 'SAFETY')
@@ -515,6 +533,63 @@ class FakeWorld(WorkNode):
         if res.success and g.place_to == 'HANG_VIEW':
             self.free_at = float('inf')                       # 정리 2단계를 기다리는 중: 사람이 빼 가지 않음
         return res
+
+    def handoff(self, handle):
+        g = handle.request
+        stages = {
+            g.PICK_HOME: ['GRASP', 'HOME'],
+            g.APPROACH: ['HAND_VIEW'],
+            g.TRANSFER: ['PRESENT', 'WAIT_RECEIPT', 'RELEASE', 'RETREAT'],
+        }.get(g.phase)
+        if stages is None:
+            self.busy = False
+            handle.abort()
+            return HandOff.Result(error_code=int(ErrorCode.INVALID_REQUEST), message='fake: 알 수 없는 단계')
+
+        def on_stage(stage, res):
+            if stage == 'GRASP':
+                if self.grasp_fail_once:
+                    self.grasp_fail_once = False
+                    return ErrorCode.GRASP_FAILED, 'fake: gripper fully closed'
+                if self.held or not self._grasp_tool(g.tool_id, g.pick_from, g.pick_hook_id):
+                    return ErrorCode.GRASP_FAILED, 'fake: 공구를 잡을 수 없음'
+                self.handoff_job = g.job_id
+            elif stage == 'RETREAT':
+                self.pose, self.handoff_job = 'home', ''
+            elif self.handoff_job != g.job_id or self.held != g.tool_id:
+                return ErrorCode.INVALID_REQUEST, 'fake: 이 작업의 공구를 쥐고 있지 않음'
+            elif stage == 'HOME':
+                self.pose = 'home'
+            elif stage == 'HAND_VIEW':
+                if self.pose != 'home':
+                    return ErrorCode.INVALID_REQUEST, 'fake: HOME에서 시작해야 함'
+                self.pose, res.reached_posx = 'handoff_view', [*g.xy_mm, 250.0, 0.0, 180.0, 0.0]
+            elif stage == 'PRESENT' and (self.pose != 'handoff_view' or g.stamp.sec <= 0):
+                return ErrorCode.INVALID_REQUEST, 'fake: 손목 촬영 좌표가 필요함'
+            elif stage == 'WAIT_RECEIPT' and self.scenario == 'hand_not_received':
+                return ErrorCode.TIMEOUT, 'fake: 인수 확인 없음'
+            elif stage == 'RELEASE':
+                self.held, res.received = '', True
+            return None
+
+        res = self._run(handle, HandOff, stages, on_stage)
+        if res.success and g.phase != g.TRANSFER:
+            self.free_at = float('inf')
+        return res
+
+    def _grasp_tool(self, tool, source, hook):
+        if source == 'HOOK' and self.hooks.get(hook) == tool:
+            self.hooks[hook] = ''
+        elif source == 'TABLE' and tool in self.table:
+            self.table.pop(tool)
+        elif source == 'TABLE' and tool in self.tray.values():
+            for slot, item in self.tray.items():
+                if item == tool:
+                    self.tray[slot] = ''
+        else:
+            return False
+        self.held = tool
+        return True
 
 def main():
     run_node(FakeWorld, threads=6)

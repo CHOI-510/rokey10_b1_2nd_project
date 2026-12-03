@@ -21,6 +21,10 @@ ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설�
     'vision': ('auto', AUTO, '실제 비전'),
     'robot': ('auto', AUTO, '실제 로봇'),
     'assembly': ('auto', AUTO, '실제 조립 판단 서비스'),
+    'handoff': ('false', BOOL, '직접 공구 요청을 손 전달로 실행'),
+    'handoff_hand': ('false', BOOL, '탑뷰 손 검출 work_hand를 여기서 실행'),
+    'handoff_model': ('', None, 'MediaPipe hand_landmarker.task 경로 (빈 값이면 WORK_HAND_MODEL)'),
+    'handoff_python': ('', None, 'work_hand 가상환경 Python 경로'),
     'assembly_judge_backend': ('smolvlm2', ('smolvlm2', 'yolo', 'gpt4o'), '관제 조립 완료 판정 백엔드'),
     'assembly_judge_model': ('', None, 'SmolVLM2 어댑터 또는 YOLO 모델 경로 (빈 값이면 백엔드 기본 경로)'),
     'assembly_judge_python': ('', None, '완료 판정 모델 가상환경 Python 경로 (선택)'),
@@ -218,7 +222,13 @@ def build(a):
         return Node(package=package, executable=executable, output='screen', parameters=[merged])
 
     out = (gripper_warning(a) + bringup_actions(a) + moveit_actions(a) + camera_actions(a) + rosbridge_actions(a)
-           + [node('work_control', 'control_node', base)])
+           + [node('work_control', 'control_node', base, {'handoff_enabled': a['handoff']})])
+    if a['handoff_hand']:
+        hand_params = {'config_dir': '' if a['config_dir'] == 'default' else a['config_dir']}
+        if a['handoff_model']:
+            hand_params['model_path'] = a['handoff_model']
+        out.append(Node(package='work_hand', executable='work_hand', output='screen',
+                        prefix=a['handoff_python'] or None, parameters=[hand_params]))
     if a['vision']:
         out.append(Node(package='work_vision', executable='vision_node', output='screen',
                         prefix=a['vision_python'] or None, parameters=[{
@@ -240,10 +250,12 @@ def build(a):
                             **real, 'judge_backend': a['assembly_judge_backend'],
                             'judge_model': a['assembly_judge_model'],
                         }]))
-    if a['mode'] == 'fake' and not (a['vision'] and a['robot'] and a['assembly']):
+    fake_hand = a['handoff'] and not a['handoff_hand']
+    if a['mode'] == 'fake' and (fake_hand or not (a['vision'] and a['robot'] and a['assembly'])):
         out.append(node('work_fake', 'fake_world', base, {
             'scenario': a['scenario'], 'provide_vision': not a['vision'],
-            'provide_robot': not a['robot'], 'provide_judge': not a['assembly']}))
+            'provide_robot': not a['robot'], 'provide_judge': not a['assembly'],
+            'handoff_enabled': a['handoff'], 'provide_hand_xy': fake_hand}))
     if a['voice']:
         out += [node('work_voice', 'voice_node', base, {'input_mode': a['voice_input'],
                                                         'use_llm_in_fake': a['use_llm']}),

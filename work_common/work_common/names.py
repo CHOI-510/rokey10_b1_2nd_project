@@ -21,6 +21,9 @@ PARSE_COMMAND = '/work/voice/parse_command'
 JUDGE_ASSEMBLY = '/work/assembly/judge'
 ASSEMBLY_STAGE = '/work/assembly/stage'
 LOCATE_HAND = '/work/hands/locate'           # 작업자 손 찾기 (실험 기능, launch hands:=true)
+LOCATE_HAND_XY = '/work/hand/locate'
+LOCATE_HAND_DEPTH = '/work/vision/locate_hand_depth'
+HANDOFF = '/work/robot/handoff'
 # preflight (로봇을 움직이지 않는 점검)
 CHECK_VISION = '/work/vision/check'
 CHECK_ROBOT = '/work/robot/check'

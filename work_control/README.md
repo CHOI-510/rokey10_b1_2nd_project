@@ -94,3 +94,28 @@ cd ~/cobot2_ws/src/work_project && python3 -m pytest -q work_control/test work_f
 - 로봇 동작이 실패하거나 결과가 불확실하면 STOPPED (공구를 쥐고 있을 수 있음). "다시 해 보기" 를 자동으로 넣지 않는다.
 - STOP 확인과 goal 전송은 `clients.py` 의 gate lock 안에서만. task 에서 Action 을 직접 보내지 않는다.
 - 메시지 · 토픽 이름 · 설정 키를 바꾸면 모든 파트에 알린다 ([CONTRIBUTING.md](../CONTRIBUTING.md)).
+
+## 손 전달 통합
+
+`system.launch.py handoff:=true`로 켜면 음성·GUI·CLI의 직접 공구 요청(`REQUEST_TOOL`)이 손 전달로 실행됩니다. 관제는 기존 FETCH 큐, 타공판·작업대 공구 탐색, 파지점 측정, STOP·복구를 사용합니다. 기본 실행과 조립 단계의 자동 공구 요청은 트레이로 전달합니다.
+
+| 순서 | 담당 | ROS 2 계약 |
+|---|---|---|
+| 1. 기존 비전으로 파지점 확인 | 관제 → 비전 | 기존 `InspectBoard`, `LocateTools` |
+| 2. 공구를 집고 쥔 채 HOME 도착 | 관제 → 로봇 | `/work/robot/handoff`의 `HandOff(PICK_HOME)`. 관제는 성공 후 같은 job ID로 `HANDOFF_READY` 작업 이벤트 발행 |
+| 3. HOME 이후 탑뷰 사진에서 손 XY 계산 | 관제 → 비전·손 | `/work/vision/capture_image` → `/work/hand/locate` (`LocateHand`). 입력 사진과 같은 촬영 시각 및 성공·손 검출·펴짐·좌표 플래그 확인 |
+| 4. 공구를 쥔 채 손목 촬영 자세로 접근 | 관제 → 로봇 | `HandOff(APPROACH)`에 base XY(mm)를 전달. 결과의 실제 TCP 자세 `reached_posx`를 다음 단계에 사용 |
+| 5. 손목 RGB-D로 손 XYZ 확정 | 관제 → 비전 | `/work/vision/locate_hand_depth` (`LocateHandDepth`). XY와 도착 자세로 접근 이후의 새 프레임에서 유효하고 안정적인 base XYZ(mm) 및 촬영 시각 반환 |
+| 6. 공구 전달·인수 확인·복귀 | 관제 → 로봇 | `HandOff(TRANSFER)`에 XYZ와 촬영 시각 전달. 로봇은 손·경로가 여전히 유효한지 확인하고 인수를 확인한 뒤 그리퍼를 열고 복귀. 관제는 성공과 `received=true` 이후에만 전달 완료를 기록 |
+
+각 단계는 같은 `job_id`로 연결합니다. 단계별 센서 유효성 및 로봇 작업영역 판단은 해당 노드가 맡습니다. 실기에서 여러 PC를 쓰면 카메라와 ROS 노드의 시각을 동기화하세요. 새 서비스나 Action이 연결되지 않으면 시작 점검의 `handoff`에 표시되고 손 전달 요청은 파지 전에 종료됩니다. HOME 이후 측정이나 전달이 실패하면 관제는 다음 작업을 멈추고 기존 복구 절차를 사용합니다.
+
+실기 통합 시 비전 담당은 `LocateHandDepth`, 로봇 담당은 `HandOff` 서버를 제공해야 합니다. 손 담당이 다른 PC에서 `work_hand`를 띄우면 관제 PC에는 `handoff:=true`를 사용합니다. 같은 PC에서 띄우려면 `handoff_hand:=true`와 `handoff_model`, 필요하면 `handoff_python`도 지정합니다.
+
+장비 없이 순서를 확인할 때는 아래처럼 실행합니다. `scenario:=no_hand`, `fist`, `hand_no_depth`, `hand_not_received`로 중단 경로를 확인할 수 있습니다.
+
+```bash
+ros2 launch work_bringup system.launch.py mode:=fake handoff:=true gui:=false voice:=false db:=false rosbridge:=false
+# 다른 터미널에서 실행
+ros2 run work_control cli request 드라이버
+```

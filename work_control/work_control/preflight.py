@@ -25,6 +25,11 @@ from .robot_monitor import unknown_safety
 from .startup import POINT_POSES
 
 REQUIRED = ('robot', 'board_check', 'table_scan')
+HANDOFF_ENDPOINTS = (names.CAPTURE_IMAGE, names.LOCATE_HAND_XY, names.LOCATE_HAND_DEPTH, names.HANDOFF)
+
+
+def missing_handoff(io):
+    return [name for name in HANDOFF_ENDPOINTS if not io.ready(name)]
 
 
 def item(name, problems=(), warnings=(), required=False):
@@ -79,6 +84,9 @@ class Preflight:
     def run(self):
         robot = self.robot()
         items = [robot, *self.vision(), self.voice(), self.config()]
+        if self.node.handoff_enabled:
+            missing = missing_handoff(self.node.io)
+            items.append(item('handoff', [f'연결 없음: {", ".join(missing)}'] if missing else []))
         return items
 
     # ---------------------------------------------------------------- 로봇

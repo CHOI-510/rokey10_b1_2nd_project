@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip('rclpy')
 from builtin_interfaces.msg import Time  # noqa: E402
+from work_common import names
 from work_common.config import Config
 from work_common.recipe import step_ids  # noqa: E402
 from work_common.errors import ErrorCode  # noqa: E402
@@ -82,6 +83,7 @@ def node():
     n.session, n.lock = assembly.AssemblySession(), threading.RLock()
     n.stopped, n.stop_seq, n.last_reason = False, 0, ''
     n.hold_reason, n.pending, n.robot, n.mode = '', None, Robot(), 'fake'
+    n.handoff_enabled = False
     n.texts = queue.Queue(maxsize=5)
     n.at_pose, n.checking, n.blocked_by_preflight, n._preflight_request = None, False, False, None
     n.preflight_items, n.preflight_state, n.control_id, n.closing = [], '', 'C1', threading.Event()
@@ -347,6 +349,36 @@ def test_fetch_from_board_measures_depth_with_vision(node):
     goal = node.io.picks[0]
     assert (goal.pick_from, goal.pick_hook_id, goal.place_to, goal.has_target) == ('HOOK', 'H02', 'TRAY', True)
     assert list(goal.target.point_mm) == [795.0, 200.0, 400.0]              # 비전이 depth 로 잰 3D 점
+
+
+def test_handoff_missing_depth_stops_before_pick(node):
+    node.handoff_enabled = True
+    node.io.ready = lambda name: name != names.LOCATE_HAND_DEPTH
+    assert cmd(node, 'REQUEST_TOOL', '망치').accepted
+    node._worker_step()
+    assert node.results[-1].outcome == Outcome.HOLD.value and not node.stopped
+    assert names.LOCATE_HAND_DEPTH in node.results[-1].reason
+    assert not node.io.requests and not node.io.sent
+
+
+@pytest.mark.parametrize('depth_stamp', [4, 5])
+def test_handoff_rejects_depth_at_or_before_approach(node, depth_stamp):
+    node.io.settled_at = 5_000_000_000
+    node.io.responses = [NS(success=True, origin='FAKE', stamp=Time(sec=depth_stamp),
+                            point_mm=[400.0, 20.0, 45.0])]
+    with pytest.raises(TaskEnd, match='유효한 손 XYZ'):
+        TaskContext(node, Job(JobKind.FETCH, 'hammer')).locate_hand_depth([400.0, 20.0], [0.0] * 6)
+
+
+def test_handoff_never_sends_fake_hand_coordinates_to_real_robot(node):
+    from work_interfaces.action import HandOff
+
+    node.robot.origin = 'REAL'
+    ctx = TaskContext(node, Job(JobKind.FETCH, 'hammer'))
+    ctx.origins.update(('REAL', 'FAKE'))
+    with pytest.raises(TaskEnd, match='origin_mismatch'):
+        ctx.handoff_action(HandOff.Goal(phase=HandOff.Goal.APPROACH), holding=True)
+    assert not node.io.sent
 
 
 def test_fetch_from_table_measures_depth_with_vision(node):

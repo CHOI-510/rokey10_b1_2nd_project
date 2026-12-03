@@ -26,11 +26,13 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/EmergencyStop.srv"
   "srv/JudgeAssembly.srv"
   "srv/LocateHand.srv"
+  "srv/LocateHandDepth.srv"
   "srv/CheckVision.srv"
   "srv/SelfCheck.srv"
   "srv/RecoverRobot.srv"
   "action/MoveTo.action"
   "action/PickPlace.action"
+  "action/HandOff.action"
   DEPENDENCIES builtin_interfaces sensor_msgs
 )
 

@@ -77,6 +77,17 @@ def test_voice_switch(launch_file):
     assert not {'voice_node', 'tts_node'} & set(nodes(launch_file, voice='False'))
 
 
+def test_handoff_can_use_a_local_or_fake_hand(launch_file):
+    assert not nodes(launch_file)['control_node']['handoff_enabled']
+    fake = nodes(launch_file, handoff='true')
+    assert fake['control_node']['handoff_enabled'] and fake['fake_world']['provide_hand_xy']
+    local = nodes(launch_file, handoff='true', handoff_hand='true', handoff_model='/models/hand.task')
+    assert local['work_hand']['model_path'] == '/models/hand.task'
+    assert not local['fake_world']['provide_hand_xy']
+    remote = nodes(launch_file, mode='real', handoff='true')
+    assert 'work_hand' not in remote and 'fake_world' not in remote
+
+
 def test_camera_mode_reaches_vision_and_gui(launch_file):
     n = nodes(launch_file, mode='real', camera_mode='udp', udp_port='6000', gui='true')
     assert n['udp_camera']['udp_port'] == 6000
