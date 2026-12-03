@@ -1,17 +1,27 @@
-# 조립 판단 기준 (판단 담당). id 는 recipe.yaml 과 같아야 하고, 빠진 단계가 있으면 노드가 시작되지 않는다
-# 아래 내용은 예시. 실제 제품의 기준과 사진으로 바꿀 것
-product: demo_toy
+# 조립 판단 기준 (판단 담당, GPT-4o). id 는 recipe.yaml 과 같아야 하고, 빠진 단계가 있으면 노드가 시작되지 않는다
+# 조립 키트 1~5단계 = 조립 상태 모델(assembly_yolo11n.pt) 학습 단계와 같은 기준. stage 는 recipe.yaml 과 같은 번호
+# TODO(조립 담당): criteria 문장을 학습 데이터 기준 실제 장착 상태로 바꾸고, 단계마다 학습 사진 중 대표 1~2장을
+#   work_assembly/references/ 에 넣어 references 에 적는다 (정답 예 + 헷갈리는 예). 문장이 모호하면 GPT 가 UNSURE 를 낸다
+product: assembly_kit
 min_confidence: 0.7         # PASS 인데 이보다 낮으면 UNSURE. 시험 사진으로 정할 것
 steps:
   start:
-    criteria: 베이스만 있고 다른 부품은 끼워져 있지 않다.
-    references: []          # 예) [{file: start_ok.jpg, label: 정답}, {file: start_bad.jpg, label: 잘못된 예}]
+    stage: 1
+    criteria: 밑판만 놓여 있고 밑판 위에 장착된 부품이 없다 (조립 1단계). 주변에 따로 놓인 부품은 장착으로 보지 않는다.
+    references: []          # 예) [{file: stage1_ok.jpg, label: 정답}, {file: stage2_ok.jpg, label: 잘못된 예}]
   step1:
-    criteria: 빨간 부품이 베이스에 빈틈없이 끼워져 있다. 파란·노란 부품은 없다.
+    stage: 2
+    criteria: 조립 2단계 상태다. 밑판 위에 2단계 부품이 장착되어 있고 3단계 이후 부품은 장착되어 있지 않다.
     references: []
   step2:
-    criteria: 파란 부품이 빨간 부품 위에 빈틈없이 올려져 있다. 노란 부품은 없다.
+    stage: 3
+    criteria: 조립 3단계 상태다. 3단계 부품까지 장착되어 있고 4단계 이후 부품은 장착되어 있지 않다.
     references: []
   step3:
-    criteria: 노란 부품까지 모두 빈틈없이 끼워져 있다.
+    stage: 4
+    criteria: 조립 4단계 상태다. 4단계 부품까지 장착되어 있고 마지막 부품은 장착되어 있지 않다.
+    references: []
+  step4:
+    stage: 5
+    criteria: 조립 5단계(완성) 상태다. 모든 부품이 밑판 위에 장착되어 있다.
     references: []

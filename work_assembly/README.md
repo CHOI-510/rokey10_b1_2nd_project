@@ -81,7 +81,7 @@ PYTHONPATH=work_common:work_assembly:$PYTHONPATH python3 -m pytest -q work_assem
 ## 정할 것 (관제 담당과)
 | 항목 | 지금 값 | 어디 |
 |---|---|---|
-| 단계 ID·안내 문구·필요한 공구 | 예시 (`start`, `step1~3`) | `recipe.yaml` (관제) ↔ `criteria.yaml` (여기). ID 가 다르면 노드가 시작되지 않는다 |
+| 단계 ID·안내 문구·필요한 공구 | 조립 키트 5단계 (`start`=1단계, `step1~4`=2~5단계, `stage` 번호로 조립 상태 모델과 맞춤) | `recipe.yaml` (관제) ↔ `criteria.yaml` (여기). ID 가 다르면 노드가 시작되지 않는다 |
 | PASS 확신 기준 | 0.7 | `criteria.yaml min_confidence` |
 | 판단 시간 제한 | 15초 / 관제 20초 | `llm.yaml judge_timeout_s`, `control.yaml timeouts_s.judge` |
 | 사진 화질 | `high` | `llm.yaml image_detail` |

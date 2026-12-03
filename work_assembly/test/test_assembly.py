@@ -17,7 +17,10 @@ def criteria():
 
 
 def test_criteria_matches_recipe(criteria):
-    check_criteria(criteria, Config().recipe)
+    recipe = Config().recipe
+    check_criteria(criteria, recipe)
+    stages = [recipe['start']] + recipe['steps']                       # 조립 상태 모델 1~5단계와 같은 번호
+    assert [st['stage'] for st in stages] == [criteria['steps'][st['id']]['stage'] for st in stages] == [1, 2, 3, 4, 5]
 
 
 @pytest.mark.parametrize('change', [
@@ -64,7 +67,7 @@ def service(criteria, out, tmp_path, data=b'photo', step_id='step1'):
     llm = Llm(out)
     node = NS(criteria=criteria, judge=Judge(llm, criteria, str(tmp_path)), event=lambda *a, **k: None,
               _save=lambda *a: None)
-    req = JudgeAssembly.Request(product='demo_toy', step_id=step_id)
+    req = JudgeAssembly.Request(product='assembly_kit', step_id=step_id)
     req.image.data = data
     return AssemblyNode.on_judge(node, req, JudgeAssembly.Response()), llm
 
@@ -105,7 +108,7 @@ def test_judgement_photo_and_row_are_saved(criteria, tmp_path):
     from work_assembly.assembly_node import AssemblyNode
     from work_interfaces.srv import JudgeAssembly
     node = NS(save_dir=str(tmp_path / 'judge'), event=lambda *a, **k: None)
-    req = JudgeAssembly.Request(job_id='J1', product='demo_toy', step_id='step1')
+    req = JudgeAssembly.Request(job_id='J1', product='assembly_kit', step_id='step1')
     req.image.data = b'photo'
     AssemblyNode._save(node, req, Judgement('FAIL', '덜 끼워짐', 0.8))
     photos = list((tmp_path / 'judge').glob('*_step1_FAIL.jpg'))

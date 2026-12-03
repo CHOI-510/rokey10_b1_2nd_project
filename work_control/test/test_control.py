@@ -6,7 +6,8 @@ import pytest
 
 pytest.importorskip('rclpy')
 from builtin_interfaces.msg import Time  # noqa: E402
-from work_common.config import Config  # noqa: E402
+from work_common.config import Config
+from work_common.recipe import step_ids  # noqa: E402
 from work_common.errors import ErrorCode  # noqa: E402
 from work_common.types import JobKind, Outcome, ToolLocation  # noqa: E402
 from work_control import control_node as cn  # noqa: E402
@@ -535,7 +536,7 @@ def test_photo_goes_from_wrist_camera_to_judge_and_pass_advances(node):
     r = inspect(node, _photo(), _verdict('PASS'))
     photo, judge = node.io.requests
     assert node.io.poses == ['view_assembly'] and photo.view_id == 'robot_view'
-    assert (judge.product, judge.step_id, bytes(judge.image.data)) == ('demo_toy', 'step1', b'jpg')
+    assert (judge.product, judge.step_id, bytes(judge.image.data)) == ('assembly_kit', 'step1', b'jpg')
     assert r.outcome == 'PASS' and s.step_id(node.cfg.recipe) == 'step2' and s.waiting and '2단계' in node.said[-1]
 
 
@@ -545,9 +546,9 @@ def test_whole_assembly_including_start_check(node):
     node.io.responses = [_photo(), _verdict('PASS')]
     node._worker_step()
     assert s.started and s.step_id(node.cfg.recipe) == 'step1'
-    for _ in range(3):
+    for _ in node.cfg.recipe['steps']:
         inspect(node, _photo(), _verdict('PASS'))
-    assert not s.active and [r.item_id for r in node.results] == ['start', 'step1', 'step2', 'step3']
+    assert not s.active and [r.item_id for r in node.results] == step_ids(node.cfg.recipe)
     assert [j.kind for j in node.sched.snapshot()[1]] == [JobKind.TIDY]
 
 

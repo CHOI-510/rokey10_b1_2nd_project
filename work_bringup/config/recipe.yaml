@@ -1,16 +1,24 @@
-# 조립 순서·안내 (예시. 실제 제품으로 바꿀 것)
+# 조립 순서·안내 (조립 키트, 모델 1~5단계 기준: work_assembly assembly_stage_node / assembly_yolo11n.pt)
+# 판단은 GPT-4o (work_assembly assembly_node). 확인 기준 문장과 정답 사진은 work_assembly/config/criteria.yaml 에 같은 id 로 적는다
+# stage: 조립 상태 모델(assembly_stage_node)의 단계 번호 1~5 와의 대응. 지금은 기록용 (관제는 읽지 않음)
 # 지금 조립에는 별도 공구가 필요 없다 (tools: []). 나중에 필요하면 tools 에 넣고 control.yaml assembly.auto_fetch_tools: true
-# 단계가 끝났는지 확인하는 기준과 정답 사진은 work_assembly/config/criteria.yaml 에 같은 id 로 적는다
-product: demo_toy
-start: {id: start, guide: 베이스만 작업대에 놓아 주세요.}     # 조립 시작 전 상태 확인
+product: assembly_kit
+start: {id: start, stage: 1, guide: 밑판만 작업대에 놓아 주세요.}     # 조립 시작 전 상태 확인 (모델 1단계)
 steps:
   - id: step1
-    guide: 빨간 부품을 베이스에 끼워 주세요.
-    tools: []                  # 예: [screwdriver]
+    stage: 2
+    guide: 2단계 부품을 밑판에 끼워 주세요.          # TODO(조립 담당): 실제 부품 이름으로
+    tools: []
   - id: step2
-    guide: 파란 부품을 빨간 부품 위에 올려 주세요.
-    tools: []                  # 예: [wrench]
+    stage: 3
+    guide: 3단계 부품을 끼워 주세요.                 # TODO(조립 담당)
+    tools: []
   - id: step3
-    guide: 노란 부품을 끼워 주세요.
-    tools: []                  # 예: [hammer]
+    stage: 4
+    guide: 4단계 부품을 끼워 주세요.                 # TODO(조립 담당)
+    tools: []
+  - id: step4
+    stage: 5
+    guide: 마지막 부품을 끼워 주세요.                # TODO(조립 담당)
+    tools: []
 # 선택: actor: robot 을 넣으면 FASTEN 작업을 등록한다 (아직 미구현)
