@@ -26,6 +26,8 @@ def _hang_ready(ctx):
 
 def run_tidy(ctx):
     _hang_ready(ctx)
+    if ctx.cfg.control['tidy'].get('vision_order') is True:
+        return _run_vision_order_tidy(ctx)
     rnd = ctx.job.payload.get('round', 0)
     cands = [t for t in ctx.locate('table_scan') if t.class_id in ctx.cfg.tools]
     pending = set(ctx.sched.pending_items(JobKind.STOW))
@@ -47,6 +49,59 @@ def run_tidy(ctx):
     if rnd == 0:
         ctx.announce(f'공구 {len(cands)}개 정리할게요.')
     return Outcome.PASS, f'stow_queued:{len(cands)}'
+
+
+def _run_vision_order_tidy(ctx):
+    """Opt-in: use a local wrist response to choose one existing STOW job.
+
+    STOW remeasures the chosen class before picking. No grasp pose is cached.
+    A failed vision service remains HOLD; do not hide calibration/transport errors.
+    """
+    if (ctx.cfg.load('cameras').get('table_overlap') or {}).get('mode') != 'guard':
+        hold('vision_order_requires_overlap_guard')
+    ctx.require_ready('table_refine', '손목 카메라 준비가 안 됐어요.')
+    rough = [t for t in ctx.locate('table_scan') if t.class_id in ctx.cfg.tools]
+    if not rough:
+        ctx.announce('정리할 공구가 없어요.')
+        return Outcome.PASS, 'tidy_done'
+    if len({t.class_id for t in rough}) != len(rough):
+        hold('vision_order_duplicate_tool_class')
+    # Existing max_rounds remains a per-class attempt limit for this opt-in flow.
+    attempts = dict(ctx.job.payload.get('vision_order_attempts', {}))
+    limit = int(ctx.cfg.control['tidy']['max_rounds'])
+    if limit <= 0:
+        hold('tidy_rounds_exceeded')
+    def reserved():
+        return set(ctx.sched.pending_items(JobKind.FETCH)) | set(ctx.sched.pending_items(JobKind.STOW))
+    allowed = {t.class_id for t in rough if attempts.get(t.class_id, 0) < limit} - reserved()
+    if not allowed:
+        return Outcome.HOLD, 'vision_order_no_unreserved_candidate'
+    for aim in rough:
+        if aim.class_id not in allowed:
+            continue
+        ctx.check_stop()
+        # Empty filter: vision can return a different visible, admissible tool.
+        targets = ctx.locate('table_refine', (), point=aim.point_mm, preserve_order=True)
+        for target in targets:
+            if target.class_id not in allowed or not target.heading_known:
+                continue
+            # locate() already rejects non-finite coordinates/low confidence.
+            if not 0 <= target.yaw_deg < 360 or not ctx.min_conf <= target.confidence <= 1:
+                continue
+            tool = target.class_id
+            with ctx.commit():
+                if tool in reserved():
+                    continue
+                # Queue the existing STOW, then a fresh TIDY scan. The scheduler
+                # already orders equal-priority jobs by creation time; FETCH wins.
+                ctx.sched.submit(Job(JobKind.STOW, tool, 'system'))
+                ctx.world.set_tool(tool, ToolLocation.FLOOR)
+                attempts[tool] = attempts.get(tool, 0) + 1
+                ctx.sched.submit(Job(JobKind.TIDY, f'vision_rescan_{ctx.job.job_id}',
+                                     'system', {'vision_order_attempts': attempts}))
+            ctx.event(f'vision_order: aim={aim.class_id}, queued={tool}')
+            return Outcome.PASS, f'stow_queued:{tool}'
+    return Outcome.HOLD, 'vision_order_no_eligible_target'
 
 
 def run_stow(ctx):

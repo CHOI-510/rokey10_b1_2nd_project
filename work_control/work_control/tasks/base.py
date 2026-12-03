@@ -111,7 +111,7 @@ class TaskContext:
         point = list(h.point_mm)
         return point if h.has_point and all(math.isfinite(v) for v in point) else None
 
-    def locate(self, process, classes=(), point=None):
+    def locate(self, process, classes=(), point=None, *, preserve_order=False):
         """-> GraspTarget[] (confidence 기준 이상만, 높은 순). point: hook_refine·table_refine 에서 측정 자세를 계산할 좌표"""
         view, capture_posx = self.look(process, point)
         req = LocateTools.Request(job_id=self.job.job_id, view_id=view, class_filter=list(classes))
@@ -125,8 +125,9 @@ class TaskContext:
         valid = [t for t in res.targets if _finite(t)]
         if len(valid) != len(res.targets):
             self.event(f'좌표가 잘못된 target {len(res.targets) - len(valid)}개 제외', 'WARN')
-        return sorted([t for t in valid if t.confidence >= self.min_conf],
-                      key=lambda t: -t.confidence)
+        valid = [t for t in valid if t.confidence >= self.min_conf]
+        # Ranked table queries keep the vision response order, not a new score.
+        return valid if preserve_order else sorted(valid, key=lambda t: -t.confidence)
 
     def locate_hang(self, hook, capture_posx):
         """정리 2단계 직전. 공구를 쥔 채 후크 앞 촬영 자세에 있을 때 손목 카메라로 고리·걸쇠를 잰다.
