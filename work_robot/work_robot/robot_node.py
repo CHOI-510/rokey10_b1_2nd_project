@@ -347,7 +347,14 @@ class RobotNode(WorkNode):
         return values
 
     def _pose(self, name):
-        return self._check_point(f'poses.{name}', self.cfg.poses.get(name), 6)
+        """poses.yaml 자세 -> ('posx', TCP 6개, 작업영역 검사) 또는 ('joints', 관절 6개 deg).
+        관절로 적힌 자세: {joints: [...]} (예: home, 어깨 특이점 근처라 좌표로 풀면 엉뚱한 관절해)."""
+        value = self.cfg.poses.get(name)
+        if isinstance(value, dict):
+            if set(value) != {'joints'}:
+                raise MotionError('CHECK', f'poses.{name} 은 TCP 6개 또는 {{joints: [6개]}}: {value}', ErrorCode.INVALID_REQUEST)
+            return 'joints', self._numbers(f'poses.{name}.joints', value['joints'], 6)
+        return 'posx', self._check_point(f'poses.{name}', value, 6)
 
     def _hook(self, hook_id):
         if hook_id not in self.cfg.hooks:
@@ -385,9 +392,12 @@ class RobotNode(WorkNode):
     # ------------------------------------------------------------ actions
     def do_move_to(self, handle):
         def body(goal, res, stage):
-            posx = self._board_view(goal) if goal.pose_name == BOARD_POSE else self._pose(goal.pose_name)
+            kind, target = ('posx', self._board_view(goal)) if goal.pose_name == BOARD_POSE else self._pose(goal.pose_name)
             stage('MOVE', 10, goal.pose_name)
-            self.motion.move_to(posx)
+            if kind == 'joints':
+                self.motion.move_joints(goal.pose_name, target)
+            else:
+                self.motion.move_to(target)
             res.reached_posx = self._numbers('current_posx', self.motion.current_posx(), 6)
         return self._execute(handle, MoveTo, body)
 
