@@ -10,6 +10,10 @@ m0609_rg2_bringup/launch/bringup.launch.py(수업 패키지)와 같은 노드를
      move_group 의 로봇 상태도 빠짐없이 채워진다.
   2. rviz (기본 false)
   3. dsr_controller2 로거는 WARN 이상만 (로봇 노드의 0.1 초 상태 읽기마다 찍히는 INFO 를 숨김)
+  4. robot_description 은 work_bringup/urdf/m0609_rg2_driver.urdf.xacro (팔 + 두산 ros2_control 은 dsr_description2 원본,
+     RG2 · 브라켓은 m0609_rg2_bringup/urdf 매크로). 수업 패키지 판마다 xacro/ 폴더가 있기도 없기도 해서
+     (공용 노트북 판에는 없음) m0609_rg2_bringup/xacro/my_m0609_rg2.urdf.xacro 에 기대지 않는다.
+     RG2 · 카메라 매크로 파일이 없으면 그 부분만 빼고 팔만 띄운다 (두산 제어에는 팔 관절만 필요).
 
 수업 패키지의 bringup_camera.launch.py 는 real 모드에서 OnRobot 드라이버와 realsense2_camera_node 를 띄워
 그리퍼(Modbus)와 손목 카메라(cobot_camera robot_view)를 뺏으므로 쓰지 않는다.
@@ -22,9 +26,9 @@ m0609_rg2_bringup/launch/bringup.launch.py(수업 패키지)와 같은 노드를
 """
 import os
 
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, RegisterEventHandler
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, RegisterEventHandler
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit
 from launch.substitutions import (Command, FindExecutable, LaunchConfiguration, PathJoinSubstitution,
@@ -35,6 +39,31 @@ from launch_ros.substitutions import FindPackageShare
 
 REAL_HOST = '192.168.1.100'
 VIRTUAL_HOST = '127.0.0.1'
+
+
+def share_of(pkg):
+    try:
+        return get_package_share_directory(pkg)
+    except PackageNotFoundError:
+        return None
+
+
+def gripper_model():
+    """(m0609_rg2_bringup share 또는 None, rg2, camera, 안내). 매크로 파일이 실제로 있을 때만 켠다."""
+    share = share_of('m0609_rg2_bringup')
+    if share is None:
+        return None, False, False, 'm0609_rg2_bringup 없음 -> 팔만 (가상 그리퍼 노드 · RViz 설정도 없음)'
+    rg2 = (os.path.isfile(os.path.join(share, 'urdf', 'onrobot_rg2_model_macro.xacro'))
+           and share_of('onrobot_rg_description') is not None)
+    camera = rg2 and (os.path.isfile(os.path.join(share, 'urdf', 'realsense_bracket.urdf.xacro'))
+                      and share_of('realsense2_description') is not None)
+    if camera:
+        note = 'RG2 + 손목 브라켓/카메라'
+    elif rg2:
+        note = 'RG2 (브라켓 파일 또는 realsense2_description 없음 -> 카메라 모델 뺌)'
+    else:
+        note = 'RG2 매크로(m0609_rg2_bringup/urdf, onrobot_rg_description) 없음 -> 팔만'
+    return share, rg2, camera, note
 
 
 def generate_launch_description():
@@ -58,14 +87,15 @@ def generate_launch_description():
     real_and_driver = IfCondition(PythonExpression(
         ["'", mode, "' == 'real' and '", LaunchConfiguration('gripper_driver'), "'.lower() == 'true'"]))
 
-    share = get_package_share_directory('m0609_rg2_bringup')
-    xacro_file = os.path.join(share, 'xacro', 'my_m0609_rg2.urdf.xacro')
-    rviz_config = os.path.join(share, 'rviz', 'default.rviz')
+    share, rg2, camera, note = gripper_model()
+    xacro_file = os.path.join(get_package_share_directory('work_bringup'), 'urdf', 'm0609_rg2_driver.urdf.xacro')
+    rviz_config = os.path.join(share, 'rviz', 'default.rviz') if share else ''
 
     robot_description = ParameterValue(Command([
         FindExecutable(name='xacro'), ' ', xacro_file,
         ' name:=dsr01', ' host:=', host, ' port:=', port, ' mode:=', mode,
         ' model:=m0609', ' update_rate:=100',
+        f' rg2:={str(rg2).lower()}', f' camera:={str(camera).lower()}',
     ]), value_type=str)
 
     # [virtual] 이전 에뮬레이터 컨테이너 정리 → 에뮬레이터 실행 (원본과 같음)
@@ -96,9 +126,11 @@ def generate_launch_description():
     delay_controller = RegisterEventHandler(OnProcessExit(target_action=jsb_spawner, on_exit=[controller_spawner]))
 
     # [virtual] 가상 그리퍼 서비스 (원본과 같음. 로봇 노드는 Modbus 직접이라 쓰지 않음)
+    has_script = share is not None and os.path.isfile(
+        os.path.join(os.path.dirname(os.path.dirname(share)), 'lib', 'm0609_rg2_bringup', 'gripper_virtual_node.py'))
     gripper_virtual = Node(
         package='m0609_rg2_bringup', executable='gripper_virtual_node.py', namespace='dsr01',
-        name='gripper_virtual_node', condition=is_virtual, output='screen')
+        name='gripper_virtual_node', condition=is_virtual, output='screen') if has_script else None
 
     # [real + gripper_driver:=true만] OnRobot 드라이버 + 폭 → 관절 변환 (기본은 끔)
     onrobot_driver = Node(
@@ -110,7 +142,7 @@ def generate_launch_description():
         condition=real_and_driver)
     gripper_joint_state = Node(
         package='m0609_rg2_bringup', executable='gripper_joint_state_publisher.py', namespace='dsr01',
-        name='gripper_joint_state_publisher', condition=real_and_driver, output='screen')
+        name='gripper_joint_state_publisher', condition=real_and_driver, output='screen') if share else None
 
     joint_state_publisher = Node(
         package='joint_state_publisher', executable='joint_state_publisher', namespace='dsr01',
@@ -124,11 +156,13 @@ def generate_launch_description():
         arguments=['0.0', '0.0', '0.0', '0.0', '0.0', '0.0', 'world', 'base_link'])
     rviz = Node(
         package='rviz2', executable='rviz2', namespace='dsr01', name='rviz2', output='log',
-        arguments=['-d', rviz_config], condition=IfCondition(LaunchConfiguration('rviz')))
+        arguments=['-d', rviz_config] if rviz_config else [], condition=IfCondition(LaunchConfiguration('rviz')))
 
-    return LaunchDescription(args + [
+    actions = [
+        LogInfo(msg=f'[work] 두산 bringup: {note}'),
         emulator_cleanup, start_emulator, gripper_virtual,
         control_node, jsb_spawner, delay_controller,
         onrobot_driver, gripper_joint_state,
         joint_state_publisher, robot_state_publisher, static_tf, rviz,
-    ])
+    ]
+    return LaunchDescription(args + [x for x in actions if x is not None])

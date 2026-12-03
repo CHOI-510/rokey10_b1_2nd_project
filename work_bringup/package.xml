@@ -21,6 +21,7 @@
   <!-- 실제 로봇 (bringup:=true, moveit:=true). 없으면 bringup 은 멈추고 알리며, moveit 은 알리고 건너뛴다 -->
   <exec_depend>m0609_rg2_bringup</exec_depend>       <!-- 수업 패키지 (ws_dsr) -->
   <exec_depend>dsr_bringup2</exec_depend>
+  <exec_depend>dsr_description2</exec_depend>   <!-- urdf/m0609_rg2_driver.urdf.xacro 가 원본 m0609 xacro 를 씀 -->
   <exec_depend>dsr_controller2</exec_depend>
   <exec_depend>m0609_gz</exec_depend>               <!-- 계획 모델 (github.com/CHOI-510/m0609-rg2-simulation) -->
   <exec_depend>moveit_ros_move_group</exec_depend>

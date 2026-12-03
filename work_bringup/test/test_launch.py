@@ -154,9 +154,41 @@ def test_bringup_is_our_robot_launch_with_mode_and_host(launch_file, monkeypatch
     assert isinstance(inc, launch_file.IncludeLaunchDescription)
     a = launch_file.read_args({'robot': 'true', 'robot_host': '192.168.1.100'})
     assert launch_file.bringup_actions(launch_file.read_args({'robot': 'true', 'bringup': 'false'})) == []
-    _shares(launch_file, monkeypatch, tmp_path, missing=('m0609_rg2_bringup',))
-    with pytest.raises(RuntimeError, match='bringup:=false'):               # 로봇 없이 조용히 넘어가지 않는다
+    _shares(launch_file, monkeypatch, tmp_path, missing=('m0609_rg2_bringup',))   # 수업 패키지 없어도 두산 드라이버는 뜬다
+    [inc] = launch_file.bringup_actions(a)
+    _shares(launch_file, monkeypatch, tmp_path, missing=('dsr_controller2',))
+    with pytest.raises(RuntimeError, match='bringup:=false'):               # 두산 드라이버 없이 조용히 넘어가지 않는다
         launch_file.bringup_actions(a)
+
+
+def test_driver_description_uses_only_files_that_exist(monkeypatch, tmp_path):
+    """공용 노트북 수업 패키지에는 xacro/ 폴더가 없다: 드라이버 모델은 work_bringup/urdf 것을 쓰고,
+    RG2 · 카메라는 매크로 파일과 그 의존 패키지가 실제로 있을 때만 켠다."""
+    import importlib.util
+    import os
+    path = os.path.join(os.path.dirname(__file__), '..', 'launch', 'robot.launch.py')
+    spec = importlib.util.spec_from_file_location('robot_launch', path)
+    rl = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rl)
+    have = {'m0609_rg2_bringup', 'onrobot_rg_description', 'realsense2_description'}
+
+    def share(pkg):
+        if pkg not in have:
+            raise rl.PackageNotFoundError(pkg)
+        return str(tmp_path / pkg)
+    monkeypatch.setattr(rl, 'get_package_share_directory', share)
+    urdf = tmp_path / 'm0609_rg2_bringup' / 'urdf'
+    urdf.mkdir(parents=True)
+    assert rl.gripper_model()[1:3] == (False, False)                       # 매크로 파일 없음 -> 팔만
+    (urdf / 'onrobot_rg2_model_macro.xacro').write_text('')
+    assert rl.gripper_model()[1:3] == (True, False)
+    (urdf / 'realsense_bracket.urdf.xacro').write_text('')
+    assert rl.gripper_model()[1:3] == (True, True)
+    have.discard('realsense2_description')
+    assert rl.gripper_model()[1:3] == (True, False)
+    have.discard('m0609_rg2_bringup')
+    assert rl.gripper_model()[0] is None and rl.gripper_model()[1:3] == (False, False)
+    assert os.path.isfile(os.path.join(os.path.dirname(path), '..', 'urdf', 'm0609_rg2_driver.urdf.xacro'))
 
 
 def test_missing_moveit_is_reported_and_skipped(launch_file, monkeypatch, tmp_path):

@@ -16,6 +16,7 @@ setup(
         (os.path.join('share', package_name, 'config', 'calib'), glob('config/calib/*.yaml')),
         (os.path.join('share', package_name, 'config', 'moveit'), glob('config/moveit/*')),
         (os.path.join('share', package_name, 'udev'), glob('udev/*')),
+        (os.path.join('share', package_name, 'urdf'), glob('urdf/*.xacro')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
