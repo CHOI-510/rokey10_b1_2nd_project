@@ -183,7 +183,7 @@
 ## 좌표
 - 로봇 base 기준, 길이 mm, 각도 deg. 자세는 두산 posx `[x, y, z, a, b, c]` (ZYZ). 변환은 `work_common/geometry.py` 만 쓴다.
 - `yaw_deg`: 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. `heading_known=false` 면 집을 수는 있지만 걸 수 없다. 지금 비전(`pca_grasp`)은 손잡이 쪽을 못 정하면 그 공구를 결과에서 빼므로 작업대(`table_scan`) 결과는 항상 `true` 다 (뺀 공구는 정리하지 않고 작업대에 남는다. 자주 생기면 그때 예외 처리를 더한다).
-- **TCP +X = 손잡이 → 머리.** 그래서 집은 뒤 고리는 항상 같은 쪽이고, 걸기는 고정 동작이다.
+- **잡을 때 머리가 손목 카메라 반대쪽(TCP −Y)을 향한다** (RG2 손가락은 TCP X 로 벌어지므로 로봇은 TCP +X 를 `yaw_deg` − 90° 로 맞춘다, `robot.yaml table.yaw_offset_deg`). 그래서 집은 뒤 고리는 항상 카메라 쪽이고, 걸기 자세(`hang_view`, TCP +Y = 위)에서 고리가 위로 오는 고정 동작이다.
 - **`point_mm` 의 z:** 손목 카메라는 depth 로 잰 공구 표면, 고정 카메라(top_view)는 작업대 윗면(`table_z_mm`). 잡는 높이는 로봇이 정한다.
 - **posx·`capture_posx`·핸드아이는 모두 로봇에 설정한 같은 TCP 기준이다.** 플랜지 기준 핸드아이는 `T_tcp_cam = inv(T_flange_tcp) @ T_flange_cam` 으로 바꿔서 넣는다.
 - **트레이 안의 공구는 집거나 정리하지 않는다** (트레이 칸 영역, base 좌표라 어떤 카메라에도 적용). 공구 중심이나 잡을 점이 트레이 안이면 뺀다.

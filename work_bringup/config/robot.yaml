@@ -3,14 +3,31 @@
 robot:
   namespace: dsr01
   model: m0609
-  vel: 60
-  acc: 60
+  vel: 60                     # movej 관절 속도 (deg/s). 테스트 velj 60
+  acc: 60                     # movej 관절 가속도 (deg/s^2). 테스트 accj 60
+  vel_slow: [60, 60]          # movel 직선 속도 [mm/s, deg/s]: 판 앞 진입 · 들기 · 빼기 · 놓기 · 후퇴 (DsrMotion 만 읽음). 테스트 실측값
+  acc_slow: [90, 90]          # movel 직선 가속도 [mm/s^2, deg/s^2]. 테스트 실측값
+  # 아래는 DsrMotion(dsr_motion.py)만 읽는다. 출처: core_project pegboard 실물 시험값
+  tcp_name: Pegboard_RG2_v1   # 시작할 때 컨트롤러에 거는 TCP. 핸드-아이·티칭과 같은 TCP 여야 함
+  tcp_z_mm: 208.4             # 플랜지 -> RG2 파지 중심 (닫힌 핑거 끝은 이보다 약 22 mm 앞)
+  tool_weight_name: Tool Weight   # 컨트롤러에 등록된 툴 무게 이름 (DART 툴 설정). 없으면 아래 값으로 등록
+  tool_weight_kg: 1.53            # RG2 + 손목 브라켓 · RealSense. 1차 프로젝트 펜던트 툴 설정 (2026-11-12 확인, 같은 장착)
+  tool_cog_mm: [13.52, 79.74, 0.12]   # 무게중심 Cx, Cy, Cz (플랜지 기준)
+  tool_inertia: [0, 0, 0, 0, 0, 0]
+  # TCP · 툴은 goal 마다 움직이기 전에 확인하고 다르면 다시 건다 (DsrMotion.ensure_tool). 펜던트에서 바꿔도 다음 동작에서 되돌아온다
+  vel_fast: [100, 60]         # 빈 공간 평행이동
+  acc_fast: [200, 120]
+  singularity: var_vel        # 직선 이동이 특이점 근처를 지날 때 속도를 줄임 (avoid | task_stop | var_vel). 가상에서 판 방향 movel 이 J6 속도 초과로 보호 정지했음
 gripper:
   model: OnRobot RG2
   host: 192.168.1.1           # 툴체인저 Modbus TCP (cobot2 onrobot.py 와 같음)
   port: 502
   max_width_mm: 110
   grip_ok_tolerance_mm: 6     # 닫힌 폭이 grip.<공구>.width_mm +-이 값이면 파지 성공
+  # DsrMotion 만 읽음. RG2 폭 읽기는 원시값 = 패드 간격 + 약 10.3 mm (2026-11-30 실측: 빈손으로 끝까지 닫혀도 11.2, grip 비트도 켜짐)
+  width_offset_mm: 10.3       # grip_width() = 원시값 - 이 값 (패드 간격) -> width_mm 과 비교
+  empty_raw_mm: 11.2          # 빈손으로 끝까지 닫혔을 때 원시값
+  empty_margin_mm: 3.0        # 원시값 <= 11.2 + 3 이면 빈손 -> 열고 잡기 전 자리로 빠진 뒤 GRASP 실패
 control_timeout_s: 1.0        # 동작 중 관제 신호(0.1초마다)가 이만큼 끊기면 스스로 정지
 # 목표점·자세 허용 범위 (base, mm). 없으면 움직이지 않음. 경로는 검사하지 않음
 # 셀 실측: 판 앞면 x 818, 테이블 y +-321, 작업자 구역 y < -321
@@ -29,13 +46,73 @@ grip:
 #   1) MoveTo('board'): 그 후크 위치(board.yaml)의 y, z, x = view_x_mm, 방향 abc_deg -> 비전이 손목 depth 로 잡을 점을 잰다
 #   2) PickPlace: 그 점 앞 approach_mm 에서 들어가 잡고 lift_mm 들어 올려 뺀다 (1 의 측정 위치와는 별개)
 board:
-  view_x_mm: 450              # 손목 카메라 depth 측정 위치 (base x). depth 가 가장 잘 재지는 거리 (비전 담당 확인)
-  abc_deg: [0.0, 90.0, 0.0]   # 그리퍼(손목 카메라)가 판(+x)을 향하는 방향 (ZYZ). 가정값: 저속으로 확인
-  approach_mm: 100            # 잡을 점 앞 이만큼(-x)에서 들어간다
+  view_x_mm: 450              # 손목 카메라 depth 측정 위치 (base x). depth 가 가장 잘 재지는 거리 (비전 담당 확인). 공구에서 약 300 mm
+  abc_deg: [0.0, 90.0, 90.0]  # 그리퍼(손목 카메라)가 판(+x)을 향하는 방향 (ZYZ). 우리 티칭값 [0, 90, 87.6~89.5] 기준 (카메라가 그리퍼 위)
+  approach_mm: 100            # 잡을 점 앞 이만큼(-x)에서 직선으로 들어간다 (core_project 실물 시험값)
   lift_mm: 30                 # 잡은 뒤 들어 올려 걸쇠에서 빼는 높이
+  # 아래는 DsrMotion 만 읽음 (core_project 실물 시험값)
+  front_x_mm: 818             # 타공판 앞면 x (base, mm). 셀 실측 (예전 cameras.yaml side_view.board_x_mm)
+  retract_mm: 150             # 들어 올린 뒤 앞(툴 -z)으로 빠지는 거리
+  grasp_depth_mm: -4.0        # 잡는 TCP x = 비전이 잰 손잡이 앞면 x + 이 값 (드라이버 실측 4.07 mm, 공구마다 확인)
+  finger_tip_ahead_mm: 22     # 닫힌 핑거 끝이 TCP 보다 앞선 거리
+  tip_board_clear_mm: 1.5     # 핑거 끝이 판 앞면(front_x_mm)보다 이만큼 앞이어야 함
+  max_standoff_mm: 120        # 잡을 점이 판 앞면에서 이보다 멀면 depth 측정 오류로 보고 움직이기 전에 거절 (손잡이는 보통 판 앞 약 53 mm)
+  lift_force_abort_n: 35      # 들어 올릴 때 외력 변화가 이보다 크면 걸린 것으로 보고 정지
 # 걸기 촬영 자세 (TABLE -> HANG_VIEW): 공구를 쥔 채 후크 앞에 서서 손목 카메라로 고리·걸쇠를 보는 자리
 #   위치 = 후크 위치(board.yaml) + offset_mm, 방향 = abc_deg (ZYZ). 후크 4곳 모두 이 한 세트로 계산한다
 #   처음 값은 가정: 판에서 250 mm 앞, 같은 높이, 그리퍼가 판(+x)을 향함. 저속으로 확인하고 고리·걸쇠가 한 화면에 들어오게 조정
 hang_view:
-  offset_mm: [-250.0, 0.0, 0.0]   # 가정값. 손목 depth 가 잘 재지는 거리(view_x_mm 450 근처)에 맞추는 것을 권장
-  abc_deg: [0.0, 90.0, 0.0]
+  offset_mm: [-150.0, 0.0, 0.0]   # 가정값. 손목 depth 가 잘 재지는 거리(view_x_mm 450 근처)에 맞추는 것을 권장
+  abc_deg: [0.0, 90.0, 90.0]   # board.abc_deg 와 같게 (카메라가 그리퍼 위). 저속 확인
+# 매트에 놓기 (DsrMotion 만 읽음, core_project 실물 시험값). 놓기 자세는 poses.yaml tray
+place:
+  clear_mm: 100               # 놓기 자세 위 이 높이에서 그리퍼를 아래로 돌린 뒤 수직으로 내려간다
+  slow_mm: 5                  # 놓기 자세 이만큼 위부터 slow_vel 로
+  slow_vel: [5, 10]
+  slow_acc: [20, 20]
+  contact: true               # 접촉 감지: 놓기 자세 아래 probe_mm 까지 내려가며 외력 변화 > contact_n 이면 멈춤
+  probe_mm: 20
+  contact_n: 6.0
+  settle_s: 0.3               # 접촉 뒤 안정화
+  release_delay_s: 0.2
+# 작업대에서 집기 (DsrMotion 만 읽음, 가정값 - 실물 미검증)
+table:
+  approach_mm: 100            # 잡는 자세 위 이만큼에서 내려간다
+  grasp_dz_mm: 25             # 잡는 TCP z = 작업대 윗면(cameras.yaml top_view.table_z_mm, 없으면 point z) + 이 값 (핑거 끝 약 3 mm 위)
+  lift_mm: 100
+  yaw_offset_deg: -90         # 툴 +X = yaw_deg + 이 값 -> 손잡이→머리 = 툴 -Y (카메라 반대쪽). 손가락이 툴 X 로 벌어지는 우리 RG2 기준
+# MoveIt (DsrMotion 만 읽음). 큰 이동은 move_group 으로 충돌 없는 경로를 계획하고 DSR movej/movesj 로 실행한다
+#   move_group 은 /dsr01 에 뜬다: system.launch.py robot:=true 면 같이 (moveit:=auto), 따로는 ros2 launch work_bringup moveit.launch.py
+#   계획 모델 = m0609_gz (rg2 · 손목 카메라), 관절 한계 = config/moveit/joint_limits.yaml (dsr_motion.py JOINT_LIMIT_DEG 와 같게)
+moveit:
+  enabled: true
+  required: true              # true: move_group 이 없으면 큰 이동을 하지 않고 실패 (false: 예전처럼 충돌 검사 없는 movej)
+  vel_scale: 0.2              # 계획 요청에만 들어감. 실물 속도에는 영향 없음 (실물은 경유 관절값만 받고 robot.vel/acc 로 감)
+  acc_scale: 0.2              # 실물을 느리게 하려면 robot.vel/acc 를 바꾼다
+  planning_time: 5.0
+  attempts: 3
+  ik_candidates: 3            # 관절해를 덜 도는 것부터 몇 개까지 계획해 볼지 (전부 PTP 먼저, 다 막히면 OMPL)
+  ompl_execute: false         # OMPL 우회 경로를 실물로 보낼지. 경유점을 솎아 movesj(스플라인)로 보내 검사한 경로와
+                              # 달라질 수 있어 꺼 둠 -> PTP 가 다 막히면 움직이지 않고 실패. 보낼 경로 재검사를 만든 뒤 켠다
+  held_tool_box_mm: [40, 250, 40]   # 쥔 공구 상자 (tool0 기준 x · y · z 크기, y = 공구 길이) - 가정값
+  held_tool_offset_mm: [0, 0, 0]    # 상자 중심 = tool0 (tcp_z_mm + x, y, z). tool0 +x = 플랜지 정면, z = 손가락 벌림
+  scene:                      # 충돌 장면 상자 (base, mm). 셀 실측 (core_project pegboard.yaml)
+    desk_z_mm: 7.2
+    desk_x_mm: [-400, 818]
+    desk_half_width_mm: 321
+    board_thick_mm: 20
+    board_half_width_mm: 277.5
+    board_center_y_mm: -8.5
+    board_height_mm: 555
+    mat_size_mm: [515, 515]   # 매트 중심 = poses.yaml tray 의 x, y
+    mat_thick_mm: 20
+    operator_zone_y_mm: -321  # 이보다 -y 는 작업자 구역 (계획이 피해 감)
+    operator_zone_depth_mm: 1000
+    operator_zone_height_mm: 2000
+# 후크에 걸기 (DsrMotion 만 읽음, 가정값 - 실물 미검증). d = pin - ring 만큼 옮겨 건다
+hang:
+  entry_mm: 60                # 걸쇠 앞 이만큼·lift_mm 위에서 시작해 +x 로 들어간다
+  insert_mm: 20               # 걸쇠 끝(pin_mm, 손목 depth 로 잰 앞쪽)보다 이만큼 더 들어가서 놓는다 (끝에 걸쳐 빠지지 않게)
+  lift_mm: 30
+  drop_mm: 5                  # 걸쇠 높이보다 이만큼 더 내려 고리를 건다
+  retract_mm: 120             # 놓은 뒤 -x 로 빠지는 거리

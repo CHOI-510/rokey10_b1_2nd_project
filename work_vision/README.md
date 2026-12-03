@@ -14,9 +14,10 @@
 ## 내가 교체하는 파일 두 개
 `vision_node.py`(통신·프레임·좌표 변환·트레이 제외), `geometry.py`, `board.py`, `cameras.py`, `data.py` 는 그대로 두고, 아래 두 파일만 바꾼다.
 새 파일(예: `detector_yolo.py`, `pca_loop.py`)을 만들고 `vision_node.py` 의 표시된 import 두 줄을 바꾼다.
+**지금:** 축은 `pca_grasp.py` 로 바뀌었고, 검출은 `detector_template.py`(Ultralytics YOLO, `tool_model:=`·`hang_model:=` 경로만 주면 됨)를 그대로 쓴다.
 ```python
-from .detector_template import Detector      # <- 팀원 코드로 교체할 곳
-from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
+from .detector_template import Detector      # <- 팀원 코드로 교체할 곳 (지금 그대로 사용)
+from .pca_grasp import analyze               # <- 팀원 코드로 교체할 곳 (pca_template -> pca_grasp)
 ```
 
 ### 1. 검출: `Detector(model_path, conf)` → `.ready`, `.run(bgr) -> [Detection]`
@@ -46,15 +47,33 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 ### 3. 걸기 모델: `hang_model` (`ring`, `pin`)
 - 손목 카메라 전용 모델. 공구 끝단의 고리(`ring`)와 타공판 걸쇠(`pin`)만 학습한다. 노드 파라미터 `hang_model:=<.pt>`.
 - 검출기는 공구 모델과 같은 `Detector` 를 쓴다. 다른 검출기를 쓰려면 `vision_node.py` 의 `self.hang_det` 한 줄을 바꾼다.
-- 노드(`locate_hang`)가 고르는 규칙: `ring` 은 신뢰도 최고, `pin` 은 화면 가운데에 가장 가까운 것 (촬영 자세가 그 후크를 가운데에 둔다.
-  관제가 고른 걸쇠가 `board.yaml` 후크 위치와 `tidy.pin_match_mm` 안인지 다시 확인한다). 둘 다 **같은 프레임**에서 마스크 중심 → depth → base.
-  `ignore_roi` 는 쓰지 않는다 (공구를 쥔 화면). 하나라도 안 보이면 `HANG_NOT_SEEN`.
+- 계산은 **Hang V4** (`hang_service.py` → `hang_analyzer.py`, 같은 RGB-D 프레임 한 장):
+  - `ring`: 고리 마스크의 열린 중심 픽셀 → 카메라 광선을 **쥔 공구의 고리 평면**(`cameras.yaml hang.ring_plane_tcp`, TCP 기준 고정)과 교차 → base.
+    고리는 얇아 depth 가 불안정하므로 depth 를 쓰지 않는다.
+  - `pin`: 걸쇠 마스크의 끝 픽셀 → 걸쇠 주변 depth 로 **타공판 면을 그때 잰다**(`hang_board_depth.py`, 고정 ROI · 고정 거리 없음)
+    → 판 면에서 `pin.protrusion_mm` 만큼 앞의 평면과 광선 교차 → base.
+  - 걸쇠는 요청한 후크 위치(`board.yaml`)와 `control.yaml tidy.pin_match_mm` 안이어야 한다 (아니면 `HANG_NOT_SEEN`).
+  - `ignore_roi` 는 쓰지 않는다 (공구를 쥔 화면). 하나라도 안 보이면 `HANG_NOT_SEEN`, 판 depth 가 모자라면 `NO_DEPTH`.
+- **보정이 확인되기 전에는 계산하지 않는다:** `cameras.yaml hang.validated` 와 `rectified_rgb` 가 둘 다 `true` 가 아니면 `NO_CALIBRATION`,
+  시작 점검 `hang_check` 도 '준비 안 됨' → 정리(TIDY · STOW)는 공구를 집기 전에 멈춘다. 지금 둘 다 `false`.
+- `cameras.yaml hang:` 값 (코드 기본값은 `hang_settings.py`, yaml 이 우선):
+
+  | 키 | 뜻 | 지금 |
+  |---|---|---|
+  | `validated` | 아래 값을 실물로 확인했는지 | `false` |
+  | `rectified_rgb` | 손목 컬러 영상이 왜곡 보정됐고 `camera_info` K 와 맞는지 | `false` |
+  | `image_size_wh` | 보정 때 해상도. 실제 영상과 다르면 실패 | `[640, 480]` |
+  | `ring_plane_tcp.point_mm` · `normal` | 쥔 공구의 고리 평면 (TCP 기준, mm). 공구 3개가 같은 평면인지도 확인 | 임시 `[0,0,0]` · `[1,0,0]` |
+  | `pin.protrusion_mm` | 판 면에서 걸쇠 끝까지 | 임시 `100` |
+  | `min_confidence`, `ring`, `pin`, `board` | 검출 · 마스크 · 판 면 측정 문턱 | 코드 기본값 |
+- **확정하는 법:** 걸기 촬영 자세에서 H01~H04 마다 `LocateHang` 을 여러 번 불러 `pin_mm` 이 `board.yaml` 위치와 `pin_match_mm` 안인지,
+  `ring_mm` 이 반복해서 비슷한지 표로 남긴 뒤 `validated`·`rectified_rgb` 를 `true` 로. **테스트를 통과시키려고 true 로 바꾸지 않는다** (테스트는 가상 보정값을 직접 넣는다).
 
 ## 좌표 약속 (로봇 담당과 같이 지킨다)
 - **base 기준, mm, deg.** `GraspTarget.point_mm` = 잡을 점. **z:** 손목 카메라는 depth 로 잰 공구 표면, top_view 는 작업대 윗면.
 - `HookState.point_mm` 은 그 후크의 `board.yaml` 고정 위치다 (화면에서 재지 않음). 공구는 판 앞에 떠서 매달려 있으므로,
   꺼낼 때는 로봇이 그 후크 앞 depth 측정 위치(`MoveTo('board')`, x = `view_x_mm`)로 간 뒤 **비전이 손목 depth 로 잡을 점을 다시 잰다** (`LocateTools`, 과정 `hook_refine`).
-- `yaw_deg` = 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. 로봇은 **TCP +X 를 이 방향에 맞춰** 잡는다. 그래서 걸 때 고리가 항상 같은 쪽에 온다.
+- `yaw_deg` = 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. 로봇은 **머리가 손목 카메라 반대쪽(TCP −Y)을 향하게** 돌려 잡는다 (비전은 이 값만 정확히 주면 되고, 그리퍼 축 변환은 로봇이 한다). 그래서 걸 때 고리가 항상 같은 쪽(위)에 온다.
 - `cameras.yaml tools.<공구>.grasp_offset_mm` 은 **null 유지** (PCA 방식은 이 값이 있으면 그 공구 좌표를 내지 않는다). 아래는 예전 방식 설명.
   비워 두면 마스크 길이의 25% 지점을 잡는다. 걸기는 손목 카메라의 `ring_mm`·`pin_mm` 으로 보정하므로 없어도 되지만, 같은 곳을 잡을수록 보정량이 작아진다. 값은 로봇 담당과 맞춘다.
 - 고정 카메라(`top_view`): 호모그래피(픽셀 → 작업대 XY) + `table_z_mm` (z = 작업대 윗면. 공구 높이는 모르므로 잡는 높이는 로봇이 정한다).
@@ -72,6 +91,7 @@ from .pca_template import analyze            # <- 팀원 코드로 교체할 곳
 | `board.yaml` | `hooks.H01~H04` | 후크 4곳 고정 위치 `[x, y, z]` (base, mm). 실측 |
 | `cameras.yaml` | `tray_half_mm` | 트레이 칸 영역 = `poses.yaml` 놓는 자세 x, y ± 이 값. **null 이면 공구를 찾지 않는다** |
 | `cameras.yaml` | `tools.<공구>.grasp_offset_mm`, `handle_end` | 비전만 쓰는 공구 값 |
+| `cameras.yaml` | `hang:` | 걸기(Hang V4) 보정. 위 [3. 걸기](#3-걸기-모델-hang_model-ring-pin) 표 |
 
 캘리브레이션 파일을 추가하면 다시 빌드한다. 실제 IP 가 들어간 설정은 커밋하지 않는다.
 
@@ -115,6 +135,9 @@ PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/
 - **트레이 안의 공구는 잡을 대상이 아니다** (작업자가 쓰는 중). 노드가 빼 준다.
 - 같은 종류 공구는 하나라고 가정한다. 여러 개면 관제가 confidence 높은 것만 쓴다.
 - 실패는 이유와 함께: `NO_FRAME`, `NO_DEPTH`, `NO_CALIBRATION`, `VIEW_NOT_SUPPORTED` (노드가 코드를 붙인다).
+- 로그: 실패는 노드가 남긴다(`_fail`). **성공도 한 줄 남긴다** — 무엇을 몇 개 찾았는지, 신뢰도, 좌표, 처리 시간.
+  `self.event(f'locate top_view: hammer 0.91 (512.3, -40.1, 52.7) yaw 87 / 0.42s', 'INFO', 'VISION', req.job_id)` 처럼 `job_id` 를 붙이면
+  관제의 `[CALL]` 줄과 같은 job 으로 묶여 보인다. 관제는 요청 · 결과 · 걸린 시간만 찍으므로 파트 안 사정은 여기서만 보인다.
 
 ## PR 전에 확인할 것
 - [ ] 모델 클래스 이름을 소문자로 바꾸면 `tools.yaml` 키와 같다 (`Cutter`·`Wrench`·`Screwdriver`·`Hammer`, 걸기 모델은 `pin`·`ring`)

@@ -7,7 +7,7 @@ Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목
 
 **팀원은 이 순서로 읽는다:** README → [CONTRIBUTING.md](CONTRIBUTING.md)(브랜치·PR 규칙) → [docs/MERGE.md](docs/MERGE.md)(파트별로 볼 파일과 코드 넣는 법) → [docs/INTERFACES.md](docs/INTERFACES.md)(구조·메시지·좌표)
 
-**파트 담당은 내 패키지 README 부터:** [비전](work_vision/README.md) · [로봇](work_robot/README.md) · [조립 판단](work_assembly/README.md) · [작업자 웹 화면](work_ui/README.md)
+**파트 담당은 내 패키지 README 부터:** [관제](work_control/README.md) · [비전](work_vision/README.md) · [로봇](work_robot/README.md) · [조립 판단](work_assembly/README.md) · [작업자 웹 화면](work_ui/README.md) · [설정값](work_bringup/config/README.md)
 
 | 패키지 | 역할 |
 |---|---|
@@ -21,13 +21,24 @@ Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목
 | `work_ui` | 작업자 웹 화면 (**ROS 패키지 아님**, `COLCON_IGNORE`). rosbridge 로 관제에 붙는다. [work_ui/README.md](work_ui/README.md) |
 | `work_fake` | 장비·API 없이 시험하는 가상 비전 + 로봇 + 조립 판단 |
 
-`*_template.py` 는 팀원 코드로 교체할 파일이고, 나머지는 통신·안전 검사라 그대로 쓴다.
+`*_template.py` 는 팀원 코드로 교체할 파일이고, 나머지는 통신·안전 검사라 그대로 쓴다. 이미 교체한 파트와 template 그대로 쓰는 파트는 아래 표.
 
-**지금 상태**
+**지금 상태** (2026-12-03)
 - fake 모드에서 공구 건네기 → 정리(후크에 다시 걸기) → 3단계 조립 → 자동 정리까지 끝까지 돈다. 건네기 → 걸기는 관제 + fake 통합 테스트(`work_fake/test/test_flow.py`)로 매번 확인한다.
-- 설정: 후크 4곳 위치(`board.yaml`, 실측), side_view 후크 영역, top_view 보정(임시)·작업대 높이, 트레이 범위가 들어 있다. ROI·top_view 보정은 **현장 확인 대기**.
-- 남은 것: 로봇 `DsrMotion`(M0609·RG2 동작, 안전 상태 읽기), `poses.yaml` `home`·`view_assembly` 티칭, 웹 화면을 관제에 연결.
 - **실제 로봇·카메라·GPT-4o·마이크를 붙인 통합 시험은 아직 하지 않았다.**
+
+| 파트 | 지금 쓰는 코드 | 상태 | 남은 것 |
+|---|---|---|---|
+| 관제 | `work_control` | 완료 | 실물 통합 시험 |
+| 로봇 | `dsr_motion.py`(DsrMotion) + `moveit_planner.py` | 구현 완료. 큰 이동은 MoveIt 계획(PTP) + DSR 실행, goal 마다 TCP·툴 무게 확인. 에뮬레이터에서 계획·이동 확인 | 실물 저속 검증, `poses.yaml view_assembly` 티칭(지금 `null` → 조립품 촬영 이동 불가), `home` 이 카메라 시야 밖인지 확인 |
+| 비전 | 검출 `detector_template.py`(YOLO, 모델 경로만 주면 됨), 축 `pca_grasp.py`, 걸기 `hang_*.py`(Hang V4) | 건네기 · 후크 확인 구현. 걸기는 구현됐지만 **보정 미검증**(`cameras.yaml hang.validated: false` → 정리는 집기 전에 멈춤) | 걸기 실측, `test_vision.py` 걸기 테스트 3개 수정, ROI · top_view 보정 현장 확인 |
+| 조립 판단 | `judge_template.py`(GPT-4o, 정답 사진 비교) | 기본 구현으로 동작 | 실제 제품 `recipe.yaml` · `criteria.yaml` · 정답 사진 |
+| 음성 | 문장 해석 `parser.py`(키워드 + LLM) | 해석 구현. **마이크(`mic_template`) · TTS(`tts_template`)는 미구현** → 문장은 `cli say`·키보드로 | wakeword · STT · TTS |
+| DB | `storage_template.py` (JSONL) | 동작 | MongoDB 로 바꾸기 |
+| 웹 화면 | `work_ui` | 화면만 | 관제 연결(STOP 포함) |
+
+설정: 후크 4곳 위치(`board.yaml`, 실측), side_view 후크 영역, top_view 보정(임시)·작업대 높이, 트레이 범위가 들어 있다. 파트별 설정 상태는 [config/README](work_bringup/config/README.md).
+로그: 관제가 파트에 보낸 요청과 결과가 `[CALL]` 로 한 줄씩 나온다 ([관제 README](work_control/README.md#로그-읽기)).
 
 ## 빌드
 ```bash
@@ -45,6 +56,7 @@ ros2 launch work_bringup system.launch.py mode:=real camera_mode:=real \
   tool_model:=/path/tool_best.pt hang_model:=/path/hang_best.pt             # 전부 실제, 카메라가 이 PC 에 연결됨
 ros2 launch work_bringup system.launch.py --show-args                       # 인자 전체 보기
 ```
+실제 로봇에는 수업 작업공간(`ws_dsr`: `m0609_rg2_bringup`, `doosan-robot2`, `onrobot-ros2`)과 MoveIt(`ros-jazzy-moveit`), `ros-jazzy-realsense2-description`, 그리고 계획 모델 패키지 `m0609_gz` 가 필요하다. `m0609_gz` 는 작업공간 `src/` 에 clone 해서 같이 빌드한다 (빌드에는 ament_cmake 만 필요, Gazebo 는 시뮬레이션을 돌릴 때만): `git clone https://github.com/CHOI-510/m0609-rg2-simulation.git` 후 `colcon build` (저장소 안 `src/m0609_gz` 가 패키지). **수업 bringup(`m0609_rg2_bringup bringup*.launch.py`)은 따로 켜지 않는다**: real 모드에서 OnRobot 드라이버(그리퍼 접속을 뺏음)와 RealSense 노드(손목 카메라를 뺏음)를 같이 띄운다. 떠 있으면 launch 가 경고한다 (`pkill -f OnRobotRGControllerServer`).
 | 인자 | 값 (기본값) | 뜻 |
 |---|---|---|
 | `mode` | **`fake`** / `real` | 실제로 켜지 않은 파트를 fake 로 대신할지 |
@@ -53,6 +65,9 @@ ros2 launch work_bringup system.launch.py --show-args                       # �
 | `camera_mode` | `real` / `udp` / **`topic`** | 아래 표 |
 | `topic_format` | **`raw`** / `compressed` | `topic` 에서 받을 형식 |
 | `udp_port` | **`5000`** | `udp` 시작 포트 (top, side, robot 순서로 +0, +1, +2) |
+| `bringup` | `true` / `false` (안 쓰면 실제 로봇일 때만) | 두산 드라이버 (`robot.launch.py` = 1차 box_bringup 이식). **OnRobot 드라이버는 띄우지 않는다** (Compute Box 동시 접속 1개, 로봇 노드가 Modbus 로 직접 씀). 로봇을 따로 켰으면 `false` |
+| `robot_mode` · `robot_host` | **`real`** / `virtual` · **`default`** | bringup 대상 (실물 / 두산 에뮬레이터) · IP (default: real 192.168.1.100, virtual 127.0.0.1) |
+| `moveit` | `true` / `false` (안 쓰면 실제 로봇일 때만) | 로봇 큰 이동 경로를 계획하는 `move_group` (`moveit.launch.py`, 계획 전용, `/dsr01`). 모델은 `m0609_gz` 패키지 (M0609 + RG2 + 손목 브라켓·D435, 아래 참고). 패키지가 없으면 알리고 건너뜀 → 로봇 시작 점검에서 막힘 |
 | `rosbridge` · `rosbridge_port` | **`true`** · **`9090`** | 작업자 웹 화면용 WebSocket. `rosbridge_server` 가 없으면 알리고 건너뜀 (`sudo apt install ros-jazzy-rosbridge-suite`) |
 | `tool_model` · `hang_model` | **`none`** | 공구 모델(작업대·타공판, 클래스는 소문자로 `tools.yaml` 키와 맞춤) · 걸기 모델(손목, `ring`·`pin`) `.pt` 경로. 커밋하지 않는다 |
 | 그 밖 | | `voice_input:=mic`, `use_llm`, `gui`, `db`, `scenario`, `camera_config`, `config_dir` |
@@ -63,7 +78,9 @@ ros2 launch work_bringup system.launch.py --show-args                       # �
 ```bash
 ros2 launch work_bringup system.launch.py vision:=true camera_mode:=udp tool_model:=/path/tool_best.pt   # 실제 비전 (UDP 영상)
 ros2 launch work_bringup system.launch.py vision:=true assembly:=true camera_mode:=topic            # 실제 사진 + GPT-4o (API 비용)
-ros2 launch work_bringup system.launch.py robot:=true                                               # 실제 로봇
+ros2 launch work_bringup system.launch.py robot:=true                                               # 실제 로봇 (두산 드라이버 + move_group 까지 이것 하나로)
+ros2 launch work_bringup system.launch.py robot:=true robot_mode:=virtual                           # 두산 에뮬레이터 + 실제 로봇 노드
+ros2 launch work_bringup moveit.launch.py rviz:=true                                                # 계획 모델 확인 (관절 상태는 bringup 이 줌)
 ros2 launch work_bringup system.launch.py mode:=real robot:=false camera_mode:=topic                # 로봇 노드는 다른 PC 에서
 ```
 - fake 비전의 사진은 회색 그림이다. GPT-4o 판단은 실제 비전과 같이 시험한다.

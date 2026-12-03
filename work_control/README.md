@@ -1,0 +1,96 @@
+# work_control — 관제
+
+**모든 공정은 관제를 거친다.** 무엇을 언제 할지는 관제가 정하고, 파트(비전·로봇·조립 판단·음성)는 관제가 부를 때만 일한다.
+파트끼리는 직접 부르지 않는다. 메시지와 규칙 전체는 [docs/INTERFACES.md](../docs/INTERFACES.md) 에 있다.
+
+## 한 장 구조
+```
+명령 입구 (JobCommand)          음성 문장 · CLI · 관제 모니터 · 작업자 웹
+   │  TEXT 면 ParseCommand(음성 노드)로 해석 -> 실행 또는 되묻기(YES/NO)
+   ▼
+큐 (scheduler.py)               FETCH > INSPECT > TIDY/STOW. Action 하나는 끊지 않고, 작업 사이에만 끼워넣음
+   ▼
+작업 스레드 (tasks/*.py)        순서만 쓴다. 비전·로봇·판단 호출은 TaskContext(tasks/base.py) 한 줄씩
+   │  fetch.py   공구 꺼내 건네기          tidy.py  정리 (집기 -> 걸기 촬영 -> LocateHang -> 걸기)
+   │  assembly.py 조립 단계 진행 (단계를 넘기는 결정은 여기서만)
+   ▼
+호출 (clients.py)               서비스 · Action 을 동기처럼. STOP 뒤 새 goal 0, 끝난 게 확인될 때까지 goal 추적, 요청·결과 로그
+   ▼
+비전 /work/vision/*   로봇 /work/robot/move_to · pick_place   조립 판단 /work/assembly/judge
+```
+옆에서 같이 도는 것:
+- **시작 점검** (`preflight.py`): 켜질 때 · `cli check` · 점검 실패 뒤 `cli resume`. 로봇을 움직이지 않고 유료 API 도 안 부른다.
+- **로봇 상태 감시** (`robot_monitor.py`): `/work/robot/state` 의 측정 시각을 보고 "지금 새 동작을 보내도 되는지" 판단. 모르면 안 된다고 본다.
+  펜던트 비상정지(`safety`)를 보면 바로 STOPPED.
+- **생존 신호** (`/work/control/heartbeat`): 끊기거나 관제 ID 가 바뀌면 로봇 노드가 스스로 멈춘다.
+- **세계 상태** (`world.py`): 공구가 마지막으로 어디 있었는지, 어느 후크가 찼는지. 진실은 비전 관측이고 이건 "어디부터 찾을지" 힌트.
+- **설정 검사** (`startup.py`): 잘못된 카메라 · 자세 · 단계 설정을 켤 때 바로 알린다.
+
+## 상태
+| `state` | 뜻 |
+|---|---|
+| `CHECKING` | 시작 점검 중 |
+| `READY` | 명령을 받아 실행할 수 있음 |
+| `BUSY` | 작업 실행 중 |
+| `WAIT_WORKER` | 작업자 응답 대기 (되묻기 · 조립 중) |
+| `STOPPED` | 멈춤. `hold_reason` 에 이유. 고친 뒤 `cli resume` |
+
+`session` 은 `IDLE` / `ASSEMBLY`. 재개(RESUME)는 보낸 Action 이 모두 끝났고 로봇이 정지 + 빈 그리퍼로 확인된 뒤에만 된다.
+중단된 작업은 다시 하지 않고 남은 큐만 실행한다.
+
+## 파일
+| 파일 | 하는 일 |
+|---|---|
+| `control_node.py` | 노드. 명령 입구, 큐, 작업 스레드, STOP · RESUME, 상태 발행(`/work/control_status` 2Hz), 결과(`/work/task_result`), 안내(`/work/announce`) |
+| `scheduler.py` | 작업 큐 (ROS 없음, 단위 테스트). 같은 (작업, 공구) 중복 금지, FETCH(x) 가 오면 대기 중 STOW(x) 삭제 |
+| `tasks/base.py` | `TaskContext`: `inspect_board` · `locate` · `locate_hang` · `capture` · `move_to` · `pick_place` · `judge` 등 한 줄 호출. `TaskEnd(pause=True)` 면 큐를 멈추고 사람 확인 |
+| `tasks/fetch.py` · `tidy.py` · `assembly.py` | 작업 순서 (각 파일 맨 위 설명) |
+| `clients.py` | 서비스 · Action 호출, goal 추적, 호출 로그 |
+| `preflight.py` | 시작 점검 항목 (맨 위 표) |
+| `robot_monitor.py` | 로봇 상태로 동작 가능 여부 |
+| `world.py` · `startup.py` | 세계 상태 · 설정 검사 |
+| `cli.py` | `ros2 run work_control cli ...` |
+| `admin_gui.py` | 관제 모니터 (카메라 3대 미리보기, 상태 · 큐 · 로그, 명령 버튼, `CONFIRM_STEP`). launch `gui:=true` |
+
+## 명령
+```bash
+ros2 run work_control cli status                 # 상태 + 마지막 점검 결과 (점검을 새로 하지 않음)
+ros2 run work_control cli check                  # 시작 점검 다시 (로봇은 안 움직임) -> 끝나면 status 로 확인
+ros2 run work_control cli resume                 # 멈춘 이유를 고친 뒤
+ros2 run work_control cli request 드라이버       # 공구 건네기
+ros2 run work_control cli start | done | guide | end | tidy | stop | cancel [공구]
+ros2 run work_control cli say 망치 줘             # 음성처럼 문장으로 (되물으면 cli yes / no)
+```
+
+## 로그 읽기
+launch 콘솔과 관제 모니터 로그 창에 `[단계] 내용 (job=..)` 으로 나온다. 관제가 파트에 보낸 요청과 결과는 `[CALL]` 한 줄씩:
+```
+[CALL] -> robot/pick_place tool=hammer pick_from=TABLE place_to=TRAY target=... (job=f2)
+[CALL] <- robot/pick_place OK 18.4s motion_started=True (job=f2)
+[CALL] <- vision/locate_hang FAIL NO_CALIBRATION 'hang settings not validated / RGB geometry not verified' 0.1s (job=s3)
+```
+- `->` 보냄, `<-` 결과 · 걸린 시간. 이름은 `파트/서비스` (`robot/check`, `vision/check` 처럼 같은 이름이 있어서). 실패는 WARN 에 에러 코드(`work_common/errors.py`)와 파트가 적은 이유.
+- 파트 안에서 무슨 일이 있었는지(검출 개수, 계획 시간 등)는 그 파트 노드 로그(`[work_vision]`, `[work_robot]`)를 본다.
+  파트는 `self.event(msg, level, stage, job_id)` 로 남긴다 (`work_common/node_base.py`). 같은 job 으로 묶여 보인다.
+
+## 설정 (`work_bringup/config`)
+| 파일 | 관제가 읽는 것 |
+|---|---|
+| `control.yaml` | `startup`(auto_ready · wait_s), `fetch`(trays), `tidy`(pin_match_mm), `views`(과정별 카메라 · 촬영 자세), `assembly`(auto_fetch_tools · auto_tidy_after · stay_in_view · max_attempts), `vision.min_confidence`, `timeouts_s` |
+| `recipe.yaml` | 조립 단계 (`id`, 안내 `guide`, 필요한 공구 `tools`). 판단 기준 · 정답 사진은 `work_assembly/config/criteria.yaml` 에 같은 id |
+| `voice.yaml` | `keywords.STOP` 정지 말 (TEXT 에 들어 있으면 해석을 기다리지 않고 바로 STOP) |
+| `poses.yaml` · `board.yaml` · `tools.yaml` | 쓰는 자세 이름, 후크 위치, 공구 이름 (점검 · world) |
+
+## 시험
+```bash
+ros2 launch work_bringup system.launch.py                      # 전부 fake: 관제만 실제
+ros2 launch work_bringup system.launch.py scenario:=camera_down # 시나리오 목록: work_fake/work_fake/fake_world.py 맨 위
+cd ~/cobot2_ws/src/work_project && python3 -m pytest -q work_control/test work_fake/test   # install/setup.bash source 한 셸
+```
+`work_fake/test/test_flow.py` 가 관제 + fake 로 건네기 -> 걸기 -> 조립 -> 정리를 끝까지 돌린다. 관제를 고치면 이것부터 돌린다.
+
+## 고칠 때 지킬 것
+- task 파일에는 **순서만** 쓴다. 카메라 · 자세는 `control.yaml views`, 호출은 `TaskContext`.
+- 로봇 동작이 실패하거나 결과가 불확실하면 STOPPED (공구를 쥐고 있을 수 있음). "다시 해 보기" 를 자동으로 넣지 않는다.
+- STOP 확인과 goal 전송은 `clients.py` 의 gate lock 안에서만. task 에서 Action 을 직접 보내지 않는다.
+- 메시지 · 토픽 이름 · 설정 키를 바꾸면 모든 파트에 알린다 ([CONTRIBUTING.md](../CONTRIBUTING.md)).

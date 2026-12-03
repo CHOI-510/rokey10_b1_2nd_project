@@ -12,8 +12,8 @@
 
 | 파트 | 1. template | 2. 연결 노드와 형식 | 3. 인터페이스 (`work_interfaces/`) | 4. fake (`fake_world.py` 의 함수) | 5. 테스트 |
 |---|---|---|---|---|---|
-| 비전 | [detector_template.py](../work_vision/work_vision/detector_template.py), [pca_template.py](../work_vision/work_vision/pca_template.py) | [vision_node.py](../work_vision/work_vision/vision_node.py), [data.py](../work_vision/work_vision/data.py) | [LocateTools](../work_interfaces/srv/LocateTools.srv), [InspectBoard](../work_interfaces/srv/InspectBoard.srv), [CaptureImage](../work_interfaces/srv/CaptureImage.srv), [GraspTarget](../work_interfaces/msg/GraspTarget.msg), [HookState](../work_interfaces/msg/HookState.msg) | `locate`, `inspect_board`, `capture_image` | [work_vision/test](../work_vision/test) |
-| 로봇 | [dsr_motion_template.py](../work_robot/work_robot/dsr_motion_template.py) | [robot_node.py](../work_robot/work_robot/robot_node.py), [motion.py](../work_robot/work_robot/motion.py) | [MoveTo](../work_interfaces/action/MoveTo.action), [PickPlace](../work_interfaces/action/PickPlace.action), [RobotState](../work_interfaces/msg/RobotState.msg) | `move_to`, `pick_place`, `publish_state` | [work_robot/test](../work_robot/test) |
+| 비전 (축은 **구현됨**: [pca_grasp.py](../work_vision/work_vision/pca_grasp.py), 걸기 `hang_*.py`) | [detector_template.py](../work_vision/work_vision/detector_template.py), [pca_template.py](../work_vision/work_vision/pca_template.py) | [vision_node.py](../work_vision/work_vision/vision_node.py), [data.py](../work_vision/work_vision/data.py) | [LocateTools](../work_interfaces/srv/LocateTools.srv), [InspectBoard](../work_interfaces/srv/InspectBoard.srv), [CaptureImage](../work_interfaces/srv/CaptureImage.srv), [GraspTarget](../work_interfaces/msg/GraspTarget.msg), [HookState](../work_interfaces/msg/HookState.msg) | `locate`, `inspect_board`, `capture_image` | [work_vision/test](../work_vision/test) |
+| 로봇 (**구현됨**: [dsr_motion.py](../work_robot/work_robot/dsr_motion.py)) | [dsr_motion_template.py](../work_robot/work_robot/dsr_motion_template.py) | [robot_node.py](../work_robot/work_robot/robot_node.py), [motion.py](../work_robot/work_robot/motion.py) | [MoveTo](../work_interfaces/action/MoveTo.action), [PickPlace](../work_interfaces/action/PickPlace.action), [RobotState](../work_interfaces/msg/RobotState.msg) | `move_to`, `pick_place`, `publish_state` | [work_robot/test](../work_robot/test) |
 | 조립 판단 | [judge_template.py](../work_assembly/work_assembly/judge_template.py) | [assembly_node.py](../work_assembly/work_assembly/assembly_node.py), [judgement.py](../work_assembly/work_assembly/judgement.py) | [JudgeAssembly](../work_interfaces/srv/JudgeAssembly.srv) | `judge` | [work_assembly/test](../work_assembly/test) |
 | 음성 | [mic_template.py](../work_voice/work_voice/mic_template.py), [tts_template.py](../work_voice/work_voice/tts_template.py) | [voice_node.py](../work_voice/work_voice/voice_node.py), [tts_node.py](../work_voice/work_voice/tts_node.py) | [JobCommand](../work_interfaces/srv/JobCommand.srv)(`TEXT`), [ParseCommand](../work_interfaces/srv/ParseCommand.srv), [ControlStatus](../work_interfaces/msg/ControlStatus.msg), `/work/announce` | 없음 | [work_voice/test](../work_voice/test) |
 | DB | [storage_template.py](../work_database/work_database/storage_template.py) | [db_node.py](../work_database/work_database/db_node.py) | [TaskResult](../work_interfaces/msg/TaskResult.msg), [LogEvent](../work_interfaces/msg/LogEvent.msg) | 없음 | [work_database/test](../work_database/test) |
@@ -38,8 +38,8 @@ fake 는 모두 [fake_world.py](../work_fake/work_fake/fake_world.py) 에 있고
 | 파트 | 교체할 파일 | 지킬 것 | 채울 설정 |
 |---|---|---|---|
 | 비전 | `detector_template.py` | `Detector(model_path, conf)`, `ready`, `run(bgr) -> [Detection]`. 모델 클래스명은 소문자로 바꿔 `tools.yaml` 키와 맞춘다 | `cameras.yaml`(보정·`hook_rois`·`tray_half_mm`·`tools`), `calib/*.yaml` |
-| | `pca_template.py` | `analyze(mask, handle_end, loop_mask) -> AxisResult`, 못 잡으면 `ValueError` | `cameras.yaml tools` handle_end (grasp_offset_mm 은 null 유지) |
-| 로봇 | `dsr_motion_template.py` | `class DsrMotion(Motion)`, `motion.py` 의 함수 전부 (`approach_board`·`leave_board`·`to_hang_view`·`hang`, `self_check()`·`safety()`·`recover_safe_off()` 포함) | `robot.yaml` workspace_mm·grip·board·hang_view, `poses.yaml`(home·tray·view_*) |
+| | `pca_template.py` → **`pca_grasp.py` 로 교체됨** | `analyze(mask, handle_end, loop_mask) -> AxisResult`, 못 잡으면 `ValueError` | `cameras.yaml tools` handle_end (grasp_offset_mm 은 null 유지) |
+| 로봇 | `dsr_motion_template.py` → **`dsr_motion.py` 로 교체됨** | `class DsrMotion(Motion)`, `motion.py` 의 함수 전부 (`approach_board`·`leave_board`·`to_hang_view`·`hang`, `self_check()`·`safety()`·`recover_safe_off()` 포함) | `robot.yaml` workspace_mm·grip·board·hang_view, `poses.yaml`(home·tray·view_*) |
 | 조립 판단 | `judge_template.py` | `Judge(llm, criteria, ref_dir)`, `judge(step_id, jpeg) -> Judgement` | `work_assembly/config/criteria.yaml`, `references/` |
 | 음성 | `mic_template.py` | `listen(node)` 에서 `node.send_text(문장)` 반복 | `voice.yaml` |
 | | `tts_template.py` | `Speaker(node)`, `say(text)` | |
@@ -47,6 +47,7 @@ fake 는 모두 [fake_world.py](../work_fake/work_fake/fake_world.py) 에 있고
 | UI | `work_ui/` 에 웹 프로젝트 | rosbridge 로 상태 구독·명령·정지, 안전 규칙 두 개 ([work_ui/README.md](../work_ui/README.md)) | 웹 서버 환경변수 (`MONGO_URI` 등, 저장소에 올리지 않음) |
 | 관제 | - | - | `recipe.yaml`, `control.yaml` views |
 
+지금 어느 파트가 교체됐고 무엇이 남았는지는 [README 지금 상태](../README.md) 표에 있다.
 각 패키지 `test/` 의 `connected ...` 테스트는 **지금 연결된 코드**를 검사한다. import 를 바꾼 뒤 그대로 돌리면 된다.
 (모든 동작을 확인하지는 못한다. 장비 시험은 따로 한다)
 

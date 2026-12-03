@@ -78,13 +78,13 @@ frame(40, 476, 1300, 100, '#888780', '드라이버 계층 (외부 패키지)')
 box(60, 502, 200, 62, 'drv', '오디오', '마이크 입력 · 스피커 출력')
 box(300, 502, 300, 62, 'drv', 'cobot_camera', 'RealSense SDK · V4L2\n(udp 모드: udp_camera 가 수신)')
 box(650, 502, 140, 62, 'drv', 'RG2 제어', 'Modbus TCP\n(DsrMotion 안)')
-box(810, 502, 150, 62, 'drv', '두산 ROS 2 드라이버', 'dsr_bringup2\nDSR_ROBOT2 (/dsr01)')
+box(810, 502, 150, 62, 'drv', '두산 드라이버 · MoveIt', 'robot.launch · /dsr01\nmove_group (계획 전용)')
 box(1000, 502, 330, 62, 'drv', 'HTTPS 클라이언트', 'openai (voice · assembly)', dash=True)
 
 frame(1360, 140, 200, 436, '#888780', '공통 계층', dash=True)
 box(1375, 170, 170, 120, 'drv', 'work_interfaces', 'msg · srv · action\n모든 노드의 계약')
 box(1375, 302, 170, 120, 'drv', 'work_common', '이름 · Enum · 에러\nQoS · 설정 읽기')
-box(1375, 434, 170, 128, 'drv', 'work_bringup', 'launch (fake / real)\nconfig yaml\n(포즈 · 공구 · 레시피)')
+box(1375, 434, 170, 128, 'drv', 'work_bringup', 'launch (fake / real)\nbringup · moveit\nconfig yaml\n(포즈 · 공구 · 레시피)')
 
 # 관제 PC 안 화살표
 arrow(160, 228, 160, 274, 'ROS 2 (DDS)', lx=168)

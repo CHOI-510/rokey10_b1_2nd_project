@@ -26,6 +26,7 @@ class ErrorCode(IntEnum):
     UNKNOWN_POSE = 24
     # 25 는 비워 둠 (예전 GRIP_TOO_WIDE)
     ROBOT_SAFETY_STOP = 26  # 펜던트 비상정지·보호 정지 등으로 로봇 컨트롤러가 멈춤
+    ROBOT_SETUP_FAILED = 27  # TCP·툴 무게를 robot.yaml 값으로 걸지 못함 (움직이기 전에 거절)
 
     # control 30~
     STOPPED = 30

@@ -10,6 +10,11 @@
   <exec_depend>work_interfaces</exec_depend>
   <exec_depend>work_common</exec_depend>
   <exec_depend>std_msgs</exec_depend>
+  <exec_depend>python3-pymodbus</exec_depend>   <!-- RG2 Modbus TCP (dsr_motion.py) -->
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>moveit_msgs</exec_depend>        <!-- MoveIt 계획 (moveit_planner.py) -->
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>shape_msgs</exec_depend>
   <test_depend>python3-pytest</test_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

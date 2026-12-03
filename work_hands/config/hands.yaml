@@ -1,0 +1,11 @@
+# [손 찾기 담당] work_hands 설정. 바꾸면 다시 빌드 (--symlink-install 이면 노드만 다시 실행)
+min_confidence: 0.6     # handedness 분류 점수가 이보다 낮으면 found=false (손 존재 확률 아님)
+llm_confirm: false      # true: OpenCV + MediaPipe 로 찾은 뒤 GPT-4o 에게 '손바닥을 펴고 받을 준비가 됐나' 한 번 더 묻는다
+                        #       5~15초 걸리고 API 비용이 든다. 좌표는 묻지 않는다 (좌표는 OpenCV 만)
+
+# MediaPipe Tasks. 빈 경로면 WORK_HAND_MODEL 환경변수를 사용한다 (절대 경로 권장).
+detector:
+  model_path: ''
+  num_hands: 2
+  min_detection_confidence: 0.5
+  input_is_mirrored: false  # 카메라 송신 영상 자체가 좌우 반전돼 있으면 true (라벨만 보정)

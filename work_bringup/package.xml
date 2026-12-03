@@ -14,9 +14,27 @@
   <exec_depend>work_robot</exec_depend>
   <exec_depend>work_voice</exec_depend>
   <exec_depend>work_assembly</exec_depend>
+  <exec_depend>work_hands</exec_depend>
   <exec_depend>work_database</exec_depend>
   <exec_depend>rosbridge_server</exec_depend>  <!-- 웹 작업자 화면 (work_ui). 없으면 launch 가 건너뛴다 -->
   <exec_depend>work_fake</exec_depend>
+  <!-- 실제 로봇 (bringup:=true, moveit:=true). 없으면 bringup 은 멈추고 알리며, moveit 은 알리고 건너뛴다 -->
+  <exec_depend>m0609_rg2_bringup</exec_depend>       <!-- 수업 패키지 (ws_dsr) -->
+  <exec_depend>dsr_bringup2</exec_depend>
+  <exec_depend>dsr_controller2</exec_depend>
+  <exec_depend>m0609_gz</exec_depend>               <!-- 계획 모델 (github.com/CHOI-510/m0609-rg2-simulation) -->
+  <exec_depend>moveit_ros_move_group</exec_depend>
+  <exec_depend>moveit_planners_ompl</exec_depend>
+  <exec_depend>pilz_industrial_motion_planner</exec_depend>
+  <exec_depend>moveit_kinematics</exec_depend>
+  <exec_depend>dsr_moveit_config_m0609</exec_depend>
+  <exec_depend>dsr_description2</exec_depend>
+  <exec_depend>onrobot_rg_description</exec_depend>
+  <exec_depend>realsense2_description</exec_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>joint_state_publisher</exec_depend>   <!-- moveit.launch.py fake_joint_states:=true -->
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
   <test_depend>python3-pytest</test_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

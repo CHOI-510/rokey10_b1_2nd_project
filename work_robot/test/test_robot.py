@@ -54,6 +54,11 @@ class FakeMotion(Motion):
         self.recovered += 1
         self.dsr_state = 1
 
+    def ensure_tool(self):                              # 움직이지 않으므로 calls 와 따로 센다
+        self.tool_checks = getattr(self, 'tool_checks', 0) + 1
+        self.tool_checked_before = list(self.calls)
+        return self.tool_note() if callable(getattr(self, 'tool_note', None)) else ''
+
     def current_posx(self):
         return POSE
 
@@ -174,7 +179,7 @@ def test_missing_robot_config_never_moves(node, change, goal):
 
 
 def test_no_workspace_or_pose_never_moves(node):
-    assert node.do_move_to(Handle(MoveTo.Goal(pose_name='home'))).error_code == ErrorCode.UNKNOWN_POSE
+    assert node.do_move_to(Handle(MoveTo.Goal(pose_name='view_assembly'))).error_code == ErrorCode.UNKNOWN_POSE   # null 자세
     assert node.do_move_to(Handle(MoveTo.Goal(pose_name='tray'))).success
     node.motion.calls.clear()
     node.workspace = None
@@ -457,3 +462,27 @@ def test_self_check_reports_unreadable_safety(node):
     node.motion.safety = lambda: (RobotSafety.UNKNOWN, 'Motion.safety 미구현')
     r = node.on_check(SelfCheck.Request(), SelfCheck.Response())
     assert r.success and any('펜던트 비상정지' in w for w in r.warnings)
+
+
+def test_tool_is_checked_before_every_goal_and_after_recover(node):
+    from work_interfaces.srv import RecoverRobot
+    node.cfg.poses['home'] = POSE
+    assert node.do_move_to(Handle(MoveTo.Goal(pose_name='home'))).success
+    assert node.motion.tool_checks == 1 and node.motion.tool_checked_before == []   # 움직이기 전에
+    node.motion.calls.clear()
+    assert node.do_pick_place(pick()).success
+    assert node.motion.tool_checks == 2 and node.motion.tool_checked_before == []
+    node.motion.dsr_state = 3
+    assert node.on_recover(RecoverRobot.Request(), RecoverRobot.Response()).success
+    assert node.motion.tool_checks == 3
+
+
+def test_tool_setup_failure_never_moves(node):
+    from work_robot.motion import MotionError
+    def fail():
+        raise MotionError('SETUP', 'TCP · 툴 적용 실패', ErrorCode.ROBOT_SETUP_FAILED)
+    node.motion.tool_note = fail
+    node.cfg.poses['home'] = POSE
+    r = node.do_move_to(Handle(MoveTo.Goal(pose_name='home')))
+    assert not r.success and r.error_code == ErrorCode.ROBOT_SETUP_FAILED and r.motion_started is False
+    assert node.motion.calls == []                                                  # 움직이지 않음

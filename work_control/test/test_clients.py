@@ -119,3 +119,65 @@ def test_reject_and_success_are_settled():
     server.fut.set(handle)
     threading.Timer(0.05, lambda: handle.fut.set(Response(GoalStatus.STATUS_SUCCEEDED))).start()
     assert io.run('act', None, 1.0) == 'result' and io.pending() == []
+
+
+class LogNode:
+    def __init__(self):
+        self.events = []
+
+    def event(self, msg, level='INFO', stage='', job_id=''):
+        self.events.append((level, stage, job_id, msg))
+
+
+def test_calls_are_logged_with_result_and_time():
+    """파트에 보낸 요청 -> 결과를 한 줄씩 (stage CALL). 실패는 WARN + 에러 코드."""
+    from work_interfaces.action import MoveTo
+    log = LogNode()
+    io, server = Clients(log, None), Server()
+    io._act['/work/robot/move_to'] = server
+    handle = Handle()
+    server.fut.set(handle)
+    result = MoveTo.Result(success=False, error_code=int(ErrorCode.MOTION_FAILED), message='PTP 막힘')
+    handle.fut.set(Response(GoalStatus.STATUS_SUCCEEDED))
+    handle.fut.value.result = result
+    goal = MoveTo.Goal(pose_name='home', job_id='j3')
+    assert io.run('/work/robot/move_to', goal, 1.0) is result
+    (l1, s1, j1, sent), (l2, s2, j2, done) = log.events
+    assert (l1, s1, j1) == ('INFO', 'CALL', 'j3') and sent.startswith('-> robot/move_to') and 'pose_name=home' in sent
+    assert (l2, s2) == ('WARN', 'CALL') and "<- robot/move_to FAIL MOTION_FAILED 'PTP 막힘'" in done
+    log.events.clear()
+    with pytest.raises(CallError):
+        io.run('/work/robot/move_to', goal, 1.0, abort=lambda: True)
+    assert log.events[-1][0] == 'WARN' and 'STOPPED' in log.events[-1][3]
+
+
+def test_summary_skips_big_and_empty_fields():
+    from work_control.clients import summary
+
+    class Msg:
+        def get_fields_and_field_types(self):
+            return {'view_id': 'string', 'note': 'string', 'data': 'uint8[]', 'stamp': 'x', 'posx': 'double[]'}
+        view_id, note, data, stamp, posx = 'top_view', '', bytes(5000), 1, [1.0, 2.25]
+    assert summary(Msg()) == 'view_id=top_view data=<5000 bytes> posx=[1.0, 2.2]'
+
+
+def test_summary_handles_numpy_array_fields():
+    """고정 길이 배열 필드(float64[3] 등)는 rclpy 에서 numpy 배열이다. 요약이 예외를 내면 작업이 멈춘다 (2026-12-03 fake)."""
+    import numpy as np
+    from work_control.clients import summary
+
+    class Msg:
+        def get_fields_and_field_types(self):
+            return {'pose_name': 'string', 'has_point': 'boolean', 'point_mm': 'double[3]', 'empty': 'double[]'}
+        pose_name, has_point, point_mm, empty = 'view_assembly', False, np.array([1.0, 2.0, 3.0]), np.array([])
+    assert summary(Msg()) == 'pose_name=view_assembly point_mm=[1.0, 2.0, 3.0]'
+
+
+def test_log_failure_never_breaks_a_call():
+    class Broken:
+        def get_fields_and_field_types(self):
+            raise RuntimeError('x')
+    log = LogNode()
+    io = Clients(log, None)
+    io._sent('/work/robot/move_to', Broken())               # 예외 없이 지나감
+    io._done('/work/robot/move_to', Broken(), Broken(), 0.0)

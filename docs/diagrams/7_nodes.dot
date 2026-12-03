@@ -30,7 +30,8 @@ digraph N {
 
   // ---------- 5열: 드라이버 · 외부
   CAM [label=<<b>cobot_camera</b> (camera_mode:=real)<br/><font point-size="10">또는 udp_camera (udp) / 다른 PC (topic)</font>>, fillcolor="#F4F3EE", color="#888780"];
-  DSR [label=<<b>두산 드라이버</b> /dsr01<br/><font point-size="10">dsr_bringup2 · DSR_ROBOT2</font>>, fillcolor="#F4F3EE", color="#888780"];
+  DSR [label=<<b>두산 드라이버</b> /dsr01<br/><font point-size="10">robot.launch.py (bringup:=true)<br/>dsr_controller2 · DSR_ROBOT2</font>>, fillcolor="#F4F3EE", color="#888780"];
+  MG  [label=<<b>MoveIt move_group</b> /dsr01<br/><font point-size="10">moveit.launch.py · 계획 전용<br/>모델 m0609_gz (RG2 · 손목 카메라)</font>>, fillcolor="#F4F3EE", color="#888780"];
   RG2 [label=<<b>OnRobot RG2</b><br/><font point-size="10">Modbus TCP 502 (ROS 밖)</font>>, fillcolor="#F4F3EE", color="#888780"];
   AI  [label=<<b>OpenAI API</b><br/><font point-size="10">whisper-1 · gpt-4o (HTTPS)</font>>, fillcolor=white, color="#888780", style="rounded,dashed"];
   MDB [label=<<b>MongoDB</b><br/><font point-size="10">task_results · event_logs</font>>, shape=cylinder, fillcolor="#E6F1FB", color="#185FA5"];
@@ -39,7 +40,7 @@ digraph N {
   {rank=same; VOICE; TTS; GUI; API;}
   {rank=same; RB; CTRL;}
   {rank=same; VIS; ROB; ASM; DBN; FAKE;}
-  {rank=same; CAM; DSR; RG2; AI; MDB;}
+  {rank=same; CAM; DSR; MG; RG2; AI; MDB;}
 
   // 사람
   W -> VOICE [label="음성"];
@@ -66,6 +67,8 @@ digraph N {
   // 파트 ↔ 드라이버 · 외부
   VIS -> CAM [label="/camera/{top,side,robot}_view\n+ robot_depth", style=dashed, dir=back];
   ROB -> DSR [label="DSR 서비스\n이동 · 정지 · 상태"];
+  ROB -> MG  [label="큰 이동 경로 계획\nmove_action · 충돌 장면"];
+  DSR -> MG  [label="/dsr01/joint_states", style=dashed, color="#888780"];
   ROB -> RG2 [label="잡기 · 폭", color="#888780", style=dotted];
   ASM -> AI [label="사진 판단", color="#888780", style=dotted];
   DBN -> MDB [label="insert", color="#888780"];

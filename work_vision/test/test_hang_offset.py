@@ -124,3 +124,18 @@ def test_parallel_ray():
     from work_vision.hang_geometry import project_plane
     with pytest.raises(HangMeasurementError, match='parallel'):
         project_plane((60,50),fixture()[0][2],np.eye(4),np.array([30,0,0]),np.array([1,0,0]),.1)
+
+
+class _Cfg:
+    def __init__(self, hang): self.hang = hang
+    def load(self, name): return {'hang': self.hang} if name == 'cameras' else {}
+
+
+def test_yaml_overrides_defaults_and_ready_flag():
+    from work_vision.hang_settings import hang_config, hang_ready
+    assert hang_config(None) == CONFIG and not hang_ready(None)
+    c = hang_config(_Cfg({'pin': {'protrusion_mm': 80.0}, 'ring': None}))
+    assert c['pin']['protrusion_mm'] == 80.0 and c['pin']['top_fraction'] == CONFIG['pin']['top_fraction']
+    assert CONFIG['pin']['protrusion_mm'] == 100.0                      # 기본값은 바뀌지 않음
+    assert not hang_ready(_Cfg({'validated': True}))
+    assert hang_ready(_Cfg({'validated': True, 'rectified_rgb': True}))

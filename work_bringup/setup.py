@@ -14,6 +14,7 @@ setup(
         (os.path.join('share', package_name, 'launch'), glob('launch/*.py')),
         (os.path.join('share', package_name, 'config'), glob('config/*.yaml')),
         (os.path.join('share', package_name, 'config', 'calib'), glob('config/calib/*.yaml')),
+        (os.path.join('share', package_name, 'config', 'moveit'), glob('config/moveit/*')),
         (os.path.join('share', package_name, 'udev'), glob('udev/*')),
     ],
     install_requires=['setuptools'],

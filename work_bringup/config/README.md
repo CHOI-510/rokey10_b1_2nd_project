@@ -19,6 +19,8 @@
 | `control.yaml` | 관제 | 작업 순서, 과정별 카메라, 대기 시간 |
 | `recipe.yaml`, `../../work_assembly/config/criteria.yaml` | 조립 | 조립 순서, 판단 기준 |
 | `voice.yaml`, `llm.yaml` | 음성 | 키워드, 모델 |
+| `moveit/joint_limits.yaml` | 로봇 | MoveIt 계획 관절 한계 (`dsr_motion.py JOINT_LIMIT_DEG` 와 같게) |
+| `moveit/moveit.rviz` | 관제 | `moveit.launch.py rviz:=true` 화면 (Move Group Namespace `/dsr01`) |
 
 상태: ✅ 채움 · ⚠️ 가정값 (실측 후 확인) · ⬜ 비어 있음
 
@@ -37,7 +39,7 @@
 | `calib/robot_view_hand_eye.yaml` | ⚠️ | 통합 후 비전 좌표와 티칭 자세를 2~3곳 비교 | — |
 
 이미 채운 값: `workspace_mm`, `poses.yaml tray`, `grip`(폭·벌림·힘), `board.view_x_mm`(450, 손목 depth 측정 위치), `board.abc_deg`(⚠️ 가정 `[0, 90, 0]`, 판을 향함), `board.approach_mm`(100, 잡으러 들어가는 거리), `board.lift_mm`(30),
-`gripper.host`(192.168.1.1, 툴체인저 Modbus TCP, port 502)
+`gripper.host`(192.168.1.1, 툴체인저 Modbus TCP, port 502), `tcp_name`·`tcp_z_mm`(Pegboard_RG2_v1, 208.4), `tool_weight_name`·`tool_weight_kg`·`tool_cog_mm`(Tool Weight, 1.53 kg, [13.52, 79.74, 0.12] mm, 1차 펜던트 값 · 같은 장착). TCP · 툴은 goal 마다 확인하고 다르면 다시 건다
 
 > **왜 `hang_view` 가 필요한가:** 걸 때 로봇은 공구를 쥔 채 후크 앞으로 가서 손목 카메라로 고리·걸쇠를 본다.
 > side_view 는 후크 **위치**만 주므로, 그 위치에서 **얼마나 떨어져 어느 방향으로 설지**는 로봇이 정해야 한다.
@@ -77,6 +79,7 @@
 | `cameras.yaml tray_half_mm` | ✅ 150 | 트레이 칸 = `poses.yaml tray` x, y ± 150 mm (전체 300 × 300 mm) | 칸이 하나도 없으면 시작 점검 FAIL |
 | `cameras.yaml tools.<공구>.grasp_offset_mm` | ✅ null 유지 | PCA 방식에서는 쓰지 않는다. **값을 넣으면 그 공구 좌표를 내지 않는다** | — |
 | `cameras.yaml robot_view.depth_scale_m` | ⚠️ | 0.001. cobot_camera 실행 로그 값과 같은지 확인 | — |
+| `cameras.yaml hang.*` | ⚠️ 임시값 | 걸기(LocateHang, Hang v4) 설정. `ring_plane_tcp`·`pin.protrusion_mm` 실측 후 `validated`·`rectified_rgb` 를 `true` 로. 코드 기본값은 `work_vision/hang_settings.py` | 걸기 '준비 안 됨' → 정리 안 함 (공구를 집기 전에 멈춤) |
 
 이미 채운 값: `robot_view.ignore_roi`, `tools.<공구>.handle_end`, `min_confidence`(0.5)
 
@@ -98,6 +101,14 @@
 ## 관제
 채울 값 없음. `tidy.pin_match_mm`(60): 손목으로 잰 걸쇠가 `board.yaml` 후크 위치와 y, z 로 이만큼 안이어야 그 후크에 건다 (후크 간격보다 작게). 바꿀 때만: `fetch.trays`(칸을 늘리면 `poses.yaml` 에 같은 이름 자세 추가), `views`(과정별 카메라), `timeouts_s`.
 
+### MoveIt (`moveit.launch.py`, 계획 전용)
+- 로봇 노드(DsrMotion)가 큰 이동 경로를 `/dsr01/move_action` 으로 계획하고 DSR `movej` 로 실행한다. move_group 은 궤적을 실행하지 않는다.
+- `robot.yaml moveit.ompl_execute: false`(기본): PTP 가 막혀 OMPL 우회 경로만 있으면 실물로 보내지 않는다. `vel_scale`·`acc_scale` 은 계획 요청에만 들어가고 실물 속도는 `robot.vel`·`acc` 다.
+- 계획 모델은 config 에 없다: `m0609_gz` 패키지(github.com/CHOI-510/m0609-rg2-simulation, 작업공간 `src/` 에 clone)의 URDF·SRDF 를 `rg2:=true camera:=true` 로 읽는다 (M0609 + RG2 + 손목 브라켓·D435). 장착·충돌 쌍은 그 저장소에서 고친다.
+- kinematics · OMPL · Pilz 설정은 두산 `dsr_moveit_config_m0609` 그대로. Pilz 에는 결과 검증·RViz 표시 어댑터만 더한다.
+- `joint_limits.yaml` 을 바꾸면 `dsr_motion.py JOINT_LIMIT_DEG` 도 같이 (계획이 로봇 코드가 고른 관절해를 거절하지 않게). ⚠️ URDF 보다 넓힌 한계가 실제로 먹는지 J4 > 180° 목표로 확인 필요.
+- RViz 로 볼 때 Context 탭에서 Pilz **PTP** 를 한 번 골라야 한다 (안 고르면 `planner ID ''` 로 거절). 로봇 코드는 PTP 를 직접 지정한다.
+
 ## 조립·음성
 | 값 | 상태 | 무엇 |
 |---|---|---|
@@ -111,6 +122,7 @@
 | 공구 모델 | `tool_model:=<경로>/tool_best.pt` |
 | 걸기 모델 | `hang_model:=<경로>/hang_best.pt` |
 | OpenAI 키, MongoDB | 저장소 루트 `.env` (`.env.example` 참고) |
+| 로봇 · MoveIt | `robot:=true` 면 `bringup`·`moveit` 이 같이 켜짐. `robot_mode:=real\|virtual`, `robot_host:=<IP>` ([README](../../README.md)) |
 
 `.pt`, `.env` 는 git 에 올리지 않는다.
 

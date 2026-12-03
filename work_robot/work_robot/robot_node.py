@@ -1,9 +1,9 @@
-# STATUS: DONE | 관제 | 통신·실행 순서·안전 검사 (교체하지 않음). 실제 제어는 dsr_motion_template.py
+# STATUS: DONE | 관제 | 통신·실행 순서·안전 검사 (교체하지 않음). 실제 제어는 dsr_motion.py (DsrMotion)
 """로봇 노드 (real). 로봇을 독점하고 한 번에 goal 하나만 실행한다.
   MoveTo(pose_name) -> reached_posx (손목 카메라 촬영 자세로 쓰임)
   PickPlace(tool, pick_from=HOOK|TABLE|HAND, place_to=TRAY|HANG_VIEW|HOOK, target, ring/pin) -> 집어서 놓기
   RobotState 를 5Hz 로 발행 -> 관제가 시작·재개를 결정
-잡는 방향 규칙: TCP +X = 공구 손잡이 -> 머리 (GraspTarget.yaw_deg). 그래서 걸 때 고리는 항상 같은 쪽.
+잡는 방향 규칙: 공구 손잡이 -> 머리(GraspTarget.yaw_deg)가 TCP -Y (손목 카메라 반대쪽). 실제 회전은 DsrMotion 이 한다 (TCP +X = yaw - 90). 그래서 걸 때 고리는 항상 같은 쪽(위).
 움직이기 전에 설정값·좌표·작업영역을 검사한다. 취소하면 motion.stop() 을 바로 부르고, 멈춘 뒤에 goal 을 끝낸다.
 동작 중 관제 신호가 끊기거나 관제가 다시 시작되면 스스로 멈춘다 (관제 신호가 없으면 goal 도 받지 않는다).
 펜던트 비상정지·보호 정지 등 컨트롤러 안전 상태(Motion.safety)를 RobotState.safety 로 알리고, 그 상태에서는
@@ -28,7 +28,7 @@ from work_interfaces.action import MoveTo, PickPlace
 from work_interfaces.msg import RobotState
 from work_interfaces.srv import RecoverRobot, SelfCheck
 
-from .dsr_motion_template import DsrMotion    # <- 팀원 코드로 교체할 곳
+from .dsr_motion import DsrMotion             # <- 팀원 코드로 교체할 곳 (로봇 담당 구현)
 from .motion import MotionError
 
 BOARD_POSE = 'board'                           # MoveTo: 타공판 공구 앞 (point_mm 로 계산)
@@ -156,6 +156,11 @@ class RobotNode(WorkNode):
                     safety, detail = self._safety()
                 res.success = safety == RobotSafety.NORMAL
                 res.message = '서보 켜짐' if res.success else f'서보를 켠 뒤 정상 상태를 확인하지 못함 ({detail})'
+                if res.success:                    # 복구 뒤 TCP · 툴이 풀렸을 수 있다 (다음 goal 에서도 다시 확인)
+                    try:
+                        self._ensure_tool()
+                    except Exception as e:
+                        res.message += f' / TCP · 툴 확인 실패: {getattr(e, "message", e)!s}'
             except NotImplementedError:
                 res.message = 'DsrMotion.recover_safe_off 미구현'
             except Exception as e:
@@ -244,6 +249,14 @@ class RobotNode(WorkNode):
             time.sleep(0.05)
 
     # ------------------------------------------------------------ 공통 실행 틀
+    def _ensure_tool(self):
+        """컨트롤러의 TCP · 툴 무게가 robot.yaml 값인지 goal 마다 확인한다 (1차 box_comm/robot.py 와 같은 생각).
+        펜던트에서 바꿨거나 컨트롤러가 다시 켜졌거나 SAFE_OFF 복구 뒤에 풀린 것을 움직이기 전에 다시 건다."""
+        ensure = getattr(self.motion, 'ensure_tool', None)     # Motion 을 상속하지 않은 구현은 건너뜀
+        note = ensure() if ensure else ''
+        if note:
+            self.event(note, 'WARN', 'SETUP')
+
     def _execute(self, handle, act, body):
         res, t0 = act.Result(), time.monotonic()
         current, started = [''], [False]           # started: 검사(CHECK)를 지나 첫 동작 단계에 들어갔는지
@@ -263,6 +276,7 @@ class RobotNode(WorkNode):
         code, message = ErrorCode.OK, ''
         try:
             try:
+                self._ensure_tool()                # TCP · 툴 무게 확인 (움직이지 않음). 실패하면 움직이지 않고 끝
                 body(handle.request, res, stage)
             except MotionError as e:
                 code, message, current[0] = e.code, e.message, e.stage or current[0]

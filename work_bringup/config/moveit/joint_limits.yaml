@@ -1,0 +1,55 @@
+# [로봇 담당] MoveIt 관절 한계 (move_group 만 읽음). 두산 dsr_moveit_config_m0609 joint_limits.yaml 의 속도 · 가속도에
+# 위치 한계만 로봇 코드와 같게 넓힌다: dsr_motion.py JOINT_LIMIT_DEG = (360, 360, 150, 360, 360, 360).
+# 두산 기본값(+-180)으로 두면 관절해를 덜 도는 쪽으로 펼친 목표(J4 > 180 등)가 계획 단계에서 거절된다.
+# 계획 속도는 robot.yaml moveit.vel_scale 로 줄이므로 여기 scaling 은 1.0 (실행 속도는 DSR movej/movesj).
+default_velocity_scaling_factor: 1.0
+default_acceleration_scaling_factor: 1.0
+joint_limits:
+  joint_1:
+    has_velocity_limits: true
+    max_velocity: 2.618
+    has_acceleration_limits: true
+    max_acceleration: 2.618
+    has_position_limits: true
+    min_position: -6.2832   # -360 deg
+    max_position: 6.2832
+  joint_2:
+    has_velocity_limits: true
+    max_velocity: 2.618
+    has_acceleration_limits: true
+    max_acceleration: 2.618
+    has_position_limits: true
+    min_position: -6.2832   # -360 deg
+    max_position: 6.2832
+  joint_3:
+    has_velocity_limits: true
+    max_velocity: 3.14
+    has_acceleration_limits: true
+    max_acceleration: 3.14
+    has_position_limits: true
+    min_position: -2.618   # -150 deg
+    max_position: 2.618
+  joint_4:
+    has_velocity_limits: true
+    max_velocity: 3.927
+    has_acceleration_limits: true
+    max_acceleration: 3.927
+    has_position_limits: true
+    min_position: -6.2832   # -360 deg
+    max_position: 6.2832
+  joint_5:
+    has_velocity_limits: true
+    max_velocity: 3.927
+    has_acceleration_limits: true
+    max_acceleration: 3.927
+    has_position_limits: true
+    min_position: -6.2832   # -360 deg
+    max_position: 6.2832
+  joint_6:
+    has_velocity_limits: true
+    max_velocity: 3.927
+    has_acceleration_limits: true
+    max_acceleration: 3.927
+    has_position_limits: true
+    min_position: -6.2832   # -360 deg
+    max_position: 6.2832
