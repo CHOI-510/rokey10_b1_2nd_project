@@ -37,3 +37,20 @@ MediaPipe가 시스템 Python에 설치된 환경에서는 `ros2 run work_hand w
 손이 보이지 않으면 `success=true, found=false`입니다. 손가락이 충분히 펴지지 않으면 손 위치 픽셀만 반환합니다. `palm_open`은 영상에서 손가락이 펴진 정도를 뜻하며, 손바닥이 위를 향하는지는 손목 영상에서 확인해야 합니다. `confidence`는 MediaPipe의 왼손·오른손 분류 점수입니다.
 
 호모그래피의 XY는 보정 평면에 투영한 근사값입니다. 손이 평면에서 높을수록 투영 오차가 생길 수 있습니다. 저장소의 탑뷰 호모그래피는 임시 보정값이므로 실기 접근에 사용하기 전에 현장에서 위치를 확인해야 합니다.
+
+## 추가 검증 및 통합 범위
+
+- 기존 서비스 이름, LocateHand 요청/응답, 손 펼침 필수 조건, 가장 큰 손 선택 기본값을 유지합니다.
+- `-p reject_multiple:=true`로 실행하면 복수 손 검출 시 좌표를 반환하지 않습니다 (`success=true`, `found=false`, `has_point=false`, reason 제공).
+- 촬영 시각이 0이거나 잘못된 요청은 INVALID_REQUEST로 반환합니다. 응답 stamp는 원본 영상과 같습니다.
+- work_hand는 한 프레임만 처리합니다. 정지 XY 확인이 필요하면 관제에서 별도 합의 후 여러 프레임을 요청해야 합니다. 이 패키지는 카메라를 직접 열거나 이동 요청을 보내지 않습니다.
+- 정밀 XYZ는 LocateHandDepth, 촬영/전달 자세와 Pitch 회전은 HandOff(APPROACH/TRANSFER) 담당입니다. 기존 공통 인터페이스와 다른 패키지는 변경하지 않습니다.
+
+### 단위 테스트 (ROS 없이)
+
+```bash
+cd ~/cobot2_ws/src/work_project/work_hand
+python -m unittest discover -s test -v
+```
+
+실기에서는 반드시 보정 해상도, 좌표 정확도, 가림, 작업자 구역 및 별도의 로봇 안전 기능을 검증해야 합니다. 단일 프레임 검출이나 손 펼침은 공구 전달 안전을 보장하지 않습니다.
