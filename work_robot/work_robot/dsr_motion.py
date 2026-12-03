@@ -29,7 +29,7 @@ POLL_S = 0.1
 SERVICE_TIMEOUT_S = 1.0
 DR_QSTOP = 1                   # MoveStop.stop_mode
 CONTROL_RESET_SAFET_OFF = 3    # SetRobotControl
-JOINT_LIMIT_DEG = (360.0, 360.0, 135.0, 360.0, 360.0, 360.0)   # 실제 컨트롤러 관절 범위 (J3 +-135, 알람 1207 2026-12-03)
+JOINT_LIMIT_DEG = (360.0, 95.0, 135.0, 360.0, 135.0, 360.0)   # 티치펜던트(TP) 관절 범위 (매뉴얼 v3.7.1, J3 만 우리 컨트롤러 135). 알람 1207 2026-12-03
 JOINT_MARGIN_DEG = 0.5   # 한계에서 이만큼 안쪽 관절해만 쓴다 (135.1 처럼 경계에서 거부되지 않게)
 
 # robot.yaml 에 없을 때 쓰는 값 (DsrMotion 만 읽는 키). 출처: core_project pegboard_core.DEFAULTS / pegboard.yaml 실측
@@ -942,20 +942,23 @@ class DsrMotion(Motion):
 
     # ------------------------------------------------------------ 걸기 (실물 미검증)
     HANG_VIEW_ABC = (0.0, 90.0, 90.0)        # 걸기 촬영 방향 (robot.yaml hang_view.abc_deg): 툴 z = +x(판), 툴 +Y = 위
-    HANG_VIA_ABC = (0.0, 180.0, 90.0)        # 경유 방향: 그리퍼 아래, 툴 +Y(카메라) = +x -> 촬영 방향까지 b 만 바뀜 (툴 x 축 꺾기)
 
     def to_hang_view(self, tool, posx):
         """쥔 채 촬영 자세로 (MoveIt 계획). posx = 후크 자리 + hang_view (노드가 계산).
         작업대에서 잡은 뒤 바로 가면 잡은 yaw 에 따라 손목이 크게 돌며 공구가 옆(-y)으로 휘둘려 작업자 구역에 닿아
         계획이 막혔다 (2026-12-03 실물, 드라이버 yaw 14). 그래서 먼저 잡은 자리 위(촬영 높이)에서 방향을 HANG_VIA_ABC 로
         맞춘 뒤 촬영 자세로 간다: 잡은 yaw 와 상관없이 마지막 이동은 툴 x 축 꺾기만 (공구가 xz 평면에서만 움직임).
-        경유 높이 = 촬영 높이 이상: 꺾을 때 머리(카메라 반대 약 135 mm)가 내려오므로 들어 올린 높이에서 꺾으면 매트에 닿는다."""
+        경유는 poses.yaml hang_via 고정 자세 (예: [450, 0, 325, 0, 180, 90] = 그리퍼 아래, 툴 +Y(카메라) = +x).
+        예전에는 잡은 x, y 위로 올렸는데, 매트 앞쪽(x 약 723)에서는 z 299 위로 못 올라가고 x 550 근처에서도 J5 143 이 되어
+        컨트롤러가 거부했다 (실물 2026-12-03, 알람 1207). 고정 자세 x 450 이면 J5 약 109 (URDF 계산).
+        경유 높이는 촬영 높이 이상: 꺾을 때 머리(카메라 반대 약 135 mm)가 내려오므로 낮으면 매트에 닿는다.
+        poses.yaml 에 hang_via 가 없으면 경유 없이 바로 간다."""
         self.held = self.held or tool
         target = [float(v) for v in posx]
+        via = (self.cfg.poses or {}).get('hang_via')
         cur = self.current_posx()
-        if angle_between(target[3:6], self.HANG_VIEW_ABC) <= 1.0 and angle_between(cur[3:6], self.HANG_VIEW_ABC) > 30.0:
-            via = [cur[0], cur[1], max(cur[2], target[2]), *self.HANG_VIA_ABC]
-            self._move_free('TO_VIEW', 'hang_via', via)
+        if via and angle_between(target[3:6], self.HANG_VIEW_ABC) <= 1.0 and angle_between(cur[3:6], self.HANG_VIEW_ABC) > 30.0:
+            self._move_free('TO_VIEW', 'hang_via', [float(v) for v in via])
         self._move_free('TO_VIEW', 'hang_view', target)
 
     def hang(self, tool, ring_mm, pin_mm):

@@ -356,6 +356,14 @@ class RobotNode(WorkNode):
             return 'joints', self._numbers(f'poses.{name}.joints', value['joints'], 6)
         return 'posx', self._check_point(f'poses.{name}', value, 6)
 
+    def _tcp_pose(self, name):
+        """TCP 좌표여야 하는 자세 (놓는 자리 tray 등). _pose 는 (종류, 값) 을 돌려주므로 값만 꺼낸다
+        (2026-12-03 실물: 값 대신 ('posx', [...]) 가 place_tray 로 가서 ValueError 'posx')."""
+        kind, values = self._pose(name)
+        if kind != 'posx':
+            raise MotionError('CHECK', f'poses.{name} 은 TCP 좌표 6개여야 함 (관절값 불가)', ErrorCode.INVALID_REQUEST)
+        return values
+
     def _hook(self, hook_id):
         if hook_id not in self.cfg.hooks:
             raise MotionError('CHECK', f'unknown hook {hook_id}', ErrorCode.INVALID_REQUEST)
@@ -435,7 +443,7 @@ class RobotNode(WorkNode):
             tool = dict(tool, id=goal.tool_id, grip=grip)   # 그리퍼 값을 Motion 에 넘긴다
             pick_hook = self._hook(goal.pick_hook_id) if goal.pick_from == 'HOOK' else None
             place_hook = self._hook(goal.place_id) if goal.place_to in ('HOOK', 'HANG_VIEW') else None
-            tray = self._pose(goal.place_id) if goal.place_to == 'TRAY' else None
+            tray = self._tcp_pose(goal.place_id) if goal.place_to == 'TRAY' else None
             view = self._hang_view(goal.hook_mm) if goal.place_to == 'HANG_VIEW' else None
 
             # 2) 집기 (HAND 는 이미 쥐고 있음 -> 그대로 쥐고 있는지만 확인)
