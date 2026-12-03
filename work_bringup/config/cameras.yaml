@@ -42,7 +42,6 @@ udp:                          # camera_mode:=udp (송신 쪽 cobot_camera 는 ud
   # 그래서 요청 뒤 stale_seconds + 전송 지연이 지나서 받은 프레임부터 쓴다. 송신 설정을 바꾸면 같이 바꿀 것
   settle_s: 2.5
 min_confidence: 0.5           # 검출 모델 신뢰도 하한 (관제가 받아들이는 기준은 control.yaml vision.min_confidence)
-tray_half_mm: 150             # 트레이 칸 영역 = poses.yaml 놓는 자세 x, y +-이 값. 이 안의 공구는 집지 않고, 차 있으면 놓지 않음
 # 공구 축 계산용 (비전만 씀). 키는 tools.yaml 과 같게
 tools:
   screwdriver: {handle_end: wide,   grasp_offset_mm: null}   # handle_end: PCA 폭 비교 보조 규칙 (wide | narrow)

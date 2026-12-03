@@ -93,7 +93,7 @@
 걸기 보정(`pin - ring`)과 경로 계획은 로봇이 한다.
 
 트레이에서 바로 집는 동작은 없다. 작업자가 다 쓴 공구를 작업대에 놓으면 정리한다.
-- **트레이 칸:** `control.yaml fetch.trays` 순서로 비전이 비었다고 한 첫 칸에 놓는다. 칸 이름은 `poses.yaml` 놓는 자세 이름이고, 영역은 그 자세 x, y ± `cameras.yaml tray_half_mm` 로 계산한다.
+- **놓는 자리:** `control.yaml fetch.trays` 중 `poses.yaml` 자세가 있는 첫 칸에 놓는다. **트레이 칸 점유 규칙은 없앴다** (차 있어도 멈추지 않음, 놓는 자리의 공구도 비전이 다른 공구처럼 찾는다 → 정리 대상). `LocateTools.tray_occupied`·`CheckVision.tray_areas_set` 필드는 호환용으로 남아 있고 쓰지 않는다. 방금 건넨 공구가 놓는 자리에서 `fetch.handed_radius_mm` 안에 있으면 다시 집지 않는다. 나중에 손 위치(MediaPipe)로 건네기로 바뀔 자리.
   다 차 있으면 **집기 전에** 작업자에게 알리고 그 작업만 HOLD 한다 (겹쳐 놓지 않음). 놓는 자세가 비어 있는(null) 칸은 쓰지 않는다.
 - **후크:** 어느 공구든 빈 후크 아무 데나(`board.yaml hooks` 순서로 첫 빈 후크) 건다. side_view 는 어느 후크가 비었는지·무슨 공구가 걸렸는지만 보고, 후크 위치는 `board.yaml` 고정값을 `HookState.point_mm` 으로 준다. 위치가 없는 후크로는 꺼내거나 걸지 않는다.
 - **타공판에서 꺼내기:** 관제가 먼저 `MoveTo('board')`(그 후크 위치의 y, z + x = `robot.yaml board.view_x_mm`, 노드가 계산. 손목 depth 측정 위치)로 보내고, 비전이 손목 RealSense depth 로 잡을 점(3D)을 잰다(`hook_refine`). 그 점을 `PickPlace(HOOK → TRAY).target` 으로 보내면 로봇은 들어가 잡고 빼기만 한다. **카메라는 비전, 로봇은 동작만.**

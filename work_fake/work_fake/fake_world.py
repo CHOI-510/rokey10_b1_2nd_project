@@ -22,12 +22,12 @@ scenario 파라미터
   busy_reject       : 첫 goal 을 거절
   camera_down       : side_view 영상이 없음 (시작 점검 실패 -> STOPPED 시험)
   no_judge_key      : 조립 판단 API 키가 없음 (시작은 READY, 조립 시작만 막힘)
-  trays_full        : 트레이 칸이 모두 차 있음 (FETCH 가 집기 전에 멈추는지)
   hang_not_seen     : 정리 2단계 직전 LocateHang 이 고리·걸쇠를 못 봄 (공구를 쥔 채 멈추는지)
   pendant_estop     : 첫 PickPlace 에서 공구를 든 채 펜던트 비상정지 -> 3초 뒤 버튼을 풂(SAFE_OFF) -> 5초 뒤 공구를 빼냄
   no_hand           : 손 찾기(LocateHand)에서 손이 안 보임
   fist              : 손은 보이지만 주먹 (palm_open=false)
-트레이 공구는 작업자가 쓰고 나서 작업대에 내려놓는다고 가정한다: 조립 판단이 PASS 일 때, 그리고 정리 스캔 때.
+놓는 자리(트레이)의 공구도 작업대 공구처럼 보인다 (트레이 칸 규칙 없음). 작업자가 쓰고 나서 작업대 다른 곳에 내려놓는다고
+가정한다: 조립 판단이 PASS 일 때, 그리고 정리 스캔 때.
 
 펜던트 비상정지를 손으로 흉내 내기 (아무 때나):
   ros2 param set /work_fake_world robot_safety EMERGENCY_STOP   # 버튼 누름 (SAFETY_STOP·NOT_READY 도 가능)
@@ -93,11 +93,6 @@ class FakeWorld(WorkNode):
         if self.scenario == 'heading_unknown':
             self._remove_from_hooks('cutter')
             self.table['cutter'] = (350.0, 120.0)
-        if self.scenario == 'trays_full':
-            for slot, tool in zip(self.tray, ('cutter', 'wrench')):
-                self._remove_from_hooks(tool)
-                self.table.pop(tool, None)
-                self.tray[slot] = tool
         self.capture_count = 0
 
         # 내 파트만 진짜로 붙일 때 해당 쪽 fake 를 끈다 (launch: vision:=true / robot:=true / assembly:=true / hands:=true)
@@ -238,7 +233,8 @@ class FakeWorld(WorkNode):
             elif self.scenario == 'moved_before_stow' and 'hammer' in req.class_filter:
                 self.table.pop('hammer', None)
             items = dict(self.table)
-            res.tray_occupied = sorted(slot for slot, tool in self.tray.items() if tool)
+            items.update({tool: self._drop_xy(slot) for slot, tool in self.tray.items() if tool})   # 놓는 자리 공구도 보인다
+            res.tray_occupied = []
         want = set(req.class_filter)
         res.targets = [self._target(t, xy) for t, xy in items.items()
                        if (not want or t in want) and not self._heading_unsure(t)]
@@ -259,6 +255,10 @@ class FakeWorld(WorkNode):
         res.ring_mm, res.pin_mm, res.confidence = [pin[0] - 2.0, pin[1] - 2.0, pin[2] - 5.0], pin, 0.9
         res.success, res.error_code = True, int(ErrorCode.OK)
         return self._stamp(res)
+
+    def _drop_xy(self, slot):
+        p = self.cfg.poses.get(slot) or [487.0, 0.0]
+        return (float(p[0]), float(p[1]))
 
     def _worker_puts_down_tray_tools(self):
         for slot, tool in self.tray.items():
@@ -467,6 +467,10 @@ class FakeWorld(WorkNode):
                     self.hooks[g.pick_hook_id] = ''
                 elif g.pick_from == 'TABLE' and g.tool_id in self.table:
                     self.table.pop(g.tool_id)
+                elif g.pick_from == 'TABLE' and g.tool_id in self.tray.values():   # 놓는 자리에 있던 공구
+                    for slot, t in self.tray.items():
+                        if t == g.tool_id:
+                            self.tray[slot] = ''
                 else:
                     return ErrorCode.GRASP_FAILED, f'{g.tool_id} not found at {g.pick_hook_id or g.pick_from}'
                 self.held, res.grip_width_mm = g.tool_id, 25.0
@@ -483,12 +487,15 @@ class FakeWorld(WorkNode):
                 res.reached_posx = [0.0] * 6
             if stage == 'HANG' and self.hooks.get(g.place_id):
                 return ErrorCode.HANG_FAILED, f'{g.place_id} occupied'
-            if stage == 'PLACE' and (g.place_id not in self.tray or self.tray[g.place_id]):
-                return ErrorCode.MOTION_FAILED, f'fake: 트레이 칸 {g.place_id} 가 없거나 차 있음 (겹쳐 놓음)'
+            if stage == 'PLACE' and g.place_id not in self.tray:
+                return ErrorCode.MOTION_FAILED, f'fake: 놓는 자리 {g.place_id} 가 없음'
             if stage == 'RELEASE':
                 if g.place_to == 'HOOK':
                     self.hooks[g.place_id] = 'wrench' if self.scenario == 'wrong_tool_hung' else g.tool_id
                 else:
+                    if self.tray[g.place_id]:                     # 트레이 칸 규칙 없음: 먼저 있던 공구는 옆으로 밀린 것으로
+                        x, y = self._drop_xy(g.place_id)
+                        self.table[self.tray[g.place_id]] = (x - 60.0, y)
                     self.tray[g.place_id] = g.tool_id
                 self.held = ''
             return None

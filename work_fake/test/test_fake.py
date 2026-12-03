@@ -102,12 +102,11 @@ def test_check_scenarios(world):
     assert not ask(world.check_judge, SelfCheck).success and ask(world.check_robot, SelfCheck).success
 
 
-def test_tray_slots_are_reported_and_cleared_by_worker(world):
+def test_tool_at_drop_spot_is_seen_like_a_table_tool(world):
+    """트레이 칸 규칙 없음: 놓는 자리의 공구도 작업대 공구처럼 target 으로 보이고, tray_occupied 는 항상 비어 있다"""
     world.tray['tray'] = 'wrench'
-    r = ask(world.locate, LocateTools, view_id='top_view', class_filter=['cutter'])
-    assert list(r.tray_occupied) == ['tray']                    # 공구 하나만 찾을 때는 그대로
-    r = ask(world.locate, LocateTools, view_id='top_view')      # 전체 스캔 = 작업자가 다 쓴 공구를 내려놓음
-    assert list(r.tray_occupied) == [] and 'wrench' in [t.class_id for t in r.targets]
+    r = ask(world.locate, LocateTools, view_id='top_view', class_filter=['wrench'])
+    assert list(r.tray_occupied) == [] and [t.class_id for t in r.targets] == ['wrench']
 
 
 def test_person_fixes_camera_at_runtime(world):
