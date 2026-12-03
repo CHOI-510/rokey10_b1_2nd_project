@@ -1,4 +1,5 @@
-"""HandOff phases. received denotes completed gripper opening, not physical receipt."""
+"""HandOff 단계 (PICK_HOME -> APPROACH -> TRANSFER).
+received 는 그리퍼를 열고 복귀까지 마쳤다는 뜻이다. 사람이 잡았는지는 감지하지 않는다."""
 from work_common.errors import ErrorCode
 from work_common.stamps import to_ns
 from work_common.types import RobotGrip, RobotMotion, RobotSafety
@@ -6,8 +7,6 @@ from work_interfaces.action import HandOff
 from .motion import MotionError
 from .handoff_math import scan_candidate, presentation_candidate
 import math
-import os
-import json
 import time
 import numpy as np
 
@@ -16,12 +15,15 @@ class Handoff:
     def __init__(self, node):
         self.n = node
         self.session = None
-        self.reference = node.declare_parameter('handoff_reference_xyz', [400.,0.,300.]).value
-        self.tilt = node.declare_parameter('handoff_scan_tilt_deg',15.).value
-        self.pitch = node.declare_parameter('handoff_pitch_deg',75.).value
-        # Initial geometry candidates, not measured tool-specific calibration.
-        self.offset = node.declare_parameter('handoff_handle_offset_mm',json.loads(os.getenv('WORK_HANDOFF_HANDLE_OFFSET_MM','[0.0,50.0,0.0]'))).value
-        self.clearance = node.declare_parameter('handoff_clearance_base_mm',json.loads(os.getenv('WORK_HANDOFF_CLEARANCE_MM','[0.0,0.0,30.0]'))).value
+        # robot.yaml handoff: 의 값이 기본. 아직 실측 전 초기값이라 실기에서 켜기 전에 확인한다.
+        hc = node.cfg.load('robot').get('handoff') or {}
+        def param(name, key, default):
+            return node.declare_parameter(name, hc.get(key, default)).value
+        self.reference = param('handoff_reference_xyz', 'reference_xyz_mm', [400., 0., 300.])
+        self.tilt = param('handoff_scan_tilt_deg', 'scan_tilt_deg', 15.)
+        self.pitch = param('handoff_pitch_deg', 'pitch_deg', 75.)
+        self.offset = param('handoff_handle_offset_mm', 'handle_offset_mm', [0., 50., 0.])
+        self.clearance = param('handoff_clearance_base_mm', 'clearance_mm', [0., 0., 30.])
 
     def fail(self,msg,code=ErrorCode.INVALID_REQUEST):
         raise MotionError('HANDOFF',msg,code)
@@ -50,7 +52,14 @@ class Handoff:
         key=(goal.job_id,goal.tool_id)
         if not all(key): self.fail('job_id and tool_id required')
         if goal.phase == G.PICK_HOME:
-            if self.session is not None: self.fail('previous session not finished; recover first')
+            if self.session is not None:
+                # 이전 전달이 중간에 멈춘 기록. 그리퍼가 비었으면(사람이 공구를 빼 감) 기록만 지우고 새로 시작한다.
+                _, grip, _ = n.motion.state()
+                if grip != RobotGrip.EMPTY:
+                    self.fail('이전 손 전달의 공구를 아직 들고 있음: 공구를 빼거나 정리한 뒤 다시 요청')
+                n.event(f'handoff: 이전 전달 기록 정리 ({self.session[0][1]}, 그리퍼 비어 있음)',
+                        stage='HANDOFF', job_id=goal.job_id)
+                self.session = None
             self.state(RobotGrip.EMPTY)
             tool=n.cfg.tools.get(goal.tool_id)
             if tool is None or goal.pick_from not in ('HOOK','TABLE'): self.fail('unknown tool/source')
@@ -122,7 +131,7 @@ class Handoff:
             if kind=='joints': m.move_joints('home',home)
             else: m.move_to(home)
             res.reached_posx=n._numbers('home actual',m.current_posx(),6)
-            # Team must agree on this convention: opening + return, not sensed human receipt.
+            # received = 그리퍼를 열고 복귀까지 마침. 사람이 실제로 잡았는지는 감지하지 않는다 (팀 합의로 바꿀 수 있음).
             res.received=True
             self.session=None
             return

@@ -119,6 +119,14 @@ moveit:
     operator_zone_y_mm: -321  # 이보다 -y 는 작업자 구역 (계획이 피해 감)
     operator_zone_depth_mm: 1000
     operator_zone_height_mm: 2000
+# 손으로 공구 전달 (HandOff, robot_node 가 읽음). 전부 실측 전 초기값 - 실기에서 손 전달을 켜기 전에 확인할 것
+#   사람 손 쪽으로 움직이는 동작이다. 속도 제한은 아직 따로 없음 (실기 전 확인 항목)
+handoff:
+  reference_xyz_mm: [400.0, 0.0, 300.0]   # 손목으로 손을 볼 때 TCP 위치. 방향만 손 쪽으로 돌린다
+  scan_tilt_deg: 15.0                     # 손을 내려다보는 기울기
+  pitch_deg: 75.0                         # 공구를 내밀 때 손잡이를 세우는 각도 (부호는 실물로 확인)
+  handle_offset_mm: [0.0, 50.0, 0.0]      # TCP -> 손잡이 중심 (툴 좌표). 공구별 실측 필요, y > 0
+  clearance_mm: [0.0, 0.0, 30.0]          # 손바닥 위로 띄우는 거리 (base)
 # 후크에 걸기 (DsrMotion 만 읽음, 가정값 - 실물 미검증). d = pin - ring 만큼 옮겨 건다
 hang:
   entry_mm: 60                # 걸쇠 앞 이만큼에서 시작해 +x 로 들어간다
