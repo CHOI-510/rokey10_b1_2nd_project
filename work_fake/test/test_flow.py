@@ -144,10 +144,11 @@ def test_fetch_then_tidy_hangs_tool_back():
 
 
 def test_heading_unknown_tool_is_left_on_table():
-    """비전이 손잡이 쪽을 못 정한 공구는 결과에서 빠진다 -> 정리하지 않고 작업대에 남는다 (멈추지 않음)"""
+    """손목 비전이 손잡이 쪽을 못 정한 공구는 집지 않는다 -> 작업대에 남고 정리는 재스캔 횟수에서 끝난다 (멈추지 않음)"""
     w = make_world('heading_unknown')
     n = make_control(w)
     assert command(n, 'TIDY').accepted
     run_all(n)
-    assert 'cutter' in w.table and not n.stopped
-    assert not any(r[0] == 'STOW' and r[1] == 'cutter' for r in results(n))
+    assert 'cutter' in w.table and not n.stopped and not w.held
+    stows = [r for r in results(n) if r[0] == 'STOW' and r[1] == 'cutter']
+    assert stows and all(r[2] == 'HOLD' and r[3] == 'heading_unknown_near_table:cutter' for r in stows)

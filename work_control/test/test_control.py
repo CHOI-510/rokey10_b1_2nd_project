@@ -242,7 +242,8 @@ def _near(tool='hammer', hook='H02'):
 
 
 def _hammer(x=400.0):
-    return GraspTarget(class_id='hammer', point_mm=[x, 0.0, 15.0], heading_known=True, confidence=0.9)
+    """table_scan(top_view): 마스크 중심 XY 만 (촬영 위치 전용). yaw 0, 방향 모름"""
+    return GraspTarget(class_id='hammer', point_mm=[x, 0.0, 15.0], yaw_deg=0.0, heading_known=False, confidence=0.9)
 
 
 def _above(x=400.0, yaw=0.0, heading=True, tool='hammer'):
@@ -271,12 +272,12 @@ def test_stow_checks_tool_class(node, hung, ok):
 
 
 def test_stow_does_not_pick_unknown_heading(node):
-    """방향 모르는 공구는 비전이 빼지만, 혹시 top_view·손목 둘 다 모르면 집기 전에 멈춘다"""
-    unsure = GraspTarget(class_id='hammer', point_mm=[400.0, 0.0, 15.0], heading_known=False, confidence=0.9)
-    node.io.responses = [_board(H01=''), _targets(unsure), _above(heading=False)]
+    """손목도 손잡이 쪽을 모르면 집기 전에 멈춘다 (top_view 는 원래 방향을 주지 않는다)"""
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _above(heading=False)]
     with pytest.raises(TaskEnd) as e:
         tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))
-    assert e.value.reason == 'heading_unknown' and node.io.picks == [] and len(node.io.requests) == 3
+    assert e.value.reason == 'heading_unknown_near_table:hammer' and not e.value.pause
+    assert node.io.picks == [] and len(node.io.requests) == 3 and '방향' in node.said[-1]
 
 
 def test_stow_hangs_in_two_steps_with_ring_and_pin(node):
@@ -378,13 +379,22 @@ def test_fetch_from_table_needs_wrist_depth(node):
     assert not any(m.pose_name == 'table' for m in node.io.moves)              # 공구 위로 가지도 않음
 
 
-@pytest.mark.parametrize('wrist_yaw, top_yaw, want', [(10.0, 0.0, 10.0), (190.0, 0.0, 10.0), (350.0, 170.0, 170.0)])
-def test_table_refine_borrows_top_heading(node, wrist_yaw, top_yaw, want):
-    """손목이 머리 방향을 모르면 yaw 축은 손목, 방향은 top_view (yaw / yaw+180 중 가까운 쪽)"""
-    top = GraspTarget(class_id='hammer', point_mm=[400.0, 0.0, 15.0], yaw_deg=top_yaw, heading_known=True, confidence=0.9)
-    node.io.responses = [_above(yaw=wrist_yaw, heading=False)]
-    t = TaskContext(node, Job(JobKind.STOW, 'hammer')).refine_on_table('hammer', top)
-    assert t.heading_known and abs(t.yaw_deg - want) < 1e-6
+@pytest.mark.parametrize('top_heading', [False, True])
+def test_table_refine_never_borrows_top_heading(node, top_heading):
+    """top_view 의 yaw·방향은 자리 표시일 뿐: 손목이 방향을 모르면 top_view 가 뭐라 하든 멈춘다"""
+    top = GraspTarget(class_id='hammer', point_mm=[400.0, 0.0, 15.0], yaw_deg=30.0, heading_known=top_heading,
+                      confidence=0.9)
+    node.io.responses = [_above(yaw=200.0, heading=False)]
+    with pytest.raises(TaskEnd) as e:
+        TaskContext(node, Job(JobKind.FETCH, 'hammer')).refine_on_table('hammer', top)
+    assert e.value.reason == 'heading_unknown_near_table:hammer' and node.io.picks == []
+
+
+def test_table_refine_uses_wrist_point_and_yaw_only(node):
+    """잡을 점·yaw·방향은 손목 결과 그대로 (top_view 값으로 바꾸지 않는다)"""
+    node.io.responses = [_above(yaw=200.0)]
+    t = TaskContext(node, Job(JobKind.FETCH, 'hammer')).refine_on_table('hammer', _hammer())
+    assert list(t.point_mm) == [403.0, -2.0, 40.0] and t.yaw_deg == 200.0 and t.heading_known
 
 
 def test_fetch_from_board_not_found_near_holds_before_pick(node):

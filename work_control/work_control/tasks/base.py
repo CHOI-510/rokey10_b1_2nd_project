@@ -157,11 +157,12 @@ class TaskContext:
         hold('no_drop_pose')
 
     def refine_on_table(self, tool, rough):
-        """table_scan의 SEG 중심 XY는 촬영 위치 전용. 파지점·방향은 손목 RGB-D만 사용한다."""
+        """작업대에서 집기 직전 (FETCH·STOW 공통). rough = table_scan(top_view) 결과.
+        top_view 는 마스크 중심 XY 만 준다 (yaw 0, heading_known False) -> 촬영 위치 전용, 잡을 점으로 쓰지 않는다.
+        로봇이 그 위(MoveTo 'table', robot.yaml table.view_*)로 가서 손목 RGB-D 로 잡을 점·yaw·방향을 잰다.
+        못 찾거나 손목도 방향(손잡이 쪽)을 모르면 알리고 멈춘다 (아직 쥐기 전이라 pause 하지 않는다).
+        table_refine 이 손목 카메라 + pose table 인지는 시작할 때 startup.config_problems 가 검사한다."""
         name = self.tool_name(tool)
-        v = self.cfg.control['views']['table_refine']
-        if v.get('view') != 'robot_view' or v.get('pose') != 'table' or not self.cfg.is_wrist(v['view']):
-            hold('table_refine_requires_wrist_table_view')
         self.require_ready('table_refine', f'손목 카메라 준비가 안 돼서 {name}를 작업대에서 집을 수 없어요.')
         near = self.locate('table_refine', [tool], point=rough.point_mm)
         if not near:
@@ -170,7 +171,7 @@ class TaskContext:
         # Coarse yaw is a placeholder. Never borrow it or use a coarse pose to grip.
         target = near[0]
         if not target.heading_known:
-            self.announce(f'{name}의 손잡이 방향을 모르겠어요.')
+            self.announce(f'{name} 손잡이 방향을 모르겠어요. 작업대에 다시 놓아 주세요.')
             hold(f'heading_unknown_near_table:{tool}')
         d = math.hypot(target.point_mm[0] - rough.point_mm[0], target.point_mm[1] - rough.point_mm[1])
         self.event(f'{tool} 손목 depth {[round(v) for v in target.point_mm]} yaw {target.yaw_deg:.0f} '
@@ -290,11 +291,6 @@ def _code(value):
         return ErrorCode(value).name
     except ValueError:
         return f'code={value}'
-
-
-def _angle_diff(a, b):
-    """a - b 를 [-180, 180) 으로."""
-    return (float(a) - float(b) + 180.0) % 360.0 - 180.0
 
 
 def _finite(target):
