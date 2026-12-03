@@ -27,8 +27,8 @@ joint_limits:
     has_acceleration_limits: true
     max_acceleration: 3.14
     has_position_limits: true
-    min_position: -2.618   # -150 deg
-    max_position: 2.618
+    min_position: -2.3562   # -135 deg (실제 컨트롤러 범위, 알람 1207 2026-12-03)
+    max_position: 2.3562
   joint_4:
     has_velocity_limits: true
     max_velocity: 3.927

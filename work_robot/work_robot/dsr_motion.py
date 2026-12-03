@@ -29,7 +29,8 @@ POLL_S = 0.1
 SERVICE_TIMEOUT_S = 1.0
 DR_QSTOP = 1                   # MoveStop.stop_mode
 CONTROL_RESET_SAFET_OFF = 3    # SetRobotControl
-JOINT_LIMIT_DEG = (360.0, 360.0, 150.0, 360.0, 360.0, 360.0)   # M0609 (J3 +-150)
+JOINT_LIMIT_DEG = (360.0, 360.0, 135.0, 360.0, 360.0, 360.0)   # 실제 컨트롤러 관절 범위 (J3 +-135, 알람 1207 2026-12-03)
+JOINT_MARGIN_DEG = 0.5   # 한계에서 이만큼 안쪽 관절해만 쓴다 (135.1 처럼 경계에서 거부되지 않게)
 
 # robot.yaml 에 없을 때 쓰는 값 (DsrMotion 만 읽는 키). 출처: core_project pegboard_core.DEFAULTS / pegboard.yaml 실측
 DEFAULTS = {
@@ -528,6 +529,8 @@ class DsrMotion(Motion):
             if math.dist(back[:3], pose[:3]) > 1.0 or angle_between(back[3:6], pose[3:6]) > 1.0:
                 continue
             q = unwrap_joints(q, cur)
+            if any(abs(v) > lim - JOINT_MARGIN_DEG for v, lim in zip(q, JOINT_LIMIT_DEG)):
+                continue                             # 컨트롤러가 거부할 관절해 (예: J3 135.1 > 135)
             if any(math.dist(q, f[0]) < 0.5 for f in found):
                 continue
             found.append((q, max(abs(a - b) for a, b in zip(q, cur))))
@@ -882,8 +885,9 @@ class DsrMotion(Motion):
         above = shifted(place, dz=float(pl['clear_mm']))
         cur = self.current_posx()
         if angle_between(cur[3:6], place[3:6]) > 30.0:      # 판에서 꺼낸 뒤 (그리퍼가 판 방향)
-            carry = [above[0], above[1], max(cur[2], above[2]), *cur[3:6]]
-            self._move_free('PLACE', 'carry', carry)          # 판 방향 자세 사이의 큰 이동은 관절 공간 (특이점 회피)
+            # 예전에는 판 방향 그대로 매트 위(x 487)까지 옮긴 뒤(carry) 돌렸는데, 그 자세는 팔이 접혀 J3 135.1 로
+            # 컨트롤러가 거부했다 (2026-12-03 실물). 충돌은 MoveIt 이 장면(판 · 책상 · 매트 · 쥔 공구)으로 검사하므로
+            # 돌리면서 바로 놓기 위로 간다 (관절 공간)
             self._move_free('PLACE', 'place_above', above)
         else:                                              # 작업대에서 집은 뒤 (이미 아래 방향)
             self._movel('PLACE', 'place_above', [above[0], above[1], max(cur[2], above[2]), *above[3:6]], fast=True)
