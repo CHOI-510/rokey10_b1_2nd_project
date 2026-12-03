@@ -18,6 +18,7 @@ robot:
   vel_fast: [100, 60]         # 빈 공간 평행이동
   acc_fast: [200, 120]
   home_joints: [0, -55, 116, 0, 85, 90]   # 대기 자세 관절값 (deg, 팀 결정 2026-12-03). poses.yaml home 으로 가는 요청은 이 관절값으로 간다 (3축 116, 한계 +-135)
+  view_assembly_joints: [0, -31, 112, 0, 71, 90]   # 조립 확인 촬영 자세 관절값 (deg, 팀 결정 2026-12-03). poses.yaml view_assembly 로 가는 요청은 이 관절값으로 간다
   singularity: var_vel        # 직선 이동이 특이점 근처를 지날 때 속도를 줄임 (avoid | task_stop | var_vel). 가상에서 판 방향 movel 이 J6 속도 초과로 보호 정지했음
 gripper:
   model: OnRobot RG2
@@ -40,16 +41,16 @@ workspace_mm: {x: [150, 890], y: [-300, 300], z: [20, 650]}
 #   command_mm: 잡을 때 보내는 폭. 공구보다 좁게 보내야 force_n 으로 조인다 (= width_mm - 10, 조정 가능)
 #   force_n   : 잡는 힘
 grip:
-  screwdriver: {width_mm: 24.0, open_mm: 44.0, command_mm: 14.0, force_n: 20}
-  hammer:      {width_mm: 20.0, open_mm: 40.0, command_mm: 10.0,  force_n: 20}
-  wrench:      {width_mm: 26.0, open_mm: 46.0, command_mm: 16.0, force_n: 20}
-  cutter:      {width_mm: 37.0, open_mm: 57.0, command_mm: 27.0, force_n: 20}
+  screwdriver: {width_mm: 24.0, open_mm: 44.0, command_mm: 14.0, force_n: 30}
+  hammer:      {width_mm: 20.0, open_mm: 40.0, command_mm: 10.0,  force_n: 30}
+  wrench:      {width_mm: 26.0, open_mm: 46.0, command_mm: 16.0, force_n: 30}
+  cutter:      {width_mm: 37.0, open_mm: 57.0, command_mm: 27.0, force_n: 30}
 # 타공판에서 꺼내기 (HOOK -> TRAY)
 #   1) MoveTo('board'): 그 후크 위치(board.yaml)의 y, z, x = view_x_mm, 방향 abc_deg -> 비전이 손목 depth 로 잡을 점을 잰다
 #   2) PickPlace: 그 점 앞 approach_mm 에서 들어가 잡고 lift_mm 들어 올려 뺀다 (1 의 측정 위치와는 별개)
 board:
   view_x_mm: 700              # 손목 카메라 depth 측정 위치 (base x). x 450 은 후크 z 350 에서 두산 자기 충돌(알람 9012)로 멈춤 (가상 2026-12-03)
-  view_z_mm: 287              # depth 측정 높이 (base z) 고정. y 는 후크(공구)마다 board.yaml 값. null 이면 후크 z
+  view_z_mm: 267              # depth 측정 높이 (base z) 고정 (2026-12-03 287 -> 267, 3축 최대 약 119). y 는 후크(공구)마다 board.yaml 값. null 이면 후크 z
   abc_deg: [0.0, 90.0, 90.0]  # 그리퍼(손목 카메라)가 판(+x)을 향하는 방향 (ZYZ). 우리 티칭값 [0, 90, 87.6~89.5] 기준 (카메라가 그리퍼 위)
   approach_mm: 100            # 잡을 점 앞 이만큼(-x)에서 직선으로 들어간다 (core_project 실물 시험값)
   lift_mm: 30                 # 잡은 뒤 들어 올려 걸쇠에서 빼는 높이
@@ -81,7 +82,7 @@ place:
 # 작업대에서 집기 (DsrMotion 만 읽음, 가정값 - 실물 미검증)
 table:
   approach_mm: 100            # 잡는 자세 위 이만큼에서 내려간다
-  grasp_dz_mm: 25             # 잡는 TCP z = 작업대 윗면(cameras.yaml top_view.table_z_mm, 없으면 point z) + 이 값 (핑거 끝 약 3 mm 위)
+  grasp_dz_mm: 24             # 잡는 TCP z = 작업대 윗면(cameras.yaml top_view.table_z_mm, 없으면 point z) + 이 값 (핑거 끝 약 2 mm 위, 2026-12-03 25 -> 24)
   lift_mm: 100
   yaw_offset_deg: -90         # 툴 +X = yaw_deg + 이 값 -> 손잡이→머리 = 툴 -Y (카메라 반대쪽). 손가락이 툴 X 로 벌어지는 우리 RG2 기준
 # MoveIt (DsrMotion 만 읽음). 큰 이동은 move_group 으로 충돌 없는 경로를 계획하고 DSR movej/movesj 로 실행한다

@@ -234,7 +234,7 @@ def test_table_grasp_puts_head_away_from_camera():
         head = [math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0.0]
         assert -R[:, 1] == pytest.approx(head, abs=1e-9)                       # 머리 = 툴 -Y
         assert R[:, 0] @ head == pytest.approx(0.0, abs=1e-9)                  # 손가락 벌림 축 ⟂ 공구 축
-        assert R[:, 2] == pytest.approx([0, 0, -1], abs=1e-9) and m.dr.pose[2] == pytest.approx(27.2 + 25)
+        assert R[:, 2] == pytest.approx([0, 0, -1], abs=1e-9) and m.dr.pose[2] == pytest.approx(27.2 + 24)
     assert zyz_matrix(0.0, 90.0, 90.0)[:, 1] == pytest.approx([0, 0, 1], abs=1e-9)    # 걸기 자세: 툴 +Y(카메라·고리) = 위
 
 
@@ -321,6 +321,26 @@ def test_home_goes_by_joint_values_not_ik():
     m.p['robot']['home_joints'] = None                                 # 설정이 없으면 home 도 역기구학
     ik_calls.clear()
     m.move_to(home_x)
+    assert ik_calls != []
+
+
+def test_view_assembly_goes_by_joint_values_not_ik():
+    """조립 확인 자세도 팀이 관절값 (0, -31, 112, 0, 71, 90) 으로 정했다 -> poses.yaml view_assembly 좌표 요청은 그 관절값으로."""
+    view_q = [0.0, -31.0, 112.0, 0.0, 71.0, 90.0]
+    view_x = [306.4, 6.1, 253.4, 0.0, 152.0, 90.0]
+    m = motion(pose=[541.0, -36.8, 353.5, 2.3, 91.0, 90.2])
+    m.cfg.poses['home'] = [169.0, 6.0, 276.0, 0.0, 146.0, 90.0]
+    m.cfg.poses['view_assembly'] = view_x
+    m.p['robot']['home_joints'] = [0.0, -55.0, 116.0, 0.0, 85.0, 90.0]
+    m.p['robot']['view_assembly_joints'] = view_q
+    ik_calls = []
+    orig_ikin, orig_fkin = m.dr.ikin, m.dr.fkin
+    m.dr.ikin = lambda *a: ik_calls.append(1) or orig_ikin(*a)
+    m.dr.fkin = lambda q, ref: list(view_x) if list(q) == view_q else orig_fkin(q, ref)
+    m.move_to([306.0, 3.6, 256.8, 180.0, -151.0, -90.0])                # 펜던트 값 (같은 자세의 다른 ZYZ 표기, 반올림 차이)
+    assert ik_calls == [] and m.dr.q == view_q and m.dr.log[-1][0] == 'movej'
+    m.p['robot']['view_assembly_joints'] = None                         # 설정이 없으면 역기구학
+    m.move_to(view_x)
     assert ik_calls != []
 
 

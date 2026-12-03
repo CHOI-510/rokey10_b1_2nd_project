@@ -250,7 +250,7 @@ def test_gripper_gets_command_width_not_expected_width(node):
                      grip=lambda *a: sent.append(a), grip_width=lambda: 25.0,
                      **{k: (lambda *a: None) for k in ('approach_board', 'leave_board', 'place_tray',
                                                        'release', 'retreat')})
-    assert node.do_pick_place(pick()).success and sent == [(20.0, 20.0)]
+    assert node.do_pick_place(pick()).success and sent == [(20.0, 30.0)]   # robot.yaml 폭 · 힘 30 N
 
 
 def test_bad_reached_pose_is_failure(node):
