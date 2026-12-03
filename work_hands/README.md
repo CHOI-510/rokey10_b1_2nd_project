@@ -64,7 +64,19 @@ ros2 topic echo /work/hands/stream/result
 ros2 run rqt_image_view rqt_image_view
 ```
 
-미리보기에는 손 관절·경계 상자·손바닥 중심과 `HAND open=... score=...` 또는 `NO HAND`를 표시한다.
+미리보기에는 검출된 손 모두의 관절·경계 상자·손바닥 중심을 표시한다.
+화면 위쪽에는 `HANDS: 2`와 같은 개수가, 각 손 옆에는 `Left open=... score=...` 또는
+`Right open=... score=...`가 표시된다. Left는 파란색, Right는 초록색이다.
+좌우는 화면상의 위치가 아니라 사람의 신체 기준이며, 분류할 수 없는 라벨은 `Unknown`으로 표시한다.
+송신 영상 자체가 좌우 반전된 경우 `-p input_is_mirrored:=true`로 좌우 라벨만 보정한다.
+화면과 픽셀 좌표를 뒤집지는 않는다. 거울 영상에 따른 라벨 반전은
+[MediaPipe 공식 설명](https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker?tab=Python)을 따른다.
+
+`result` JSON의 `hands` 배열에는 손별 `handedness`, `palm_open`, `confidence`, `pixel_uv`가 있고,
+`hand_count`는 신뢰도 필터를 통과한 손의 개수다. `status=ok`이고 손이 없으면 `hands=[]`,
+`hand_count=0`이며 영상/추론 문제 시에는 둘 다 null이다.
+기존 최상위 `pixel_uv`, `confidence`, `palm_open`, `handedness`는 가장 큰 손 하나의 값이다.
+손 순서는 면적순이며 추적 ID가 아니다. 한 프레임에서 같은 좌우 라벨이 나올 수도 있고 강제로 바꾸지 않는다.
 상태 토픽은 `std_msgs/String`의 JSON이며 `status=ok`일 때만 `found`가 true/false다.
 영상 대기(`waiting`), 수신/촬영 시각 만료(`stale`), 디코딩·추론 오류(`error`)에서는 `found=null`이다.
 영상이 끊기면 새 미리보기를 발행하지 않으므로 뷰어의 마지막 화면과 함께 상태 토픽을 확인한다.
@@ -99,7 +111,9 @@ source install/setup.bash
 ```
 
 ## 검출 방식
-- 최대 `detector.num_hands`개를 검출하고, 랜드마크의 화면상 경계 상자 면적이 가장 큰 손 하나를 선택한다.
+- `detect_all()`은 최대 `detector.num_hands`개(기본 2)의 손과 각각의 좌우 분류·랜드마크를 반환한다.
+  스트림은 이 손들을 모두 표시한다. 스트림의 `-p num_hands:=2`로 상한을 지정할 수도 있다.
+- 기존 단일 손 서비스/사진 시험의 `detect()`는 호환성을 위해 가장 큰 손 하나를 반환한다.
 - 손목과 네 손가락 뿌리(0, 5, 9, 13, 17)의 평균을 손바닥 중심 픽셀로 반환한다.
 - `palm_open`은 엄지를 제외한 네 손가락의 PIP 각도와 손목으로부터의 거리를 이용한 휴리스틱이다.
   손바닥 앞/뒷면이나 물건을 받을 준비 여부를 구별하지 않는다. 가림·기울기·실제 작업 환경에 대한 검증이 필요하다.

@@ -33,6 +33,13 @@ class LatestFrame:
         self.received_at = self.clock()
         self.pending = msg
 
+    def status(self):
+        if self.received_at is None:
+            return 'waiting'
+        if self.clock() - self.received_at > self.timeout_s:
+            return 'stale'
+        return 'frame' if self.pending is not None else 'idle'
+
     def take(self):
         if self.received_at is None:
             return 'waiting', None

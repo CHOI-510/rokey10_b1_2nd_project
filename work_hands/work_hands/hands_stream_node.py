@@ -47,6 +47,9 @@ class HandsStreamNode(Node):
             raise ValueError('min_confidence 는 0~1 이어야 함')
         options = dict(hcfg.get('detector', {}))
         options['model_path'] = self.declare_parameter('model_path', options.get('model_path', '')).value
+        options['num_hands'] = self.declare_parameter('num_hands', options.get('num_hands', 2)).value
+        options['input_is_mirrored'] = self.declare_parameter(
+            'input_is_mirrored', options.get('input_is_mirrored', False)).value
         self.detector = HandDetector(**options)
         if not self.detector.ready:
             self.get_logger().error(self.detector.reason)
@@ -70,7 +73,8 @@ class HandsStreamNode(Node):
     def publish_status(self, status, reason='', **fields):
         # 손 없음(False)과 영상/검출기 문제(null)를 구별한다.
         data = dict(view_id=self.view, status=status, reason=reason, found=None,
-                    palm_open=None, confidence=None, pixel_uv=None)
+                    palm_open=None, confidence=None, pixel_uv=None, handedness=None,
+                    hand_count=None, hands=None)
         data.update(fields)
         now = time.monotonic()
         if status != 'ok' and status == self._last_status and now - self._last_status_at < 1.0:
@@ -101,24 +105,29 @@ class HandsStreamNode(Node):
         started = time.monotonic()
         try:
             bgr = decode_frame(msg, self.compressed)
-            hand = self.detector.detect(bgr)
-            if hand is not None:
+            detected = self.detector.detect_all(bgr)
+            for hand in detected:
                 check_hand(hand, bgr.shape[1], bgr.shape[0])
-            found = hand is not None and hand.confidence >= self.min_confidence
+            hands = [hand for hand in detected if hand.confidence >= self.min_confidence]
+            hand = hands[0] if hands else None
+            found = bool(hands)
             elapsed = time.monotonic() - started
             if elapsed > self.frames.timeout_s or (age_s is not None and age_s + elapsed > self.frames.timeout_s):
                 self.publish_status('stale', '추론 시간 초과')
                 return
             self.publish_status('ok', found=found, palm_open=bool(found and hand.palm_open),
+                                hand_count=len(hands),
+                                hands=[dict(handedness=h.handedness, palm_open=h.palm_open,
+                                            confidence=h.confidence, pixel_uv=[h.u, h.v]) for h in hands],
+                                handedness=hand.handedness if hand else None,
                                 confidence=hand.confidence if hand else 0.0,
                                 pixel_uv=[hand.u, hand.v] if found else None,
                                 stamp=dict(sec=stamp.sec, nanosec=stamp.nanosec),
                                 frame_id=msg.header.frame_id, source_age_s=age_s,
                                 inference_ms=elapsed * 1000.0)
-            label = 'NO HAND'
-            if found:
-                draw_hand(bgr, hand, getattr(self.detector, 'last_landmarks', None))
-                label = f'HAND open={hand.palm_open} score={hand.confidence:.2f}'
+            label = f'HANDS: {len(hands)}' if hands else 'NO HAND'
+            for hand in hands:
+                draw_hand(bgr, hand, hand.landmarks)
             cv2.putText(bgr, label, (12, 28), cv2.FONT_HERSHEY_SIMPLEX, .65, (0, 255, 255), 2)
             self.preview.show(bgr)
             ok, jpg = cv2.imencode('.jpg', bgr)

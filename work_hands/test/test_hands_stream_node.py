@@ -7,9 +7,14 @@ import numpy as np
 import pytest
 from sensor_msgs.msg import CompressedImage, Image
 
-from work_hands.hand_point import Hand
+from work_hands.hand_detector import HandDetection
 from work_hands.hands_stream_node import HandsStreamNode
 from work_hands.stream import LatestFrame
+
+
+def hand(side='Right', confidence=.9, x=20.):
+    points = np.array([(x, 30.)] * 21)
+    return HandDetection(x, 30., True, confidence, side, points, 100.)
 
 
 class Publisher:
@@ -24,7 +29,7 @@ class Publisher:
 def stream():
     # Node 생성/DDS 없이 실제 노드의 프레임 처리·출력 메서드를 시험한다.
     node = NS(view='robot_view', compressed=True, min_confidence=.6,
-              detector=NS(ready=True, detect=lambda _: Hand(20., 30., True, .9)),
+              detector=NS(ready=True, detect_all=lambda _: [hand()]),
               frames=LatestFrame(1.5), result_pub=Publisher(), preview_pub=Publisher(),
               _last_status=None, _last_status_at=0.,
               preview=NS(show=lambda _: None, poll=lambda: None, status=lambda *args: None),
@@ -58,7 +63,7 @@ def test_stream_outputs_result_and_preview(stream):
 
 def test_no_hand_is_distinct_from_no_video(stream):
     assert process(stream)['found'] is None
-    stream.detector.detect = lambda _: None
+    stream.detector.detect_all = lambda _: []
     stream.frames.put(frame())
     result = process(stream)
     assert result['status'] == 'ok' and result['found'] is False
@@ -85,3 +90,35 @@ def test_raw_stream_frame(stream):
     msg.header.stamp.sec = 10
     stream.frames.put(msg)
     assert process(stream)['found'] is True
+
+
+def test_both_hands_are_published_and_drawn(stream, monkeypatch):
+    drawn = []
+    monkeypatch.setattr('work_hands.hands_stream_node.draw_hand',
+                        lambda image, hand, landmarks: drawn.append(hand.handedness))
+    stream.detector.detect_all = lambda _: [hand('Right'), hand('Left', x=70.)]
+    stream.frames.put(frame())
+    result = process(stream)
+    assert result['hand_count'] == 2
+    assert [h['handedness'] for h in result['hands']] == ['Right', 'Left']
+    assert [h['pixel_uv'] for h in result['hands']] == [[20., 30.], [70., 30.]]
+    assert drawn == ['Right', 'Left']
+    assert result['pixel_uv'] == [20., 30.]  # 기존 단일 손 필드 호환
+
+
+def test_low_score_filters_each_hand_separately(stream):
+    stream.detector.detect_all = lambda _: [hand('Right', .55), hand('Left', .9, x=70.)]
+    stream.frames.put(frame())
+    result = process(stream)
+    assert result['hand_count'] == 1
+    assert result['hands'][0]['handedness'] == 'Left'
+    assert result['handedness'] == 'Left'
+
+
+def test_empty_hands_and_unavailable_are_distinct(stream):
+    waiting = process(stream)
+    assert waiting['hands'] is None and waiting['hand_count'] is None
+    stream.detector.detect_all = lambda _: []
+    stream.frames.put(frame())
+    empty = process(stream)
+    assert empty['hands'] == [] and empty['hand_count'] == 0

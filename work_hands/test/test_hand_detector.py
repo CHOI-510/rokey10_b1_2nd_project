@@ -91,3 +91,33 @@ def test_close_is_idempotent(backend):
     assert calls.closed and not detector.ready
     with pytest.raises(ValueError):
         detector.detect(np.zeros((10, 10, 3), np.uint8))
+
+
+@pytest.mark.parametrize('mirrored, expected', [(False, ['Left', 'Right']), (True, ['Right', 'Left'])])
+def test_both_hands_and_subject_handedness(backend, mirrored, expected):
+    detector, result, calls = backend
+    detector.input_is_mirrored = mirrored
+    result.hand_landmarks = [landmarks(), landmarks(.5)]
+    result.handedness = [[NS(score=.9, category_name='Left')], [NS(score=.8, category_name='Right')]]
+    hands = detector.detect_all(np.zeros((100, 200, 3), np.uint8))
+    assert calls.options.num_hands == 2
+    assert len(hands) == 2
+    assert [h.handedness for h in hands] == expected
+    assert [h.confidence for h in hands] == [.9, .8]
+    assert hands[0].landmarks.shape == (21, 2)
+    assert hands[0].landmarks[0].tolist() == [100., 90.]
+    assert hands[1].landmarks[0].tolist() == [50., 45.]
+    # 단일 손 서비스는 기존대로 가장 큰 손 하나를 준다.
+    primary = detector.detect(np.zeros((100, 200, 3), np.uint8))
+    assert primary.handedness == expected[0]
+    assert np.array_equal(detector.last_landmarks, primary.landmarks)
+
+
+def test_unknown_handedness_is_not_guessed(backend):
+    detector, result, _ = backend
+    result.hand_landmarks = [landmarks()]
+    result.handedness = [[NS(score=.9, category_name='Other')]]
+    assert detector.detect_all(np.zeros((100, 200, 3), np.uint8))[0].handedness == 'Unknown'
+    result.hand_landmarks = []
+    result.handedness = []
+    assert detector.detect_all(np.zeros((100, 200, 3), np.uint8)) == []

@@ -16,7 +16,9 @@ CONNECTIONS = (
 
 
 def draw_hand(bgr, hand, landmarks=None):
-    color = (0, 255, 0) if hand.palm_open else (0, 165, 255)
+    side = getattr(hand, 'handedness', 'Unknown')
+    color = {'Left': (255, 160, 0), 'Right': (0, 255, 0)}.get(side, (0, 200, 255))
+    label_pos = (max(0, int(hand.u) - 80), max(50, int(hand.v) - 20))
     if landmarks is not None:
         height, width = bgr.shape[:2]
         points = np.rint(landmarks).astype(int)
@@ -27,7 +29,13 @@ def draw_hand(bgr, hand, landmarks=None):
         for point in points:
             cv2.circle(bgr, tuple(point), 3, (255, 0, 255), -1)
         cv2.rectangle(bgr, tuple(points.min(axis=0)), tuple(points.max(axis=0)), color, 2)
+        label_pos = (int(points[:, 0].min()), max(50, int(points[:, 1].min()) - 10))
     cv2.circle(bgr, (int(round(hand.u)), int(round(hand.v))), 12, color, 3)
+    label = f'{side} open={hand.palm_open} score={hand.confidence:.2f}'
+    text_width = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, .55, 2)[0][0]
+    label_pos = (max(0, min(label_pos[0], bgr.shape[1] - text_width - 4)),
+                 min(label_pos[1], bgr.shape[0] - 4))
+    cv2.putText(bgr, label, label_pos, cv2.FONT_HERSHEY_SIMPLEX, .55, color, 2)
 
 
 class PreviewWindow:
