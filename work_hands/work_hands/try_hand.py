@@ -18,13 +18,14 @@ from .hand_point import decode, find_hand, load_table_maps
 def main():
     p = argparse.ArgumentParser(description='사진으로 손 찾기 시험')
     p.add_argument('photo')
+    p.add_argument('--model', default='', help='hand_landmarker.task 경로 (또는 WORK_HAND_MODEL)')
     p.add_argument('--view', default='', help='좌표를 계산할 카메라 (cameras.yaml)')
     p.add_argument('--min-confidence', type=float, default=0.6)
     p.add_argument('--confirm', action='store_true', help='GPT-4o 로 받을 준비 확인')
     a = p.parse_args()
-    detector = HandDetector()
+    detector = HandDetector(model_path=a.model)
     if not detector.ready:
-        raise SystemExit('hand_detector.py 가 아직 없음 (ready=False)')
+        raise SystemExit(detector.reason)
     cfg = Config()
     confirm = None
     if a.confirm:
@@ -34,7 +35,10 @@ def main():
         data = f.read()
     if not a.photo.lower().endswith(('.jpg', '.jpeg')):         # 노드에는 jpeg 가 온다
         data = cv2.imencode('.jpg', decode(data))[1].tobytes()
-    r = find_hand(data, detector, a.min_confidence, load_table_maps(cfg).get(a.view) if a.view else None, confirm)
+    try:
+        r = find_hand(data, detector, a.min_confidence, load_table_maps(cfg).get(a.view) if a.view else None, confirm)
+    finally:
+        detector.close()
     print(r)
     if r.found:
         img = decode(data)

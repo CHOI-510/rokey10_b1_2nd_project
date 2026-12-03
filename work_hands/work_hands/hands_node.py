@@ -15,7 +15,7 @@ from work_common.types import Origin
 from work_interfaces.srv import LocateHand, SelfCheck
 
 from .confirm_template import Confirm        # <- 팀원 코드로 교체할 곳
-from .hand_detector import HandDetector      # <- 팀원 코드로 교체할 곳
+from .hand_detector import HandDetector
 from .hand_point import find_hand, load_table_maps
 
 
@@ -24,7 +24,7 @@ class HandsNode(WorkNode):
         super().__init__('work_hands')
         with open(os.path.join(get_package_share_directory('work_hands'), 'config', 'hands.yaml'), encoding='utf-8') as f:
             self.hcfg = yaml.safe_load(f)
-        self.detector = HandDetector()
+        self.detector = HandDetector(**self.hcfg.get('detector', {}))
         self.table_maps = load_table_maps(self.cfg)
         self.confirm = None
         if self.hcfg.get('llm_confirm'):
@@ -40,7 +40,7 @@ class HandsNode(WorkNode):
     def on_locate(self, req, res):
         res.origin, res.stamp = Origin.REAL.value, self.now_msg()
         if not self.detector.ready:
-            res.error_code, res.reason = int(ErrorCode.NOT_IMPLEMENTED), 'hand_detector.py 가 아직 없음'
+            res.error_code, res.reason = int(ErrorCode.NOT_IMPLEMENTED), self.detector.reason
             return res
         if req.view_id not in self.cfg.cameras or not req.image.data:
             res.error_code, res.reason = int(ErrorCode.INVALID_REQUEST), f'view={req.view_id!r}, 사진 {len(req.image.data)} bytes'
@@ -71,13 +71,18 @@ class HandsNode(WorkNode):
         res.origin = Origin.REAL.value
         problems, warnings = [], []
         if not self.detector.ready:
-            problems.append('손 검출기 없음 (work_hands/hand_detector.py)')
+            problems.append(self.detector.reason)
         if self.confirm is not None and not self.llm.ready:
             problems.append('llm_confirm 인데 OpenAI 를 쓸 수 없음 (.env 의 OPENAI_API_KEY 또는 openai 패키지)')
         if not self.table_maps:
             warnings.append('좌표를 낼 수 있는 고정 카메라가 없음 (cameras.yaml homography + table_z_mm)')
         res.success, res.problems, res.warnings = not problems, problems, warnings
         return res
+
+
+    def destroy_node(self):
+        self.detector.close()
+        return super().destroy_node()
 
 
 def main():

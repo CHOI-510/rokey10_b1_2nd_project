@@ -17,12 +17,13 @@ setup(
     zip_safe=True,
     maintainer='B1',
     maintainer_email='team@example.com',
-    description='사진에서 작업자 손 찾기 (OpenCV + GPT-4o 확인). 실험 기능',
+    description='로봇 카메라 영상의 손 인식 (OpenCV + MediaPipe), 단일 프레임 서비스',
     license='Apache-2.0',
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
             'hands_node = work_hands.hands_node:main',
+            'hands_stream = work_hands.hands_stream_node:main',
             'try_hand = work_hands.try_hand:main',
         ],
     },

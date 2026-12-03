@@ -99,8 +99,3 @@ def test_table_maps_follow_cameras_yaml(tmp_path):
     (tmp_path / 'calib' / 'top_view_homography.yaml').write_text('H: [[1,0,0],[0,1,0],[0,0,1]]\n')
     maps = load_table_maps(Config(str(tmp_path)))
     assert list(maps) == ['top_view'] and list(maps['top_view'].point(3, 4)) == [3, 4, 5.0]
-
-
-def test_template_detector_is_not_ready():
-    from work_hands.hand_detector import HandDetector
-    assert HandDetector().ready is False

@@ -3,10 +3,12 @@
 <package format="3">
   <name>work_hands</name>
   <version>0.1.0</version>
-  <description>사진에서 작업자 손 찾기 (OpenCV + GPT-4o 확인). 실험 기능</description>
+  <description>로봇 카메라 영상의 손 인식 (OpenCV + MediaPipe), 단일 프레임 서비스</description>
   <maintainer email="team@example.com">B1</maintainer>
   <license>Apache-2.0</license>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
   <exec_depend>work_interfaces</exec_depend>
   <exec_depend>work_common</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
