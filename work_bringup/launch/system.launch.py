@@ -107,11 +107,12 @@ def bringup_actions(a):
     """두산 드라이버 + 관절 상태 (/dsr01/joint_states). 로봇 노드 · move_group 이 둘 다 여기에 기댄다."""
     if not a['bringup']:
         return []
-    try:
-        get_package_share_directory('m0609_rg2_bringup')
-    except PackageNotFoundError as e:
-        raise RuntimeError('bringup 에는 수업 패키지 m0609_rg2_bringup 이 필요함 (ws_dsr 를 source). '
-                           '로봇을 따로 켰으면 bringup:=false') from e
+    for pkg in ('dsr_description2', 'dsr_controller2', 'dsr_bringup2'):      # 두산 드라이버는 꼭 있어야 함
+        try:
+            get_package_share_directory(pkg)
+        except PackageNotFoundError as e:
+            raise RuntimeError(f'bringup 에는 doosan-robot2 의 {pkg} 가 필요함 '
+                               '(빌드 후 install/setup.bash source). 로봇을 따로 켰으면 bringup:=false') from e
     args = {'mode': a['robot_mode']}
     if a['robot_host'] != 'default':
         args['host'] = a['robot_host']

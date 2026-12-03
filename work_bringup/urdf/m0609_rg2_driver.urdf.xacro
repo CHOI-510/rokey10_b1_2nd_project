@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<!-- 두산 드라이버(ros2_control_node)용 robot_description. robot.launch.py 가 쓴다.
+     팔 + 두산 하드웨어(ros2_control) = dsr_description2 원본 xacro (doosan-robot2 에 늘 있음).
+     RG2 · 손목 브라켓/카메라 = m0609_gz(MoveIt 모델)와 같은 매크로 · 같은 이름 -> 관절 상태가 MoveIt 모델과 맞는다.
+       rg2:=true    m0609_rg2_bringup/urdf/onrobot_rg2_model_macro.xacro (+ onrobot_rg_description) 가 있을 때
+       camera:=true m0609_rg2_bringup/urdf/realsense_bracket.urdf.xacro (+ realsense2_description) 가 있을 때
+     robot.launch.py 가 파일이 있는지 보고 rg2 · camera 를 정한다 (수업 패키지 판마다 xacro/ 폴더 유무가 달라서
+     m0609_rg2_bringup/xacro/my_m0609_rg2.urdf.xacro 에 기대지 않는다). -->
+<robot name="m0609_rg2" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="rg2" default="true"/>
+  <xacro:arg name="camera" default="false"/>
+
+  <!-- 팔 + world + 두산 ros2_control (host · port · mode · model · update_rate 인자는 이 파일이 받는다) -->
+  <xacro:include filename="$(find dsr_description2)/xacro/m0609.urdf.xacro"/>
+
+  <link name="tool0"/>
+  <joint name="joint_6-tool0" type="fixed">
+    <parent link="link_6"/>
+    <child link="tool0"/>
+    <origin xyz="0 0 0" rpy="${pi} ${-pi/2} 0"/>
+  </joint>
+
+  <xacro:if value="$(arg rg2)">
+    <xacro:include filename="$(find m0609_rg2_bringup)/urdf/onrobot_rg2_model_macro.xacro"/>
+    <xacro:if value="$(arg camera)">
+      <xacro:include filename="$(find m0609_rg2_bringup)/urdf/realsense_bracket.urdf.xacro"/>
+    </xacro:if>
+    <!-- m0609_gz/urdf/m0609.urdf.xacro 와 같은 조립 (손가락 관절 이름 rg2_*) -->
+    <xacro:if value="$(arg camera)">
+      <xacro:base_link prefix="rg2_" effector_base="tool0" has_bracket="true"/>
+    </xacro:if>
+    <xacro:unless value="$(arg camera)">      <!-- 브라켓 이전 판 매크로에는 has_bracket 인자가 없을 수 있어 아예 안 넘긴다 -->
+      <xacro:base_link prefix="rg2_" effector_base="tool0"/>
+    </xacro:unless>
+    <xacro:finger_links prefix="rg2_" fingerprefix="left"/>
+    <xacro:finger_links prefix="rg2_" fingerprefix="right"/>
+    <xacro:finger_joint prefix="rg2_"/>
+    <xacro:right_outer_knuckle_joint prefix="rg2_"/>
+  </xacro:if>
+</robot>
