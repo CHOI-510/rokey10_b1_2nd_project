@@ -16,7 +16,7 @@ JPEG = b"\xff\xd8test-camera\xff\xd9"  # 통신 검증용 JPEG 표식 데이터�
 
 
 def settings():
-    with patch.dict(os.environ, {}, clear=True):
+    with patch.dict(os.environ, {"CAMERA_TRANSPORT":"topic","HANDS_AUDIO_MODE":"none"}, clear=True):
         return CameraSettings.from_env()
 
 
@@ -24,7 +24,7 @@ def payload(data=JPEG):
     return {"format": "bgr8; jpeg compressed bgr8", "data": base64.b64encode(data).decode()}
 
 
-def publication(camera="ROBOT", data=JPEG):
+def publication(camera="ROBOT GRIPPER", data=JPEG):
     return json.dumps({"op": "publish", "topic": settings().topics[camera], "msg": payload(data)})
 
 
@@ -41,14 +41,14 @@ async def wait_until(condition):
 
 class CameraTests(unittest.TestCase):
     def test_topic_modes_and_overrides(self):
-        self.assertEqual(settings().topics["ROBOT"], "/camera/robot_view/image_raw/compressed")
+        self.assertEqual(settings().topics["ROBOT GRIPPER"], "/camera/robot_view/image_raw/compressed")
         with patch.dict(os.environ, {"CAMERA_MODE": "udp"}, clear=True):
-            self.assertEqual(CameraSettings.from_env().topics["ROBOT"],
+            self.assertEqual(CameraSettings.from_env().topics["ROBOT GRIPPER"],
                              "/camera_udp/robot_view/image_raw/compressed")
         with patch.dict(os.environ, {"CAMERA_TOP_TOPIC": "/custom/jpeg"}, clear=True):
             topics = CameraSettings.from_env().topics
-        self.assertEqual(topics["TOP"], "/custom/jpeg")
-        self.assertEqual(topics["SIDE"], "/camera/side_view/image_raw/compressed")
+        self.assertEqual(topics["TOP VIEW"], "/custom/jpeg")
+        self.assertEqual(topics["SIDE VIEW"], "/camera/side_view/image_raw/compressed")
         with patch.dict(os.environ, {"CAMERA_FPS": "0"}, clear=True), self.assertRaises(ValueError):
             CameraSettings.from_env()
         with patch.dict(os.environ, {"ROSBRIDGE_URL": "http://localhost"}, clear=True), self.assertRaises(ValueError):
@@ -57,60 +57,60 @@ class CameraTests(unittest.TestCase):
     def test_only_latest_frame_and_stale_or_disconnected_frames_are_hidden(self):
         bridge, service = make_service()
         bridge.connected = True
-        service.receive_frame("ROBOT", payload(b"\xff\xd8old\xff\xd9"))
-        service.receive_frame("ROBOT", payload())
-        self.assertEqual(service.get_frame("ROBOT"), JPEG)
-        self.assertIsNone(service.get_frame("TOP"))
+        service.receive_frame("ROBOT GRIPPER", payload(b"\xff\xd8old\xff\xd9"))
+        service.receive_frame("ROBOT GRIPPER", payload())
+        self.assertEqual(service.get_frame("ROBOT GRIPPER"), JPEG)
+        self.assertIsNone(service.get_frame("TOP VIEW"))
         with patch("fast_api.services.camera_service.time.monotonic", return_value=10**12):
-            self.assertIsNone(service.get_frame("ROBOT"))
+            self.assertIsNone(service.get_frame("ROBOT GRIPPER"))
         bridge.connected = False
-        self.assertIsNone(service.get_frame("ROBOT"))
+        self.assertIsNone(service.get_frame("ROBOT GRIPPER"))
 
     def test_bad_images_do_not_replace_frame(self):
         bridge, service = make_service()
         bridge.connected = True
-        service.receive_frame("ROBOT", payload())
-        service.receive_frame("ROBOT", payload(b"not-a-jpeg"))
-        service.receive_frame("ROBOT", {"format": "jpeg", "data": "!invalid base64!"})
-        service.receive_frame("ROBOT", {**payload(), "format": "png"})
+        service.receive_frame("ROBOT GRIPPER", payload())
+        service.receive_frame("ROBOT GRIPPER", payload(b"not-a-jpeg"))
+        service.receive_frame("ROBOT GRIPPER", {"format": "jpeg", "data": "!invalid base64!"})
+        service.receive_frame("ROBOT GRIPPER", {**payload(), "format": "png"})
         service.receive_frame("UNKNOWN", payload())
-        self.assertEqual(service.get_frame("ROBOT"), JPEG)
-        self.assertEqual(set(service.get_status()["cameras"]), {"TOP", "SIDE", "ROBOT"})
+        self.assertEqual(service.get_frame("ROBOT GRIPPER"), JPEG)
+        self.assertEqual(set(service.get_status()["cameras"]), {"TOP VIEW", "SIDE VIEW", "ROBOT GRIPPER"})
 
 
 class HttpTests(unittest.IsolatedAsyncioTestCase):
     async def test_http_contract_and_shared_service(self):
         # 실제 네트워크 소켓 없이 ASGI 요청으로 라우팅과 응답 모델을 검증한다.
-        with patch.dict(os.environ, {}, clear=True), patch.object(RosbridgeClient, "start", new_callable=AsyncMock):
+        with patch.dict(os.environ, {"CAMERA_TRANSPORT":"topic","HANDS_AUDIO_MODE":"none"}, clear=True), patch.object(RosbridgeClient, "start", new_callable=AsyncMock):
             async with app.router.lifespan_context(app):
                 bridge = app.state.rosbridge
                 service = app.state.camera_service
                 async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-                    response = await client.get("/api/cameras/ROBOT/frame")
+                    response = await client.get("/api/cameras/ROBOT%20GRIPPER/frame")
                     self.assertEqual(response.status_code, 503)
                     self.assertEqual(response.headers["retry-after"], "1")
                     self.assertEqual((await client.get("/api/cameras/UNKNOWN/frame")).status_code, 404)
                     bridge.connected = True
                     bridge._receive(publication())
                     for _ in range(2):
-                        response = await client.get("/api/cameras/robot/frame")
+                        response = await client.get("/api/cameras/robot%20gripper/frame")
                         self.assertEqual(response.content, JPEG)
                         self.assertEqual(response.headers["content-type"], "image/jpeg")
                         self.assertEqual(response.headers["cache-control"], "no-store")
                     response = await client.get("/api/cameras")
                     self.assertEqual(response.headers["cache-control"], "no-store")
                     self.assertEqual(response.json(), service.get_status())
-                    self.assertTrue(response.json()["cameras"]["ROBOT"]["available"])
+                    self.assertTrue(response.json()["cameras"]["ROBOT GRIPPER"]["available"])
                     self.assertEqual((await client.get("/health")).json(),
                                      {"ok": True, "rosbridge_connected": True})
                     bridge.connected = False
-                    self.assertEqual((await client.get("/api/cameras/ROBOT/frame")).status_code, 503)
+                    self.assertEqual((await client.get("/api/cameras/ROBOT%20GRIPPER/frame")).status_code, 503)
                     schema = (await client.get("/openapi.json")).json()
                     self.assertIn("CameraStatus", schema["components"]["schemas"])
                     self.assertIn("image/jpeg", schema["paths"]["/api/cameras/{camera}/frame"]["get"]["responses"]["200"]["content"])
                 self.assertIs(app.state.camera_service, service)
             self.assertFalse(bridge._subscriptions)
-            self.assertIsNone(service.get_status()["cameras"]["ROBOT"]["age_s"])
+            self.assertIsNone(service.get_status()["cameras"]["ROBOT GRIPPER"]["age_s"])
 
     async def test_startup_does_not_wait_for_ros_and_shutdown_cancels_reconnect(self):
         with patch("fast_api.integrations.rosbridge.connect", side_effect=OSError("offline")):
@@ -167,16 +167,16 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all(sub["queue_length"] == 1 for sub in first.sent))
                 self.assertTrue(all(sub["qos"]["reliability"] == "best_effort" for sub in first.sent))
                 await first.messages.put(publication())
-                await wait_until(lambda: service.get_frame("ROBOT") is not None)
+                await wait_until(lambda: service.get_frame("ROBOT GRIPPER") is not None)
                 await first.messages.put(None)
                 await wait_until(lambda: not bridge.connected)
-                self.assertIsNone(service.get_status()["cameras"]["ROBOT"]["age_s"])
+                self.assertIsNone(service.get_status()["cameras"]["ROBOT GRIPPER"]["age_s"])
                 await wait_until(lambda: bridge.connected and bool(second.sent))
                 self.assertEqual(len(second.sent), 3)
-                self.assertIsNone(service.get_frame("ROBOT"))
+                self.assertIsNone(service.get_frame("ROBOT GRIPPER"))
                 await second.messages.put(publication())
-                await wait_until(lambda: service.get_frame("ROBOT") is not None)
-                self.assertEqual(service.get_frame("ROBOT"), JPEG)
+                await wait_until(lambda: service.get_frame("ROBOT GRIPPER") is not None)
+                self.assertEqual(service.get_frame("ROBOT GRIPPER"), JPEG)
                 await service.close()
                 self.assertEqual(sum(msg["op"] == "unsubscribe" for msg in second.sent), 3)
             finally:

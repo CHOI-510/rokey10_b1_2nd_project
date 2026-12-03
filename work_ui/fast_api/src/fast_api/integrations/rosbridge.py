@@ -45,6 +45,7 @@ class RosbridgeClient:
         self._lock = asyncio.Lock()
         self._socket = None
         self._task: asyncio.Task | None = None
+        self._advertised: set[str] = set()
 
     async def start(self):
         """백그라운드에서 연결을 시도하며, ROS 연결 여부와 관계없이 앱을 시작한다."""
@@ -109,6 +110,21 @@ class RosbridgeClient:
                         # 로컬에서 이미 해제한 구독은 재연결 시 다시 요청하지 않는다.
                         pass
 
+    async def publish(self, topic: str, message_type: str, message: dict) -> bool:
+        """기존 공유 연결로 발행한다. 연결이 끊겼을 때 오래된 요청을 대기열에 쌓지 않는다."""
+        async with self._lock:
+            if not self.connected or self._socket is None:
+                return False
+            try:
+                if topic not in self._advertised:
+                    await self._socket.send(json.dumps({"op": "advertise", "topic": topic,
+                                                        "type": message_type, "latch": False}))
+                    self._advertised.add(topic)
+                await self._socket.send(json.dumps({"op": "publish", "topic": topic, "msg": message}, ensure_ascii=False))
+                return True
+            except ConnectionClosed:
+                return False
+
     async def _send_subscription(self, topic: str, subscription: Subscription):
         await self._socket.send(json.dumps({
             "op": "subscribe", "id": f"ui-topic:{topic}", "topic": topic,
@@ -143,6 +159,7 @@ class RosbridgeClient:
                                    ping_interval=10, ping_timeout=10, proxy=None) as socket:
                     async with self._lock:
                         self._socket = socket
+                        self._advertised.clear()
                         for topic, subscription in self._subscriptions.items():
                             await self._send_subscription(topic, subscription)
                         self.connected, self.error = True, None
@@ -157,6 +174,7 @@ class RosbridgeClient:
             finally:
                 self.connected = False
                 self._socket = None
+                self._advertised.clear()
                 for callback in tuple(self._disconnect_callbacks):
                     try:
                         callback()

@@ -1,4 +1,4 @@
-"""인식 루프를 막지 않는 로컬 음성 출력. 기존 TTS 연결 시 mode=topic 으로 중복 재생 방지."""
+"""FastAPI에서 수행하는 비동기 한국어 음성 출력. 관제 통신과는 분리한다."""
 from concurrent.futures import ThreadPoolExecutor
 import shutil
 import subprocess

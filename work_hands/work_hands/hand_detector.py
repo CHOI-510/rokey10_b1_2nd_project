@@ -10,7 +10,7 @@ import threading
 import cv2
 import numpy as np
 
-from .hand_point import Hand
+from .hand_data import Hand
 
 
 @dataclass

@@ -1,12 +1,13 @@
 # FastAPI 카메라 공유
 
-UDP를 직접 열지 않고 기존 관제 시스템의 카메라 노드가 발행하는 JPEG ROS 토픽을
-rosbridge WebSocket으로 구독한다. FastAPI 프로세스마다 연결 하나와 카메라별 최신 프레임
-하나를 유지하므로 여러 브라우저가 같은 UDP 포트를 차지하지 않는다.
+기본 CAMERA_TRANSPORT=auto는 물리 유선 링크와 실제 직접 영상 수신 여부를 확인한다.
+유선으로 H.264/RTP UDP가 도착하면 FastAPI가 직접 받고, 무선이거나 직접 영상이 없으면 기존
+rosbridge의 JPEG ROS 토픽을 사용한다. UI와 work_hands는 동일한 HTTP 영상 캐시를 공유한다.
+rosbridge 연결은 여전히 하나이며, UDP 포트는 FastAPI의 수신기만 소유한다.
 
 ```text
-영상: 기존 카메라 수신 노드 → ROS CompressedImage
-     → rosbridge WebSocket → FastAPI → HTTP JPEG → Next.js UI
+유선 직접 영상: 카메라 H.264/RTP UDP → FastAPI → HTTP JPEG → UI / work_hands
+무선/대체 영상: ROS CompressedImage → 기존 rosbridge → FastAPI → HTTP JPEG → UI / work_hands
 명령 설계: UI → FastAPI → rosbridge → work_control → work_robot / work_vision
 ```
 
@@ -60,19 +61,26 @@ ROS 터미널에서는 먼저 ROS 환경과 현재 워크스페이스 `install/s
    바탕화면 테스트 프로그램의 OpenCV 창을 공유하는 방식이 아니라, 이미 발행 중인 ROS 영상을 공유한다.
 
 2. 관제가 꺼져 있는 경우 기존 실행 인자를 유지하고 rosbridge를 함께 실행한다.
-   아래는 fake 모드 예시이며, 카메라 ROS 토픽은 기존 카메라 노드에서 제공해야 한다.
+   아래는 실제 영상·손 검출만 확인하는 real 모드 예시다. 로봇 드라이버·이동·공구 비전·조립 판단은 실행하지 않는다.
+   기존 fake 관제와 동시에 실행하지 않는다. 이 명령 자체는 카메라를 실행하지 않는다.
 
    ```bash
-   ros2 launch work_bringup system.launch.py camera_mode:=topic topic_format:=compressed rosbridge:=true voice:=false gui:=false db:=false
+   ros2 launch work_bringup system.launch.py \
+     mode:=real camera_mode:=topic topic_format:=compressed \
+     vision:=false robot:=false assembly:=false \
+     rosbridge:=true voice:=false gui:=false db:=false
    ```
 
 3. 기존 `work_bringup/launch/system.launch.py`의 rosbridge 허용 목록을 따른다.
    현재 관제는 `/camera/*/image_raw/compressed`를 허용하므로 기본 `topic` 모드로 연결된다.
    새 launch 파일은 필요하지 않다.
 
-   UDP 수신 노드의 `/camera_udp/...`를 공유해야 하는 별도 환경에서는 FastAPI에
-   `CAMERA_MODE=udp`를 설정하고 기존 관제도 `camera_mode:=udp`로 실행한다.
-   이때 관제 rosbridge에서 `/camera_udp/*/image_raw/compressed`도 허용되어야 한다.
+   현재 다른 노트북이 보내는 UDP는 FastAPI의 기본 `CAMERA_TRANSPORT=auto`가 직접 수신한다.
+   이 구성에서는 launch를 `camera_mode:=topic`으로 유지한다. `CAMERA_MODE=topic`은 대체 ROS 토픽 경로이며
+   직접 UDP 수신을 끄는 설정이 아니다. 유선 직접 수신에는 송신 대상 IP·포트가 일치해야 한다.
+   README의 기존 `camera_mode:=udp`는 별도의 ROS `udp_camera` 수신기를 실행하는 방식이다.
+   해당 방식은 `/camera_udp/*/image_raw/compressed` 허용 목록도 필요하므로 현재 제한된 수정 범위에서는 사용하지 않는다.
+   `mode:=real`만 주면 실제 로봇·비전·조립 판단까지 기본으로 켜지므로 영상 시험에는 위의 비활성화 인자를 유지한다.
    같은 UDP 포트를 사용하는 `06_grasp_realtime.py` 등 직접 수신 뷰어와 수신 노드를 중복 실행하지 않는다.
 
 4. FastAPI를 실행한다. `--workers 1`로 공유 연결을 하나만 유지한다.
@@ -103,7 +111,7 @@ Next.js는 `.env.local`의 `FASTAPI_URL`로 FastAPI 서버 주소를 설정한�
 | `CAMERA_TOP_TOPIC` | 아래 표 | 작업대 JPEG 토픽을 직접 지정 |
 | `CAMERA_SIDE_TOPIC` | 아래 표 | 타공판 JPEG 토픽을 직접 지정 |
 | `CAMERA_ROBOT_TOPIC` | 아래 표 | 그리퍼 JPEG 토픽을 직접 지정 |
-| `CAMERA_FPS` | `5` | rosbridge 구독 최대 FPS, 1~15 |
+| `CAMERA_FPS` | `15` | rosbridge 구독 최대 FPS, 1~15 |
 | `CAMERA_STALE_SECONDS` | `3` | 마지막 JPEG 수신 후 신호 없음으로 처리할 시간 |
 | `FASTAPI_URL` (Next.js) | `http://127.0.0.1:8000` | Next.js 서버에서 접근할 FastAPI 주소 |
 
@@ -122,7 +130,7 @@ Next.js는 `.env.local`의 `FASTAPI_URL`로 FastAPI 서버 주소를 설정한�
 - `GET /health`: HTTP 서버 생존과 rosbridge 연결 여부.
 - `GET /api/cameras`: 각 카메라의 토픽, 가용 여부, 마지막 수신 경과 시간, bridge 오류.
 - `GET /api/cameras/{TOP|SIDE|ROBOT}/frame`: 최신 `image/jpeg`. 신호 없음은 503, 잘못된 카메라는 404.
-- UI는 요청이 끝난 다음 200ms 후 다음 프레임을 요청한다. 오류 시 1초 후 재시도하고
+- UI는 토픽 영상만 최대 15FPS로 조회하고, 유선 직접 영상은 새 프레임이 도착하면 즉시 받는다. 요청을 중첩하지 않고 오류 시 1초 후 재시도하며
   오래된 화면 대신 `신호 없음 · 재연결 중`을 표시한다. 탭 전환/종료 시 요청과 타이머를 정리한다.
 - FastAPI는 rosbridge 단절 시 캐시를 비우고 2초 간격으로 재연결한다.
 - rosbridge 연결 성공만으로 영상 수신을 보장하지 않는다. `available: false`면 송신 대상 IP,
@@ -170,3 +178,109 @@ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 
 프레임 검증·캐시 공유·신호 만료·HTTP 응답 모델·연결 단절과 재구독·일반 토픽의 구독 공유·ROS 장애 시 시작과 종료를 테스트한다.
 실제 영상은 위 실행 절차 후 UI와 `/api/cameras`에서 확인한다.
+
+## 손 검출기와 기존 UI LLM 연결
+
+rosbridge 연결은 이 FastAPI가 기존처럼 하나만 소유한다. work_hands는 ROS/WebSocket에 직접 연결하지 않고
+기존 JPEG API를 읽어 손을 검출한 뒤 결과를 HTTP로 반환한다. 새로운 launch나 rosbridge 인스턴스는 없다.
+
+- 기존 `GET /api/cameras/{camera}/frame`에 `X-Camera-Frame-Id`, `X-Camera-Age-S` 헤더를 추가했다.
+  같은 프레임의 ID는 변하지 않으며, 새 영상이 수신될 때만 갱신된다. 기존 JPEG 응답 본문과 URL은 유지한다.
+- `POST /api/hands/observations`: 좌우 손·자세·카메라 상태와 유효 기간을 검증해 저장한다.
+- `GET /api/hands`: 최신 유효 결과. 만료되면 available=false와 observation=null을 반환한다.
+- HandsService는 기존 app.state.rosbridge를 재사용해 `/work/event_log`, `/work/announce`를 발행한다.
+  로봇 Action/서비스 명령은 노출하지 않는다.
+- Next.js의 기존 `/api/chat`은 질문마다 이 API를 서버에서 조회해 UI LLM에 관측을 함께 제공한다.
+  API 키는 기존 Next.js 서버에만 두며 FastAPI/검출기로 옮기지 않는다.
+
+`HANDS_AUDIO_MODE`는 local(기본), topic, none을 지원한다. local은 이 FastAPI PC의 한국어 음성 엔진
+(espeak-ng 또는 Speech Dispatcher)을 사용하며 작업 스레드에서 발화한다. topic은 기존 ROS TTS가 담당한다.
+안내는 시작 유예 5초, 상태 지속 2초, 재안내 간격 15초를 적용한다. 검출기의 모델 오류와 손 미검출을 구분한다.
+
+업데이트 후 FastAPI와 Next.js를 한 번 재시작하고 work_hands는 `-p fastapi_url:=http://127.0.0.1:8000`으로 실행한다.
+카메라 표시 이름은 TOP VIEW / SIDE VIEW / ROBOT GRIPPER이며 기존 환경변수는
+CAMERA_TOP_TOPIC / CAMERA_SIDE_TOPIC / CAMERA_ROBOT_TOPIC을 그대로 사용한다.
+
+## 유·무선 영상 경로 자동 선택
+
+기본값 `CAMERA_TRANSPORT=auto`:
+
+1. 물리 Ethernet 인터페이스의 링크(carrier)와 IPv4를 확인한다. Wi-Fi, Docker, 루프백은 유선 후보에서 제외한다.
+2. 유선 주소로 들어오는 기존 H.264/RTP UDP를 카메라별로 수신한다. 실제 유효 JPEG가 도착하기 전까지 토픽 수신을 유지한다.
+3. 정상 직접 영상이 있는 카메라는 `direct_udp`로 선택하고 해당 카메라 토픽 구독을 해제한다.
+4. 케이블이 빠지거나 직접 영상이 만료/오류가 되면 `ros_topic`으로 복귀하고 토픽을 재구독한다.
+5. 카메라별로 독립 전환하므로 한 카메라만 직접 영상이 없어도 나머지 카메라는 유선 경로를 유지한다.
+
+제어·상태·로그·음성 안내의 관제 통신은 기존 rosbridge 연결을 계속 사용한다. 바뀌는 것은 영상 입력 경로다.
+직접 영상은 rosbridge가 끊겨도 볼 수 있으며, work_hands와 UI LLM은 이 영상의 손 검출 결과를 사용할 수 있다.
+
+| 환경변수 | 기본값 | 역할 |
+|---|---|---|
+| CAMERA_TRANSPORT | auto | auto / topic(토픽 고정) / direct(유선 직접 수신 고정) |
+| CAMERA_WIRED_INTERFACE | 빈 값 | 유선 NIC 지정. 빈 값은 연결된 물리 유선 NIC 중 이름순 첫 후보 사용 |
+| CAMERA_UDP_BASE_PORT | 5000 | top/side/robot 포트를 시작 포트부터 +0/+1/+2로 설정 |
+| CAMERA_DIRECT_TOP_PORT | 5000 | top 포트 개별 지정 |
+| CAMERA_DIRECT_SIDE_PORT | 5001 | side 포트 개별 지정 |
+| CAMERA_DIRECT_ROBOT_PORT | 5002 | robot 포트 개별 지정 |
+
+`CAMERA_MODE`는 토픽 경로의 기존 /camera 또는 /camera_udp 선택에 그대로 사용한다.
+현재 환경처럼 일반 카메라 토픽을 쓴다면 `CAMERA_MODE=topic`과 `CAMERA_TRANSPORT=auto`를 함께 사용한다.
+설정 예는 `config/camera-transport-auto.env.example`에 있다. 변경 후 FastAPI를 재시작한다.
+
+### 직접 송신 쪽 조건
+
+랜선을 꽂는 것만으로 새 영상 스트림이 만들어지지는 않는다. 카메라 송신 프로그램에서
+**이 FastAPI PC의 유선 IPv4**로 H.264/RTP(payload 96)를 보내야 한다.
+송신 대상은 `/api/cameras`의 `wired_address`와 카메라별 `direct_port`로 확인한다.
+현재 점검 당시 유선 IP는 192.168.1.20, 무선 IP는 172.24.3.152였다. 주소는 이후 바뀔 수 있다.
+`hostname -i`가 반환한 127.0.1.1은 루프백이므로 영상 송신 대상으로 사용하지 않는다.
+송신 PC 주소와 송신 옵션을 이 수신기에서 임의로 추측하거나 원격 변경하지 않는다.
+직접 송신이 꺼져 있으면 자동 모드는 토픽을 유지한다.
+
+기존 UDP 뷰어 또는 work_vision UDP 수신기가 같은 포트를 점유하면 직접 수신기를 중복 바인딩하지 않는다.
+`reuse=false`로 포트 충돌을 오류로 보고하고 자동 모드에서는 토픽으로 복귀한다. 기존 프로그램을 자동 종료하지 않는다.
+
+### 디코더와 확인 방법
+
+시스템 GStreamer의 udpsrc → rtpjitterbuffer → rtph264depay → avdec_h264 → jpegenc 경로를 사용한다.
+`gst-launch-1.0` 및 UDP/RTP/H.264/JPEG 플러그인이 필요하다. Python GI/OpenCV를 FastAPI에 추가하지 않는다.
+참고: [GStreamer udpsrc](https://gstreamer.freedesktop.org/documentation/udp/udpsrc.html),
+[jpegenc](https://gstreamer.freedesktop.org/documentation/jpeg/jpegenc.html).
+
+```bash
+curl -s http://127.0.0.1:8000/api/cameras
+```
+
+- `transport_mode`: 설정된 선택 정책
+- `wired_interface`, `wired_address`: 탐지한 유선 후보
+- `cameras.<이름>.transport`: 실제 선택 경로 direct_udp / ros_topic
+- `direct_error`: 포트 충돌·디코더·네트워크 조회 오류
+- `video_connected`: 영상 경로가 연결됐는지. 제어용 rosbridge_connected와 별개
+
+HTTP JPEG에는 `X-Camera-Transport` 헤더도 넣는다. work_hands 확인 창과 UI LLM에도 카메라별 경로를 전달한다.
+로컬에서 ROS 원본과 FastAPI FPS를 비교할 때는 `CAMERA_TRANSPORT=topic`으로 동일 경로를 비교해야 한다.
+
+임시 루프백 포트에서 합성 H.264/RTP를 보내 실제 JPEG 디코딩을 검증하는 테스트를 포함한다.
+실제 세 카메라 송신 설정과 케이블 전환의 현장 검증은 별도로 필요하다.
+
+## export 없이 자동 설정 적용
+
+FastAPI 시작 시 `src/fast_api/config/camera-transport.env`를 자동으로 읽는다.
+이 파일에 `CAMERA_TRANSPORT=auto`를 저장했으므로 매번 터미널에서 export하지 않아도 기존 실행 명령 그대로 자동 전환을 사용한다.
+설정 파일은 Python 패키지 안에 포함되어 작업 디렉토리와 관계없이 읽는다.
+운영 환경변수나 uvicorn --env-file에 CAMERA_TRANSPORT를 명시했다면 그 값이 우선한다.
+기존 강제 topic/direct 설정이 있다면 제거하거나 auto로 변경해야 한다. 파일 변경 후 FastAPI를 재시작한다.
+
+## 유선 직접 영상은 원본 FPS로 수신
+
+직접 UDP 디코더에는 videorate/max-rate나 15FPS 고정 caps를 넣지 않는다.
+CAMERA_FPS=15는 rosbridge 토픽 구독에만 적용한다. `/api/cameras`의 카메라별 fps_limit은
+직접 영상에서 null(프로그램 상한 없음), 토픽 영상에서 15로 표시된다.
+
+UI와 work_hands는 직접 영상에 대해 마지막 ID 이후 새 프레임이 생기면 바로 받는다.
+`GET /api/cameras/{camera}/frame?after_id=<마지막ID>&wait_ms=1000`은 최대 1초 동안 새 프레임을 기다린다.
+새 프레임이 있으면 200/JPEG를 반환하고, 기존 프레임만 있으면 204를 반환한다. 204는 영상 오류가 아니다.
+영상 자체가 없거나 만료됐으면 기존대로 503을 반환한다. 매개변수 없는 기존 JPEG 조회도 그대로 지원한다.
+`X-Camera-Wait-S`는 서버가 새 프레임을 기다린 시간이며, 클라이언트는 이를 네트워크 지연과 구분한다.
+카메라별 독립 요청이라 느린 카메라 하나가 다른 카메라의 FPS를 제한하지 않는다.
+수신·표시·추론 속도는 실제 송신 FPS, 디코딩 및 CPU/화면 처리 성능에 따라 달라진다.

@@ -1,3 +1,4 @@
+import { fetchHandsContext } from "../../lib/chat/hands-context";
 import { ChatServiceError, createChatReply } from "../../lib/chat/openai";
 import { MAX_REQUEST_BYTES, parseChatRequest } from "../../lib/chat/protocol";
 
@@ -6,6 +7,9 @@ function error(message: string, status: number) {
 }
 
 export async function POST(request: Request) {
+  const startedAt = Date.now();
+  let stage = "request";
+  let handsMs = 0;
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin) return error("허용되지 않은 요청입니다.", 403);
   if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") return error("JSON 형식으로 요청해 주세요.", 415);
@@ -38,10 +42,19 @@ export async function POST(request: Request) {
     if (!input) return error("질문과 대화 기록의 형식 또는 길이를 확인해 주세요.", 400);
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) return error("서버에 OPENAI_API_KEY를 설정한 뒤 Next.js 서버를 다시 시작해 주세요.", 503);
-    const text = await createChatReply(input, apiKey, request.signal);
+    stage = "hands";
+    const handsStartedAt = Date.now();
+    const hands = await fetchHandsContext(request.signal);
+    handsMs = Date.now() - handsStartedAt;
+    stage = "openai";
+    const text = await createChatReply(input, apiKey, request.signal, hands);
     return Response.json({ text }, { headers: { "Cache-Control": "no-store" } });
   } catch (cause) {
-    if (cause instanceof ChatServiceError) return error(cause.message, cause.status);
+    if (cause instanceof ChatServiceError) {
+      // 키, 질문, 외부 오류 원문은 로그에 남기지 않는다.
+      console.error("[chat] " + JSON.stringify({ stage, elapsedMs: Date.now() - startedAt, handsMs, status: cause.status, message: cause.message }));
+      return error(cause.message, cause.status);
+    }
     if (cause instanceof Error && cause.name === "TimeoutError") return error("AI 응답 대기 시간이 초과됐어요. 다시 시도해 주세요.", 504);
     return error("AI 연결에 실패했어요. 잠시 후 다시 시도해 주세요.", 502);
   }

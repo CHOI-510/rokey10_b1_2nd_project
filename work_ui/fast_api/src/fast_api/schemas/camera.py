@@ -10,10 +10,19 @@ class CameraState(BaseModel):
     topic: str
     available: bool
     age_s: float | None
+    transport: Literal['ros_topic', 'direct_udp'] = 'ros_topic'
+    fps_limit: int | None = None
+    direct_port: int | None = None
+    direct_error: str | None = None
 
 
 class CameraStatus(BaseModel):
     rosbridge_connected: bool
+    video_connected: bool
+    transport_mode: Literal['auto', 'topic', 'direct']
+    wired_interface: str | None = None
+    wired_address: str | None = None
+    direct_error: str | None = None
     error: str | None
     fps: int
     cameras: dict[Camera, CameraState]

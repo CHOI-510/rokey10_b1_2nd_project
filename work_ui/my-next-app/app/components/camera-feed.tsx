@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import type { Camera } from "../lib/camera-config";
 
+const FRAME_INTERVAL_MS = 1000 / 15;
+
 export default function CameraFeed({ camera, main = false }: { camera: Camera; main?: boolean }) {
   const [frame, setFrame] = useState<{ url: string; camera: Camera } | null>(null);
   const [status, setStatus] = useState("연결 중");
@@ -11,16 +13,23 @@ export default function CameraFeed({ camera, main = false }: { camera: Camera; m
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let currentUrl: string | null = null;
+    let frameId = "";
+    let transport = "ros_topic";
 
     async function receive() {
-      let retryMs = 200;
+      const started = performance.now();
+      let retryMs = 0;
       try {
-        const response = await fetch(`/api/cameras/${camera}/frame`, {
+        const query = transport === "direct_udp" && frameId ? `?after_id=${encodeURIComponent(frameId)}&wait_ms=1000` : "";
+        const response = await fetch(`/api/cameras/${camera}/frame${query}`, {
           cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
         });
+        transport = response.headers.get("X-Camera-Transport") || transport;
+        if (response.status === 204) return;
         if (!response.ok || !response.headers.get("content-type")?.startsWith("image/jpeg")) {
           throw new Error("No camera signal");
         }
+        frameId = response.headers.get("X-Camera-Frame-Id") || "";
         const blob = await response.blob();
         if (controller.signal.aborted) return;
         const url = URL.createObjectURL(blob);
@@ -37,7 +46,9 @@ export default function CameraFeed({ camera, main = false }: { camera: Camera; m
         currentUrl = null;
         retryMs = 1000;
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(receive, retryMs);
+        // 유선 직접 영상은 새 프레임 도착 즉시 받고 토픽 영상만 15FPS로 제한한다.
+        const delay = retryMs || (transport === "direct_udp" ? 0 : Math.max(0, FRAME_INTERVAL_MS - (performance.now() - started)));
+        if (!controller.signal.aborted) timer = setTimeout(receive, delay);
       }
     }
 

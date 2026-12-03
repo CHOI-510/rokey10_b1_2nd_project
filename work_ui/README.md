@@ -3,8 +3,8 @@
 작업자가 보는 웹 화면(태블릿·브라우저)과 그 뒤의 API 서버를 두는 폴더다. **ROS 패키지가 아니다** (`COLCON_IGNORE` 로 colcon 빌드에서 빠짐).
 
 > **지금 상태 (화면 모양만):** 웹의 STOP·재시작·`작업 완료`·`관리자 호출` 버튼과 음성 인식 결과는 **아직 관제에 연결되지 않았다** (화면 안에서만 바뀜).
-> 하단 **로키와 대화**(GPT-4o, Next.js `/api/chat`)는 답을 글로만 보여 주고 로봇 명령을 보내지 않는다 ([my-next-app/README.md](my-next-app/README.md)).
-> FastAPI 에는 카메라·헬스 경로만 있고, 아래 `/api/command`·`/api/stop`·상태 구독은 연결할 때 만들 설계다.
+> 하단 **로키와 대화**(GPT-4o, Next.js `/api/chat`)는 최신 손 검출 결과를 참고해 답을 글로 보여 주며 로봇 명령을 보내지 않는다 ([my-next-app/README.md](my-next-app/README.md)).
+> FastAPI에는 카메라·헬스·손 검출 결과 경로가 있고, 아래 `/api/command`·`/api/stop`·상태 구독은 연결할 때 만들 설계다.
 > **연결 전까지 실물 시연의 정지는 관제 모니터(`admin_gui.py`)의 STOP 또는 펜던트 비상정지**로 한다.
 1차 프로젝트의 `box_ui` 와 같은 구조다 (웹 화면 `robot-ui` + FastAPI `robot-api`). 관제 모니터(관리자 화면)는 따로 있고 파이썬이다 (`work_control/admin_gui.py`).
 
@@ -17,7 +17,7 @@
    └──── 카메라 영상 (HTTP JPEG) ──▶ Next.js 프록시 ──▶ FastAPI ──▶ rosbridge ──▶ 기존 ROS 카메라 토픽
 ```
 
-- 카메라 공유 구현과 실행 절차: [fast_api/README.md](fast_api/README.md). 기존 관제 launch를 사용하며 기본 `topic` 모드는 관제가 허용하는 `/camera/.../compressed` 영상을 공유한다.
+- 유선 직접 UDP/무선 ROS 토픽 자동 선택과 카메라 공유 실행 절차: [fast_api/README.md](fast_api/README.md). 기존 관제 launch를 사용하며 기본 `topic` 모드는 관제가 허용하는 `/camera/.../compressed` 영상을 공유한다.
 - **브라우저는 API 서버하고만 이야기한다.** ROS(rosbridge)와 MongoDB 에 직접 붙지 않는다. API 서버가 rosbridge 로 관제와 이야기하고, DB 를 읽어 준다.
 - **API 서버는 관제하고만 이야기한다.** 로봇·비전·음성을 부르지 않는다 (rosbridge 에서도 막혀 있다, 아래 "rosbridge 에 열려 있는 것").
 - **API 서버는 관제 상태를 그대로 전달만 한다.** 상태를 고치거나 스스로 판단하지 않는다. 명령의 `source` 는 서버가 `'ui'` 로 고정한다.
