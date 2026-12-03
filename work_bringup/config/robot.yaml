@@ -47,8 +47,8 @@ grip:
 #   1) MoveTo('board'): 그 후크 위치(board.yaml)의 y, z, x = view_x_mm, 방향 abc_deg -> 비전이 손목 depth 로 잡을 점을 잰다
 #   2) PickPlace: 그 점 앞 approach_mm 에서 들어가 잡고 lift_mm 들어 올려 뺀다 (1 의 측정 위치와는 별개)
 board:
-  view_x_mm: 500              # 손목 카메라 depth 측정 위치 (base x). x 450 은 후크 z 350 에서 두산 자기 충돌(알람 9012)로 멈춤 (가상 2026-12-03)
-  view_z_mm: 300              # depth 측정 높이 (base z) 고정. y 는 후크(공구)마다 board.yaml 값. null 이면 후크 z
+  view_x_mm: 700              # 손목 카메라 depth 측정 위치 (base x). x 450 은 후크 z 350 에서 두산 자기 충돌(알람 9012)로 멈춤 (가상 2026-12-03)
+  view_z_mm: 287              # depth 측정 높이 (base z) 고정. y 는 후크(공구)마다 board.yaml 값. null 이면 후크 z
   abc_deg: [0.0, 90.0, 90.0]  # 그리퍼(손목 카메라)가 판(+x)을 향하는 방향 (ZYZ). 우리 티칭값 [0, 90, 87.6~89.5] 기준 (카메라가 그리퍼 위)
   approach_mm: 100            # 잡을 점 앞 이만큼(-x)에서 직선으로 들어간다 (core_project 실물 시험값)
   lift_mm: 30                 # 잡은 뒤 들어 올려 걸쇠에서 빼는 높이
