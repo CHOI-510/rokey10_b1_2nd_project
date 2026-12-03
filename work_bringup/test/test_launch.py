@@ -220,3 +220,19 @@ def test_gripper_driver_warning(launch_file, monkeypatch):
     assert launch_file.gripper_warning(launch_file.read_args({})) == []     # fake 로봇이면 상관없음
     monkeypatch.setattr(launch_file, 'gripper_driver_running', lambda: False)
     assert launch_file.gripper_warning(launch_file.read_args({'robot': 'true'})) == []
+
+
+def test_assembly_judge_uses_smolvlm2_by_default(launch_file):
+    n = nodes(launch_file, mode='real')
+    assert n['assembly_node']['judge_backend'] == 'smolvlm2'
+    assert n['assembly_node']['judge_model'] == ''
+    assert 'assembly_stage_node' not in n
+
+
+@pytest.mark.parametrize('backend', ['smolvlm2', 'yolo', 'gpt4o'])
+def test_assembly_judge_backend_and_model_are_forwarded(launch_file, backend):
+    n = nodes(launch_file, assembly='true', assembly_judge_backend=backend,
+              assembly_judge_model='/tmp/test-model')
+    assert n['assembly_node']['judge_backend'] == backend
+    assert n['assembly_node']['judge_model'] == '/tmp/test-model'
+    assert not n['fake_world']['provide_judge']

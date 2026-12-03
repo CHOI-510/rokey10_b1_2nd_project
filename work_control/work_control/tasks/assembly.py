@@ -1,7 +1,7 @@
 # STATUS: DONE | 관제 | TODO(옵션): run_fasten
 """조립 진행. 단계를 넘기는 결정은 여기(관제)에서만 한다.
 START_ASSEMBLY -> 시작 상태 확인 -> 1단계 안내 + 공구 전달 -> 작업자 조립
-DONE -> INSPECT: 촬영 자세로 이동 -> 비전 사진 1장 -> work_assembly(GPT-4o) 판단
+DONE -> INSPECT: 촬영 자세로 이동 -> 비전 사진 1장 -> work_assembly 판정 서비스
   PASS   : 다음 단계 안내 (마지막이면 종료)
   FAIL   : 고칠 점 안내, 같은 단계
   UNSURE : 다시 확인, 같은 단계 (촬영·API 실패도 같다. 다른 방법으로 대신 통과시키지 않는다)

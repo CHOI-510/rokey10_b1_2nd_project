@@ -20,7 +20,10 @@ ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설�
     'mode': ('fake', ('fake', 'real'), '전체 모드'),
     'vision': ('auto', AUTO, '실제 비전'),
     'robot': ('auto', AUTO, '실제 로봇'),
-    'assembly': ('auto', AUTO, '실제 조립 판단 (GPT-4o, API 비용 발생)'),
+    'assembly': ('auto', AUTO, '실제 조립 판단 서비스'),
+    'assembly_judge_backend': ('smolvlm2', ('smolvlm2', 'yolo', 'gpt4o'), '관제 조립 완료 판정 백엔드'),
+    'assembly_judge_model': ('', None, 'SmolVLM2 어댑터 또는 YOLO 모델 경로 (빈 값이면 백엔드 기본 경로)'),
+    'assembly_judge_python': ('', None, '완료 판정 모델 가상환경 Python 경로 (선택)'),
     'assembly_monitor': ('false', BOOL, '1~5단계 조립 상태 관측'),
     'assembly_stage_backend': ('yolo', ('yolo', 'smolvlm2'), '조립 상태 모델'),
     'assembly_stage_model': ('', None, 'YOLO 가중치 또는 SmolVLM2 어댑터 절대 경로'),
@@ -39,6 +42,8 @@ ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설�
     'topic_format': ('raw', ('raw', 'compressed'), 'camera_mode:=topic 에서 받을 형식 (무선은 compressed 권장)'),
     'udp_port': ('5000', None, 'camera_mode:=udp 시작 포트 (top, side, robot 순서로 +0, +1, +2)'),
     'camera_config': ('default', None, 'camera_mode:=real 의 cobot_camera 설정 파일'),
+    'vision_python': ('', None, '비전 모델 가상환경 Python 경로 (선택)'),
+    'vision_device': ('0', None, '비전 추론 장치 (GPU 번호 또는 cpu)'),
     'tool_model': ('none', None, '공구 모델 (.pt)'),
     'hang_model': ('none', None, '걸기 모델 (.pt): 손목 카메라용 ring(공구 고리)·pin(타공판 걸쇠)'),
     'scenario': ('normal', None, 'fake 시나리오'),
@@ -215,7 +220,11 @@ def build(a):
     out = (gripper_warning(a) + bringup_actions(a) + moveit_actions(a) + camera_actions(a) + rosbridge_actions(a)
            + [node('work_control', 'control_node', base)])
     if a['vision']:
-        out.append(node('work_vision', 'vision_node', real, camera, {'tool_model': a['tool_model'], 'hang_model': a['hang_model']}))
+        out.append(Node(package='work_vision', executable='vision_node', output='screen',
+                        prefix=a['vision_python'] or None, parameters=[{
+                            **real, **camera, 'tool_model': a['tool_model'], 'hang_model': a['hang_model'],
+                            'device': ParameterValue(a['vision_device'], value_type=str),
+                        }]))
     if a['robot']:
         out.append(node('work_robot', 'robot_node', real))
     if a['assembly_monitor']:
@@ -226,7 +235,11 @@ def build(a):
                             'roi': a['assembly_stage_roi'],
                         }]))
     if a['assembly']:
-        out.append(node('work_assembly', 'assembly_node', real))
+        out.append(Node(package='work_assembly', executable='assembly_node', output='screen',
+                        prefix=a['assembly_judge_python'] or None, parameters=[{
+                            **real, 'judge_backend': a['assembly_judge_backend'],
+                            'judge_model': a['assembly_judge_model'],
+                        }]))
     if a['mode'] == 'fake' and not (a['vision'] and a['robot'] and a['assembly']):
         out.append(node('work_fake', 'fake_world', base, {
             'scenario': a['scenario'], 'provide_vision': not a['vision'],

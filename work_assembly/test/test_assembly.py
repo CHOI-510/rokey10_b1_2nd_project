@@ -65,8 +65,8 @@ def service(criteria, out, tmp_path, data=b'photo', step_id='step1'):
     (tmp_path / 'ok.jpg').write_bytes(b'reference')
     criteria['steps']['step1']['references'] = [{'file': 'ok.jpg', 'label': '정답'}]
     llm = Llm(out)
-    node = NS(criteria=criteria, judge=Judge(llm, criteria, str(tmp_path)), event=lambda *a, **k: None,
-              _save=lambda *a: None)
+    node = NS(backend='gpt4o', criteria=criteria, min_confidence=criteria['min_confidence'],
+              judge=Judge(llm, criteria, str(tmp_path)), event=lambda *a, **k: None, _save=lambda *a: None)
     req = JudgeAssembly.Request(product='assembly_kit', step_id=step_id)
     req.image.data = data
     return AssemblyNode.on_judge(node, req, JudgeAssembly.Response()), llm
@@ -107,7 +107,7 @@ def test_judgement_photo_and_row_are_saved(criteria, tmp_path):
     import json
     from work_assembly.assembly_node import AssemblyNode
     from work_interfaces.srv import JudgeAssembly
-    node = NS(save_dir=str(tmp_path / 'judge'), event=lambda *a, **k: None)
+    node = NS(backend='yolo', save_dir=str(tmp_path / 'judge'), event=lambda *a, **k: None)
     req = JudgeAssembly.Request(job_id='J1', product='assembly_kit', step_id='step1')
     req.image.data = b'photo'
     AssemblyNode._save(node, req, Judgement('FAIL', '덜 끼워짐', 0.8))
@@ -123,7 +123,7 @@ def test_save_failure_only_warns(criteria, tmp_path):
     from work_interfaces.srv import JudgeAssembly
     (tmp_path / 'file').write_text('x')
     warned = []
-    node = NS(save_dir=str(tmp_path / 'file' / 'judge'), event=lambda *a, **k: warned.append(a[1]))
+    node = NS(backend='yolo', save_dir=str(tmp_path / 'file' / 'judge'), event=lambda *a, **k: warned.append(a[1]))
     AssemblyNode._save(node, JudgeAssembly.Request(step_id='step1'), Judgement('PASS', '', 0.9))
     assert warned == ['WARN']
 
@@ -133,7 +133,104 @@ def test_self_check_without_calling_api(criteria):
     from work_assembly.assembly_node import AssemblyNode
     from work_interfaces.srv import SelfCheck
     llm = Llm(AssertionError('점검은 API 를 부르지 않는다'))
-    r = AssemblyNode.on_check(NS(llm=llm, criteria=criteria), SelfCheck.Request(), SelfCheck.Response())
+    r = AssemblyNode.on_check(NS(backend="gpt4o", llm=llm, criteria=criteria), SelfCheck.Request(), SelfCheck.Response())
     assert r.success and r.warnings                                 # 정답 사진이 없는 단계 경고
     llm.ready = False
-    assert not AssemblyNode.on_check(NS(llm=llm, criteria=criteria), SelfCheck.Request(), SelfCheck.Response()).success
+    assert not AssemblyNode.on_check(NS(backend="gpt4o", llm=llm, criteria=criteria), SelfCheck.Request(), SelfCheck.Response()).success
+
+@pytest.mark.parametrize('observed, verdict', [(3, 'PASS'), (2, 'FAIL'), (4, 'UNSURE'), (None, 'UNSURE')])
+@pytest.mark.parametrize('backend, score', [('yolo', 0.91), ('smolvlm2', None)])
+def test_local_service_maps_recipe_stage(criteria, observed, verdict, backend, score):
+    import cv2
+    import numpy as np
+    from work_assembly.assembly_models import StageAssemblyJudge
+    from work_assembly.assembly_node import AssemblyNode
+    from work_interfaces.srv import JudgeAssembly
+
+    classifier = NS(predict=lambda image, min_score, min_margin: (observed, score, 0.5))
+    min_confidence = criteria['min_confidence'] if backend == 'yolo' else 0.0
+    judge = StageAssemblyJudge(classifier, Config().recipe, min_confidence)
+    node = NS(backend=backend, criteria=criteria, min_confidence=min_confidence, judge=judge,
+              event=lambda *a, **kw: None, _save=lambda *a: None)
+    req = JudgeAssembly.Request(product='assembly_kit', step_id='step2')
+    req.image.data = cv2.imencode('.jpg', np.zeros((10, 10, 3), dtype=np.uint8))[1].tobytes()
+    response = AssemblyNode.on_judge(node, req, JudgeAssembly.Response())
+    assert response.success and response.verdict == verdict and response.origin == 'REAL'
+    assert response.confidence == pytest.approx(score if score is not None else 0.0)
+
+
+@pytest.mark.parametrize('backend', ['smolvlm2', 'yolo'])
+def test_unavailable_local_model_is_reported_in_self_check(backend):
+    from work_assembly.assembly_node import AssemblyNode
+    from work_interfaces.srv import SelfCheck
+
+    node = NS(backend=backend, judge=None, model_error='model unavailable')
+    response = AssemblyNode.on_check(node, SelfCheck.Request(), SelfCheck.Response())
+    assert not response.success and response.problems == ['model unavailable']
+
+
+@pytest.mark.parametrize('available', [True, False])
+def test_default_smol_judge_never_constructs_openai_client(tmp_path, monkeypatch, available):
+    import cv2
+    import numpy as np
+    import rclpy
+    from work_assembly import assembly_models, assembly_node
+    from work_interfaces.srv import JudgeAssembly, SelfCheck
+
+    loaded = []
+
+    def load_adapter(path):
+        loaded.append(path)
+        return NS(predict=lambda image, min_score, min_margin: (3, None, None))
+
+    def unexpected_openai(*args, **kwargs):
+        pytest.fail('SmolVLM2 mode must not construct an OpenAI client')
+
+    adapter = tmp_path / 'work_models' / 'smolvlm2_v2'
+    if available:
+        adapter.mkdir(parents=True)
+        (adapter / 'adapter_config.json').touch()
+        (adapter / 'adapter_model.safetensors').touch()
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setattr(assembly_models, 'SmolStageClassifier', load_adapter)
+    monkeypatch.setattr(assembly_node, 'LlmClient', unexpected_openai)
+    rclpy.init(args=[])
+    try:
+        node = assembly_node.AssemblyNode()
+        try:
+            req = JudgeAssembly.Request(product='assembly_kit', step_id='step2')
+            req.image.data = cv2.imencode('.jpg', np.zeros((10, 10, 3), dtype=np.uint8))[1].tobytes()
+            check = node.on_check(SelfCheck.Request(), SelfCheck.Response())
+            reply = node.on_judge(req, JudgeAssembly.Response())
+            assert check.success is available and reply.success is available
+            if available:
+                assert loaded == [adapter]
+                assert reply.verdict == 'PASS' and reply.confidence == 0.0
+            else:
+                assert not loaded and reply.verdict != 'PASS'
+                assert 'adapter_config.json' in check.problems[0] and reply.reason == check.problems[0]
+        finally:
+            node.destroy_node()
+    finally:
+        rclpy.shutdown()
+
+
+@pytest.mark.parametrize('weights, device', [('model.engine', 0), ('model.pt', 'cpu')])
+def test_yolo_selects_device_by_model(weights, device, monkeypatch):
+    import sys
+    import numpy as np
+    from work_assembly.assembly_models import YoloStageClassifier
+
+    model = NS(names={i: str(i + 1) for i in range(5)})
+    calls = []
+
+    def predict(image, **kwargs):
+        calls.append(kwargs['device'])
+        return [NS(names=model.names, probs=NS(data=NS(cpu=lambda: NS(
+            numpy=lambda: np.array([0.01, 0.01, 0.95, 0.02, 0.01])))))]
+
+    model.predict = predict
+    monkeypatch.setitem(sys.modules, 'ultralytics', NS(YOLO=lambda *a, **kw: model))
+    classifier = YoloStageClassifier(weights)
+    assert classifier.predict(np.zeros((20, 10, 3), dtype=np.uint8), 0.7, 0.04)[0] == 3
+    assert calls == ([0, 0] if device == 0 else ['cpu'])

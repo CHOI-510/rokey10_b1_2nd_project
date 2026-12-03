@@ -1,6 +1,6 @@
 # 조립 순서·안내 (조립 키트, 모델 1~5단계 기준: work_assembly assembly_stage_node / assembly_yolo11n.pt)
-# 판단은 GPT-4o (work_assembly assembly_node). 확인 기준 문장과 정답 사진은 work_assembly/config/criteria.yaml 에 같은 id 로 적는다
-# stage: 조립 상태 모델(assembly_stage_node)의 단계 번호 1~5 와의 대응. 지금은 기록용 (관제는 읽지 않음)
+# 완료 판정은 work_assembly assembly_node 가 담당한다. GPT-4o 기준 문장·참조 사진은 work_assembly/config/criteria.yaml 을 사용한다.
+# stage: 팀원 분류 모델의 상태 번호 1~5 와 완료 판정의 기대 단계 매핑.
 # 지금 조립에는 별도 공구가 필요 없다 (tools: []). 나중에 필요하면 tools 에 넣고 control.yaml assembly.auto_fetch_tools: true
 product: assembly_kit
 start: {id: start, stage: 1, guide: 밑판만 작업대에 놓아 주세요.}     # 조립 시작 전 상태 확인 (모델 1단계)

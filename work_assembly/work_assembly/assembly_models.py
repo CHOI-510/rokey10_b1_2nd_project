@@ -1,9 +1,12 @@
 """Local assembly stage inference backends."""
 
 import json
+from pathlib import Path
 
 import cv2
 import numpy as np
+
+from .judgement import Judgement
 
 CLASSIFICATION_STAGES = range(1, 6)
 
@@ -15,9 +18,19 @@ class YoloStageClassifier:
         from ultralytics import YOLO
 
         self.model = YOLO(str(weights), task="classify")
-        self.stages = {index: int(name) for index, name in self.model.names.items()}
+        self.device = 0 if Path(weights).suffix.lower() == ".engine" else "cpu"
+        if self.device == 0:
+            # Initialize TensorRT on CUDA before reading class names.
+            result = self.infer(np.zeros((320, 320, 3), dtype=np.uint8))
+            names = result.names
+        else:
+            names = self.model.names
+        self.stages = {index: int(name) for index, name in names.items()}
         if sorted(self.stages.values()) != list(CLASSIFICATION_STAGES):
             raise ValueError("Expected YOLO classes named 1 through 5")
+
+    def infer(self, image):
+        return self.model.predict(image, imgsz=320, device=self.device, verbose=False)[0]
 
     def predict(self, image, min_score, min_margin):
         height, width = image.shape[:2]
@@ -25,13 +38,41 @@ class YoloStageClassifier:
         top, left = (size - height) // 2, (size - width) // 2
         padded = cv2.copyMakeBorder(image, top, size - height - top, left,
                                     size - width - left, cv2.BORDER_REPLICATE)
-        result = self.model.predict(padded, imgsz=320, device="cpu", verbose=False)[0]
+        result = self.infer(padded)
         scores = result.probs.data.cpu().numpy()
         runner_up, best = np.argsort(scores)[-2:]
         score = float(scores[best])
         margin = score - float(scores[runner_up])
         stage = self.stages[best] if score >= min_score and margin >= min_margin else None
         return stage, score, margin
+
+
+class StageAssemblyJudge:
+    """Judge the image attached to the service request against the recipe stage."""
+
+    def __init__(self, classifier, recipe, min_confidence):
+        self.classifier = classifier
+        self.expected = {step['id']: step['stage'] for step in (recipe['start'], *recipe['steps'])}
+        if any(type(stage) is not int or stage not in CLASSIFICATION_STAGES
+               for stage in self.expected.values()):
+            raise ValueError('recipe.yaml stage must be an integer from 1 to 5')
+        self.min_confidence = min_confidence
+
+    def judge(self, step_id, jpeg):
+        image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            raise ValueError('조립 확인 사진을 디코딩할 수 없음')
+        stage, score, _ = self.classifier.predict(image, self.min_confidence, 0.04)
+        expected = self.expected[step_id]
+        # SmolVLM2 returns a stage label without a confidence score.
+        confidence = score if score is not None else 0.0
+        if type(stage) is not int or stage not in CLASSIFICATION_STAGES:
+            return Judgement('UNSURE', '사진에서 조립 단계를 확실히 확인하지 못했어요.', confidence)
+        if stage == expected:
+            return Judgement('PASS', confidence=confidence)
+        if stage < expected:
+            return Judgement('FAIL', f'아직 {stage}번 조립 상태로 보여요. {expected}번 상태까지 조립해 주세요.', confidence)
+        return Judgement('UNSURE', f'예상은 {expected}번 상태인데 {stage}번으로 보여요. 조립 순서를 확인해 주세요.', confidence)
 
 
 class SmolStageClassifier:
