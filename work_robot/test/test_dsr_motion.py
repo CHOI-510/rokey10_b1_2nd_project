@@ -371,11 +371,11 @@ def test_state_and_safety_from_cache():
 def test_hang_moves_by_pin_minus_ring():
     m = motion(pose=[568.0, 0.0, 300.0, 0.0, 90.0, 90.0])
     m.hang(TOOL, [700.0, 0.0, 290.0], [710.0, 2.0, 295.0])
-    # 걸쇠 앞 60·위 30 -> +x 60 + 20 (걸쇠 끝보다 20 mm 더 들어감) -> 35 내려 걸기
-    assert moves(m) == [('movej', [518.0, 2.0, 335.0]), ('movel', [598.0, 2.0, 335.0]), ('movel', [598.0, 2.0, 300.0])]
+    # 걸쇠 앞 60 (고리 높이 = pin_mm, lift 0) -> +x 60 + 20 (걸쇠 끝보다 20 mm 더 들어감) -> 20 내려 걸기
+    assert moves(m) == [('movej', [518.0, 2.0, 305.0]), ('movel', [598.0, 2.0, 305.0]), ('movel', [598.0, 2.0, 285.0])]
     m.release()
     m.retreat()
-    assert moves(m)[-1] == ('movel', [478.0, 2.0, 300.0])
+    assert moves(m)[-1] == ('movel', [478.0, 2.0, 285.0])
 
 
 def test_hang_refuses_when_fingers_would_hit_board():
