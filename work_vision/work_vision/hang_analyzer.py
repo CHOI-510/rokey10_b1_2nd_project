@@ -5,7 +5,9 @@ import numpy as np
 
 from .hang_geometry import (HangCalibrationError, HangMeasurementError, array,
                             plane, project_plane, rigid)
-from .hang_masks import pin_tip, ring_center, select
+from .hang_masks import select
+from .hang_mask_repair import repair_mask, describe
+from types import SimpleNamespace
 
 
 @dataclass(frozen=True)
@@ -27,7 +29,7 @@ def number(cfg, key, low, high):
     return v
 
 
-def analyze_hang(detections, image_shape, K, T_base_tcp, T_tcp_cam, hook_id, config, *, depth, depth_scale_m):
+def analyze_hang(detections, image_shape, K, T_base_tcp, T_tcp_cam, hook_id, config, *, depth, depth_scale_m, log=lambda _: None):
     """One synchronized RGB-D frame; common TCP ring plane and measured board plane."""
     if not isinstance(config, dict) or config.get('validated') is not True:
         raise HangCalibrationError('hang settings not validated')
@@ -43,23 +45,35 @@ def analyze_hang(detections, image_shape, K, T_base_tcp, T_tcp_cam, hook_id, con
     min_conf = number(config, 'min_confidence', 0, 1)
     min_cos = number(config, 'min_ray_plane_cos', 1e-6, 1)
     detections = list(detections)
+    for i,d in enumerate(detections):
+        log(f"DET {i} class={d.class_id} conf={d.confidence:.3f} {describe(d.mask)}")
     ring = select(detections, 'ring', shape,
                   number(r_cfg, 'min_area_px', 1, np.prod(shape)), min_conf,
                   number(r_cfg, 'area_dominance_ratio', 1.000001, 1000))
     pin = select(detections, 'pin', shape,
                  number(p_cfg, 'min_area_px', 1, np.prod(shape)), min_conf)
-    ru = ring_center(ring.mask, number(r_cfg, 'edge_margin_px', 0, max(shape)),
-                     number(r_cfg, 'min_opening_radius_px', 1, max(shape)))
-    pu = pin_tip(pin.mask, number(p_cfg, 'top_fraction', 0.001, 0.5),
-                 number(p_cfg, 'row_support_fraction', 0.001, 1),
-                 integer(p_cfg, 'min_consecutive_rows', 1, shape[0]))
+    log(f'SELECT ring_conf={ring.confidence:.3f} pin_conf={pin.confidence:.3f}')
+    enabled=config.get('mask_repair',{}).get('enabled',True) is True
+    rm,ru,rmode=repair_mask(ring.mask,pin.mask,'ring',(
+        number(r_cfg,'edge_margin_px',0,max(shape)),
+        number(r_cfg,'min_opening_radius_px',1,max(shape))),enabled=enabled,log=log)
+    pm,pu,pmode=repair_mask(pin.mask,ring.mask,'pin',(
+        number(p_cfg,'top_fraction',.001,.5),
+        number(p_cfg,'row_support_fraction',.001,1),
+        integer(p_cfg,'min_consecutive_rows',1,shape[0])),enabled=enabled,log=log)
+    log(f'GEOMETRY ring_uv={ru.tolist()} pin_uv={pu.tolist()} modes={rmode}/{pmode}')
     rt = project_plane(ru, K, ttc, rp, rn, min_cos)
     rb = tbt[:3, :3] @ rt + tbt[:3, 3]
     from .hang_board_depth import measure_board
-    pp, pn = measure_board(depth, depth_scale_m, shape, K, tbc, detections, pin.mask, config['board'])
+    log(f'RING tcp={np.round(rt,2).tolist()} base={np.round(rb,2).tolist()}')
+    # Exclude both original and repaired regions from board depth. Never reintroduce removed noise.
+    blocked=detections+[SimpleNamespace(mask=rm),SimpleNamespace(mask=pm)]
+    pp, pn = measure_board(depth, depth_scale_m, shape, K, tbc, blocked, pin.mask, config['board'], log=log)
+    log(f'BOARD plane_point={np.round(pp,2).tolist()} normal={pn.tolist()}')
     # Normal points from camera side into board. Free end is toward camera.
     pp = pp - number(p_cfg, 'protrusion_mm', .001, 1000) * pn
     pb = project_plane(pu, K, tbc, pp, pn, min_cos)
+    log(f"PIN plane_point={np.round(pp,2).tolist()} base={np.round(pb,2).tolist()}")
     return HangResult(rb.tolist(), pb.tolist(), float(min(ring.confidence,pin.confidence)), tuple(ru), tuple(pu))
 
 
