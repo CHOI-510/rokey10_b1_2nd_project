@@ -40,7 +40,6 @@ class TaskContext:
         self.io = node.io
         self.t = node.cfg.control['timeouts_s']
         self.min_conf = node.cfg.control['vision']['min_confidence']
-        self.trays_seen = None             # 이 작업에서 마지막으로 본 '공구가 든 트레이 칸' (LocateTools)
 
     # ---------- 공통 ----------
     def check_stop(self):
@@ -122,7 +121,6 @@ class TaskContext:
         if capture_posx is not None and robot != res.origin:
             hold(f'origin_mismatch: robot={robot} vision={res.origin} (촬영 자세를 쓸 수 없음)')
         self.origins.add(res.origin)
-        self.trays_seen = set(res.tray_occupied)
         valid = [t for t in res.targets if _finite(t)]
         if len(valid) != len(res.targets):
             self.event(f'좌표가 잘못된 target {len(res.targets) - len(valid)}개 제외', 'WARN')
@@ -148,17 +146,23 @@ class TaskContext:
                    stage='HANG_CHECK')
         return res
 
-    def free_tray(self, tool):
-        """공구를 놓을 빈 트레이 칸 (control.yaml fetch.trays 순서). 칸은 비전(table_scan)으로 확인한다.
-        모두 차 있으면 작업자에게 알리고 hold (겹쳐 놓지 않는다)."""
-        if self.trays_seen is None:
-            self.locate('table_scan', [tool])
-        free = [t for t in self.cfg.control['fetch']['trays']
-                if t not in self.trays_seen and self.cfg.poses.get(t)]     # 놓는 자세가 없는 칸은 쓰지 않음
-        if not free:
-            self.announce('트레이가 모두 차 있어요. 다 쓴 공구를 작업대에 놓아 주세요.')
-            hold('tray_full')
-        return free[0]
+    def drop_place(self):
+        """공구를 놓는 자리 = control.yaml fetch.trays 중 놓는 자세(poses.yaml)가 있는 첫 칸.
+        트레이 칸 점유 규칙은 없앴다: 차 있는지 보지 않고 놓는다 (나중에 손 위치로 건네기로 바뀔 자리)."""
+        for t in self.cfg.control['fetch']['trays']:
+            if self.cfg.poses.get(t):
+                return t
+        self.announce('공구를 놓을 자리가 정해지지 않았어요.')
+        hold('no_drop_pose')
+
+    def at_drop_place(self, target):
+        """target 이 놓는 자리(poses.yaml) x, y 에서 fetch.handed_radius_mm 안인지. 방금 건넨 공구를 다시 집지 않기 위해."""
+        r = self.cfg.control['fetch'].get('handed_radius_mm') or 0
+        for t in self.cfg.control['fetch']['trays']:
+            p = self.cfg.poses.get(t)
+            if p and r > 0 and math.hypot(target.point_mm[0] - p[0], target.point_mm[1] - p[1]) <= r:
+                return True
+        return False
 
     # ---------- 조립 판단 ----------
     def judge(self, product, step_id, image):

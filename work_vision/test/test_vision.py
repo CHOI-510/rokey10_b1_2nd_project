@@ -178,7 +178,6 @@ def vision():
         board=dict(normal_base=[0.0, 0.0, -1.0]),
     )
     n.cfg.control['tidy']['pin_match_mm'] = 60.0
-    n.cfg.tray_areas = lambda: []                                      # 트레이 칸 영역 (poses.yaml 놓는 자세에서 계산)
     for v in n.cfg.cameras.values():
         v['hook_rois'] = {'H01': ROI}
     # n.dets = [det('hammer', 110, 130, 110, 190)]  # 기존 대칭 직사각형
@@ -246,8 +245,6 @@ def test_all_services_work_with_every_camera(vision, view):
 def test_missing_calibration_or_pose_is_reported(vision):
     assert find(vision, 'robot_view').error_code == ErrorCode.INVALID_REQUEST      # 촬영 자세 없음
     assert find(vision, 'no_view').error_code == ErrorCode.VIEW_NOT_SUPPORTED
-    vision.cfg.tray_areas = lambda: None
-    assert find(vision).error_code == ErrorCode.NO_CALIBRATION
     del vision.geometry['side_view']
     assert find(vision, 'side_view').error_code == ErrorCode.NO_CALIBRATION
     vision.cfg.cameras['top_view']['hook_rois'] = {}
@@ -311,15 +308,10 @@ def test_locate_hang_needs_wrist_camera_and_known_hook(vision):
     assert hang(vision, hook='H99').error_code == ErrorCode.INVALID_REQUEST
 
 
-@pytest.mark.parametrize('tray, seen', [
-    ([], True),
-    ([{'x': [100, 200], 'y': [100, 200]}], False),                     # 트레이 안
-    ([{'x': [140, 160], 'y': [100, 200]}], False),                     # 경계에 걸침: 중심이 안
-    ([{'x': [500, 600], 'y': [100, 200]}], True)])
-def test_tools_in_tray_are_not_picked(vision, tray, seen):
-    vision.cfg.tray_areas = lambda: tray
+def test_tools_at_drop_spot_are_found_like_any_other(vision):
+    """트레이 칸 규칙 없음: 놓는 자리(예전 트레이)에 있는 공구도 찾는다 (정리할 때 집어야 하므로). tray_occupied 는 항상 빈 값"""
     r = find(vision)
-    assert r.success and bool(r.targets) is seen
+    assert r.success and r.targets and list(r.tray_occupied) == []
 
 
 # ---------------- 연결된 detector / pca (template 또는 팀원 코드)
@@ -388,14 +380,7 @@ def test_no_signal_screen_is_dropped():
     assert not is_no_signal(np.full((480, 640, 3), 90, np.uint8))
 
 
-# ---------------- 트레이 칸 · 두께 보정 · 시작 점검
-def test_tray_occupancy_is_reported_for_any_class(vision):
-    vision.cfg.tray_areas = lambda: [{'id': 'tray', 'x': [100, 200], 'y': [100, 200]},
-                                     {'id': 'tray_2', 'x': [500, 600], 'y': [100, 200]}]
-    r = find(vision, class_filter=['screwdriver'])                     # 찾는 공구와 상관없이
-    assert r.success and list(r.tray_occupied) == ['tray'] and r.targets == []
-
-
+# ---------------- 두께 보정 · 시작 점검
 def test_top_view_z_is_table_surface(vision):
     r = find(vision)                                                   # 공구 높이 설정 없이도 좌표를 준다
     assert r.success and r.targets[0].point_mm[2] == 10.0
@@ -411,7 +396,6 @@ def test_check_reports_each_camera_without_detecting(vision):
         if view == 'side_view' or (depth and view == 'robot_view'):
             raise FrameError(ErrorCode.NO_FRAME if view == 'side_view' else ErrorCode.NO_DEPTH, '영상 없음')
     vision.hub = NS(wait=wait)
-    vision.cfg.tray_areas = lambda: [{'id': 'tray', 'x': [100, 200], 'y': [100, 200]}]
     del vision.geometry['top_view']
     r = vision.check(CheckVision.Request(view_ids=['robot_view', 'side_view', 'top_view', 'nope']),
                      CheckVision.Response())
@@ -421,5 +405,3 @@ def test_check_reports_each_camera_without_detecting(vision):
     assert not v['side_view'].frame_ok and v['side_view'].depth_ok and v['side_view'].hook_rois == 1
     assert v['top_view'].frame_ok and not v['top_view'].calibrated
     assert not v['nope'].frame_ok and 'cameras.yaml' in v['nope'].detail
-    vision.cfg.tray_areas = lambda: []                               # 놓을 칸 자세가 비면 트레이 영역 없음
-    assert not vision.check(CheckVision.Request(view_ids=['top_view']), CheckVision.Response()).tray_areas_set

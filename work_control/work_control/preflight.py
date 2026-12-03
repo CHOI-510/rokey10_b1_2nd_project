@@ -7,7 +7,7 @@ robot              O     로봇 Action 서버, 이 관제 시작 뒤 측정한 R
                          실제 로봇은 안전 상태를 못 읽어도(UNKNOWN) FAIL),
                          로봇이 이 관제의 heartbeat 를 듣는지(control_id 왕복), 끝나지 않은 goal, 로봇 자체 점검
 board_check        O     후크 확인 카메라 영상, 공구 모델, 후크 ROI (board.yaml 후크 전부)
-table_scan         O     작업대 카메라 영상, 공구 모델, 좌표 보정값, 트레이 영역(하나 이상)
+table_scan         O     작업대 카메라 영상, 공구 모델, 좌표 보정값
 hook_refine        -     손목 카메라 영상·depth·보정값 (없으면 타공판에서 꺼내지 못함)
 hang_check         -     손목 카메라 영상·depth·보정값, 걸기 모델(ring·pin) (없으면 정리(걸기)를 못 함)
 assembly           -     조립 판단 서비스·자체 점검(API 키)·조립 사진 카메라. FAIL 이면 조립 시작을 막는다
@@ -146,8 +146,6 @@ class Preflight:
                     problems.append(f'{view} 좌표 보정값 없음')
                 if process != 'board_check' and not v.depth_ok:
                     problems.append(f'{view} depth 없음 ({v.detail})')
-                if process == 'table_scan' and not res.tray_areas_set:
-                    problems.append('트레이 칸 영역이 없음 (cameras.yaml tray_half_mm, poses.yaml 놓는 자세)')
             if real_needed:
                 problems.append(f'real 모드인데 비전이 {res.origin}')
             required = process in REQUIRED

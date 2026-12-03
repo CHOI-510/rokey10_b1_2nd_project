@@ -329,11 +329,11 @@ def test_stow_without_empty_hook_holds(node):
 
 def test_fetch_from_board_measures_depth_with_vision(node):
     """side_view 좌표 -> 로봇이 공구 앞으로 -> 비전이 손목 depth 로 잡을 점 -> 로봇은 그 점으로"""
-    node.io.responses = [_board(H02='hammer'), _targets(), _near('hammer', 'H02'), _board(H02='')]
+    node.io.responses = [_board(H02='hammer'), _near('hammer', 'H02'), _board(H02='')]
     assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))[0] == Outcome.PASS
     move = [m for m in node.io.moves if m.pose_name == 'board'][0]
     assert move.has_point and list(move.point_mm) == _point('H02')            # 공구 앞 자세는 로봇이 계산
-    refine = node.io.requests[2]
+    refine = node.io.requests[1]
     assert refine.view_id == 'robot_view' and refine.has_capture_posx and list(refine.class_filter) == ['hammer']
     goal = node.io.picks[0]
     assert (goal.pick_from, goal.pick_hook_id, goal.place_to, goal.has_target) == ('HOOK', 'H02', 'TRAY', True)
@@ -341,7 +341,7 @@ def test_fetch_from_board_measures_depth_with_vision(node):
 
 
 def test_fetch_from_board_not_found_near_holds_before_pick(node):
-    node.io.responses = [_board(H02='hammer'), _targets(), _targets()]
+    node.io.responses = [_board(H02='hammer'), _targets()]
     with pytest.raises(TaskEnd) as e:
         fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
     assert e.value.reason == 'not_found_near_board:H02' and not e.value.pause and node.io.picks == [] and node.said
@@ -350,7 +350,7 @@ def test_fetch_from_board_not_found_near_holds_before_pick(node):
 def test_fetch_from_board_needs_wrist_depth(node):
     from work_interfaces.msg import PreflightItem
     node.preflight_items = [PreflightItem(name='hook_refine', level='WARN', detail='robot_view depth 없음')]
-    node.io.responses = [_board(H02='hammer'), _targets()]
+    node.io.responses = [_board(H02='hammer')]
     with pytest.raises(TaskEnd) as e:
         fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
     assert e.value.reason.startswith('hook_refine_not_ready') and node.io.picks == []
@@ -366,7 +366,7 @@ def test_fetch_from_board_without_point_holds(node):
 
 def test_fetch_verify_error_blocks_but_keeps_handed(node):
     failed = InspectBoard.Response(success=False, error_code=int(ErrorCode.NO_FRAME))
-    node.io.responses = [_board(H01='hammer'), _targets(), _near('hammer', 'H01'), failed]
+    node.io.responses = [_board(H01='hammer'), _near('hammer', 'H01'), failed]
     with pytest.raises(TaskEnd) as e:
         fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
     assert e.value.pause and node.world.location('hammer') == ToolLocation.HANDED
@@ -374,7 +374,7 @@ def test_fetch_verify_error_blocks_but_keeps_handed(node):
 
 def test_real_robot_rejects_fake_vision(node):
     node.robot.origin = 'REAL'
-    node.io.responses = [_board(H01='hammer'), _targets(), _near('hammer', 'H01')]   # fake 비전 좌표로는 움직이지 않는다
+    node.io.responses = [_board(H01='hammer'), _near('hammer', 'H01')]   # fake 비전 좌표로는 움직이지 않는다
     with pytest.raises(TaskEnd) as e:
         fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
     assert 'origin_mismatch' in e.value.reason and node.io.picks == []
@@ -549,6 +549,21 @@ def test_whole_assembly_including_start_check(node):
         inspect(node, _photo(), _verdict('PASS'))
     assert not s.active and [r.item_id for r in node.results] == ['start', 'step1', 'step2', 'step3']
     assert [j.kind for j in node.sched.snapshot()[1]] == [JobKind.TIDY]
+
+
+@pytest.mark.parametrize('auto, tools, fetched', [
+    (False, ['hammer'], []),                 # 기본: 조립 중 공구 자동 전달 꺼짐 (확인만)
+    (True, [], []),                          # 켜도 recipe 에 공구가 없으면 없음
+    (True, ['hammer'], ['hammer'])])         # 나중에 다시 켜면 그대로 동작
+def test_assembly_tool_fetch_is_off_by_default(node, auto, tools, fetched):
+    assert node.cfg.control['assembly']['auto_fetch_tools'] is False
+    assert all(not st.get('tools') for st in node.cfg.recipe['steps'])
+    node.cfg.control['assembly']['auto_fetch_tools'] = auto
+    node.cfg.recipe['steps'][0]['tools'] = tools
+    s = assembly.AssemblySession()
+    s.active = True
+    assembly.advance(node.cfg, node.sched, lambda *_: None, s)      # 시작 확인 통과 -> 1단계
+    assert node.sched.pending_items(JobKind.FETCH) == fetched
 
 
 @pytest.mark.parametrize('responses, outcome, verdict', [
@@ -851,7 +866,7 @@ def test_used_poses_follow_views_and_trays():
     assert 'tray_2' in used_poses(cfg)
 
 
-# ---------------- 트레이 칸
+# ---------------- 놓는 자리 (트레이 칸 규칙 없음)
 def _locate_with(*targets, trays=()):
     return LocateTools.Response(success=True, origin='FAKE', targets=list(targets), tray_occupied=list(trays))
 
@@ -861,34 +876,60 @@ def _two_trays(node):
     node.cfg.poses['tray_2'] = [487.0, 180.0, 52.0, -91.0, 180.0, 0.0]
 
 
-def test_fetch_uses_free_tray_slot(node):
-    _two_trays(node)
-    node.io.responses = [_board(H01=''), _locate_with(_hammer(), trays=['tray'])]
-    assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))[0] == Outcome.PASS
-    assert node.io.picks[-1].place_id == 'tray_2'
-    rec = node.world.tools['hammer']
-    assert rec.location == ToolLocation.HANDED and rec.hook_id == 'tray_2'
-
-
-def test_tray_without_pose_is_not_used(node):
-    _two_trays(node)
-    node.cfg.poses['tray_2'] = None                              # 티칭 전 칸: 비전이 영역을 못 정하니 비어 보인다
-    node.io.responses = [_board(H01=''), _locate_with(_hammer(), trays=['tray'])]
-    with pytest.raises(TaskEnd) as e:
-        fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
-    assert e.value.reason == 'tray_full' and node.io.picks == []
-
-
 @pytest.mark.parametrize('on_board', [True, False])
-def test_full_tray_stops_before_picking(node, on_board):
+def test_fetch_ignores_tray_occupancy(node, on_board):
+    """트레이가 '차 있다'는 결과가 와도 멈추지 않고 첫 놓는 자리에 놓는다"""
     _two_trays(node)
     full = ['tray', 'tray_2']
-    node.io.responses = ([_board(H01='hammer'), _locate_with(trays=full)] if on_board
+    node.io.responses = ([_board(H01='hammer'), _near('hammer', 'H01'), _board(H01='')] if on_board
                          else [_board(H01=''), _locate_with(_hammer(), trays=full)])
+    assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))[0] == Outcome.PASS
+    assert node.io.picks[-1].place_id == 'tray'
+    rec = node.world.tools['hammer']
+    assert rec.location == ToolLocation.HANDED and rec.hook_id == 'tray'
+
+
+def test_drop_place_skips_slot_without_pose(node):
+    _two_trays(node)
+    node.cfg.poses['tray'] = None                                # 티칭 전 자리
+    node.io.responses = [_board(H01=''), _locate_with(_hammer())]
+    fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
+    assert node.io.picks[-1].place_id == 'tray_2'
+
+
+def test_no_drop_pose_stops_before_picking(node):
+    node.cfg.poses['tray'] = None
+    node.io.responses = [_board(H01=''), _locate_with(_hammer())]
     with pytest.raises(TaskEnd) as e:
         fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
-    assert e.value.reason == 'tray_full' and not e.value.pause and node.io.picks == []
-    assert '트레이가 모두 차 있어요' in node.said[-1]
+    assert e.value.reason == 'no_drop_pose' and node.io.picks == []
+
+
+def test_handed_tool_still_at_drop_spot_is_not_picked_again(node):
+    tray = node.cfg.poses['tray']
+    node.world.set_tool('hammer', ToolLocation.HANDED, 'tray')
+    node.io.responses = [_board(H01=''), _locate_with(_hammer(x=tray[0] + 30.0))]
+    assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer'))) == (Outcome.PASS, 'already_at_drop')
+    assert node.io.picks == [] and '이미 있어요' in node.said[-1]
+
+
+def test_handed_tool_moved_away_from_drop_spot_is_fetched(node):
+    tray = node.cfg.poses['tray']
+    node.world.set_tool('hammer', ToolLocation.HANDED, 'tray')
+    far = _hammer(x=tray[0] - 300.0)                             # 쓰고 작업대 다른 곳에 내려놓음
+    node.io.responses = [_board(H01=''), _locate_with(far)]
+    assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))[0] == Outcome.PASS
+    assert node.io.picks[-1].pick_from == 'TABLE'
+
+
+def test_tidy_picks_up_tool_at_drop_spot(node):
+    """정리: 놓는 자리(예전 트레이)의 공구도 작업대 공구로 보고 STOW 를 등록한다"""
+    tray = node.cfg.poses['tray']
+    node.world.set_tool('hammer', ToolLocation.HANDED, 'tray')
+    node.io.responses = [_locate_with(_hammer(x=tray[0]))]
+    out = tidy.run_tidy(TaskContext(node, Job(JobKind.TIDY, 'user', 'admin', {'round': 0})))
+    assert out == (Outcome.PASS, 'stow_queued:1')
+    assert node.sched.pending_items(JobKind.STOW) == ['hammer']
 
 
 # ---------------- 후크 고르기
@@ -911,7 +952,7 @@ def test_failure_before_motion_does_not_stop_control(node, monkeypatch, started)
     node.io.run = run
     node.cfg.control['views']['board_check'] = {'view': 'side_view'}      # home 이동 없이 바로 PickPlace
     node.cfg.control['views']['table_scan'] = {'view': 'top_view'}
-    node.io.responses = [_board(H01='hammer'), _locate_with(), _near('hammer', 'H01')]
+    node.io.responses = [_board(H01='hammer'), _near('hammer', 'H01')]
     assert cmd(node, 'REQUEST_TOOL', '망치').accepted
     node._worker_step()
     assert node.stopped is started

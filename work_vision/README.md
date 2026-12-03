@@ -6,7 +6,7 @@
 | 서비스 | 쓰는 곳 | 내가 채울 것 |
 |---|---|---|
 | `InspectBoard` → `HookState[]` | 후크에 공구가 있는지, 무슨 공구인지, 그 후크의 고정 위치(`board.yaml`)를 붙여 준다 | 검출 모델, `cameras.yaml side_view.hook_rois`. 후크 위치는 `board.yaml` (위치가 없거나 종류를 모르면 `has_point=false`) |
-| `LocateTools` → `GraspTarget[]` + `tray_occupied` | 작업대 공구의 잡을 점·방향 (건네기, 정리), **타공판 공구 앞에서 손목 depth 로 잡을 점 (꺼내기)** | 검출 모델, 축 계산, 보정값, 트레이 칸 크기(`tray_half_mm`) |
+| `LocateTools` → `GraspTarget[]` | 작업대 공구의 잡을 점·방향 (건네기, 정리. 놓는 자리의 공구 포함), **타공판 공구 앞에서 손목 depth 로 잡을 점 (꺼내기)** | 검출 모델, 축 계산, 보정값 (`tray_occupied` 는 항상 빈 값) |
 | `LocateHang` → `ring_mm`, `pin_mm` | 정리할 때 걸기 직전. 로봇이 공구를 쥔 채 그 후크 앞 촬영 자세(후크 좌표 + `robot.yaml hang_view`)에 와 있다 | 걸기 모델(`hang_model`: `ring`, `pin`), 손목 핸드아이 |
 | `CaptureImage` → 사진 1장 | 조립 확인 사진 (GPT-4o 는 work_assembly 담당) | 없음 (이미 됨) |
 | `CheckVision` | 관제 시작 점검 (영상·depth·보정값·ROI) | 없음 (노드가 함) |
@@ -89,7 +89,6 @@ from .pca_grasp import analyze               # <- 팀원 코드로 교체할 곳
 | `cameras.yaml` | `top_view.table_z_mm`, `robot_view.depth_scale_m`, `ignore_roi` | 작업대 윗면 base z(mm, TCP 를 대고 펜던트로 읽음), cobot_camera 로그의 m/unit, 그리퍼 손가락 영역 |
 | `cameras.yaml` | `side_view.hook_rois` | 후크별 픽셀 영역 `[x0, y0, x1, y1]` (H01~H04). 공구 모델이 후크를 찾지 않으므로 어느 후크가 비었는지·빈 후크가 어디인지 이 영역으로 정한다 |
 | `board.yaml` | `hooks.H01~H04` | 후크 4곳 고정 위치 `[x, y, z]` (base, mm). 실측 |
-| `cameras.yaml` | `tray_half_mm` | 트레이 칸 영역 = `poses.yaml` 놓는 자세 x, y ± 이 값. **null 이면 공구를 찾지 않는다** |
 | `cameras.yaml` | `tools.<공구>.grasp_offset_mm`, `handle_end` | 비전만 쓰는 공구 값 |
 | `cameras.yaml` | `hang:` | 걸기(Hang V4) 보정. 위 [3. 걸기](#3-걸기-모델-hang_model-ring-pin) 표 |
 
@@ -156,7 +155,7 @@ PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/
 |---|---|
 | `NOT_IMPLEMENTED tool_model not loaded` | `tool_model:=` 경로를 안 줬거나 파일이 없다 (걸기는 `hang_model:=`) |
 | 후크 좌표가 없음 (`has_point=false`) | `board.yaml` 에 그 후크 위치가 없거나, 그 후크의 공구 종류를 모른다 ("차 있음 + 종류 모름") |
-| `NO_CALIBRATION` | 그 카메라의 `homography`+`table_z_mm` / `hand_eye`, `tray_half_mm`, 후크 영역(`hook_rois`) 중 빠진 것 (`reason` 에 적혀 있다) |
+| `NO_CALIBRATION` | 그 카메라의 `homography`+`table_z_mm` / `hand_eye`, 후크 영역(`hook_rois`) 중 빠진 것 (`reason` 에 적혀 있다) |
 | `NO_FRAME` | 영상이 안 온다. `ros2 topic hz /camera/top_view/image_raw`, 같은 `ROS_DOMAIN_ID`·RMW 인지, 카메라를 두 번 열지 않았는지 (`real` vs `topic`) |
 | `NO_DEPTH` | 손목 depth 가 없거나 color 와 시각이 다르다. `align_depth: true`, udp 모드는 depth 없음 |
 | 공구는 잡히는데 방향이 반대 | 고리 마스크가 공구와 안 겹친다(노드는 마스크를 조금 넓혀서 찾는다), 또는 `handle_end` 규칙이 그 공구에 안 맞는다 |

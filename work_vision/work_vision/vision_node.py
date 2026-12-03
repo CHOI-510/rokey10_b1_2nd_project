@@ -27,7 +27,7 @@ from .board import hook_state
 from .cameras import CameraHub, FrameError
 from .data import LOOP_CLASS, PIN_CLASS, RING_CLASS
 from .detector_template import Detector      # <- 팀원 코드로 교체할 곳
-from .geometry import DepthGeometry, HomographyGeometry, MissingCalibration, areas_at
+from .geometry import DepthGeometry, HomographyGeometry, MissingCalibration
 from .geometry_local import to_target
 from .depth_quality import grasp_projector
 from .detection_refinement import refine
@@ -203,13 +203,11 @@ class VisionNode(WorkNode):
 
     def locate(self, req, res):
         started = time.perf_counter()
-        view, tray = req.view_id, self.cfg.tray_areas()
+        view = req.view_id
         if view not in self.cfg.cameras:
             return self._fail(res, ErrorCode.VIEW_NOT_SUPPORTED, view)
         if view not in self.geometry:
             return self._fail(res, ErrorCode.NO_CALIBRATION, f'{view} 좌표 보정값')
-        if tray is None:
-            return self._fail(res, ErrorCode.NO_CALIBRATION, 'cameras.yaml tray_half_mm')
         if not self.tool_det.ready:
             return self._fail(res, ErrorCode.NOT_IMPLEMENTED, 'tool_model not loaded')
         geo = self.geometry[view]
@@ -220,7 +218,7 @@ class VisionNode(WorkNode):
         except FrameError as e:
             return self._fail(res, e.code, e.reason)
         frame.capture_posx = list(req.capture_posx)
-        failed, calib = self._find_targets(view, geo, frame, tray, set(req.class_filter), res)
+        failed, calib = self._find_targets(view, geo, frame, set(req.class_filter), res)
         if failed and not res.targets:
             code = ErrorCode.NO_CALIBRATION if calib else ErrorCode.NO_DEPTH if geo.needs_depth else ErrorCode.INTERNAL
             return self._fail(res, code, '; '.join(failed))
@@ -234,27 +232,20 @@ class VisionNode(WorkNode):
         )
         self.event(
             f'locate {view}: targets={len(res.targets)} '
-            f'[{summary}] tray={list(res.tray_occupied)} '
+            f'[{summary}] '
             f'elapsed={time.perf_counter() - started:.3f}s',
             'INFO', 'VISION', req.job_id
         )
         return self._ok(res)
 
-    def _find_targets(self, view, geo, frame, tray, want, res):
-        """res.targets·tray_occupied 를 채우고, (좌표를 못 구한 이유들, 모두 설정 누락인지) 를 돌려준다.
-        트레이 칸 점유는 class_filter 와 상관없이 모든 공구로 본다 (빈 칸에만 놓기 위해)."""
-        dets, failed, calib, occupied = self._ignore(view, self.tool_det.run(frame.color)), [], True, set()
+    def _find_targets(self, view, geo, frame, want, res):
+        """res.targets 를 채우고, (좌표를 못 구한 이유들, 모두 설정 누락인지) 를 돌려준다.
+        트레이(놓는 자리) 안의 공구도 다른 공구와 똑같이 찾는다 (예전 '트레이 칸 점유' 규칙은 없앰).
+        tray_occupied 필드는 인터페이스 호환용으로 남기고 항상 비워 둔다."""
+        dets, failed, calib = self._ignore(view, self.tool_det.run(frame.color)), [], True
         rejected = refine([d for d in dets if d.class_id in self.cfg.tools], frame.color.shape, view)
         for d in dets:
             if d.class_id not in self.cfg.tools:
-                continue
-            ys, xs = np.nonzero(d.mask)
-            try:
-                inside = areas_at(geo.plane_projector(d, frame)((xs.mean(), ys.mean())), tray)
-            except ValueError:
-                inside = []
-            if inside:                                                   # 트레이 공구: 작업자가 쓰는 중
-                occupied.update(inside)
                 continue
             if want and d.class_id not in want:
                 continue
@@ -267,15 +258,11 @@ class VisionNode(WorkNode):
                 # Compute PCA first; do not initialize depth projection for invalid masks.
                 ax = analyze(d.mask, tool.get('handle_end'), None, class_id=d.class_id)
                 project = grasp_projector(geo, d, frame, tool)
-                target = to_target(d, ax, project, tool.get('grasp_offset_mm'))
-                if areas_at(target.point_mm, tray):                      # 잡을 점이 트레이 안
-                    occupied.update(areas_at(target.point_mm, tray))
-                else:
-                    res.targets.append(target)
+                res.targets.append(to_target(d, ax, project, tool.get('grasp_offset_mm')))
             except ValueError as e:
                 failed.append(f'{d.class_id}: {e}')
                 calib = calib and isinstance(e, MissingCalibration)
-        res.tray_occupied = sorted(i for i in occupied if i)
+        res.tray_occupied = []
         return failed, calib and bool(failed)
 
     def locate_hang(self, req, res):
@@ -309,7 +296,7 @@ class VisionNode(WorkNode):
         """관제 시작 점검. 카메라마다 최근 영상(1초 이내)이 오는지, 손목 카메라는 depth 까지, 보정값·ROI 가 있는지."""
         res.model_ready = self.tool_det.ready
         res.hang_model_ready = self.hang_det.ready and hang_ready(self.cfg)   # 모델 + cameras.yaml hang 실측 확인 (validated·rectified_rgb)
-        res.tray_areas_set = bool(self.cfg.tray_areas())     # 놓을 칸이 하나도 없으면(자세가 비어 있음 등) 공구를 건넬 수 없다
+        res.tray_areas_set = True                          # 트레이 칸 규칙 없음 (필드는 호환용). 놓는 자세는 관제가 검사
         recent = max(1.0, self.settle_s + 0.5)                     # udp 는 받은 시각이라 조금 더 넓게
         for view in list(req.view_ids) or list(self.cfg.cameras):
             v = ViewCheck(view_id=view, depth_ok=True)
