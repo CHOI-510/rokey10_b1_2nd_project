@@ -6,6 +6,7 @@ from copy import deepcopy
 CONFIG = dict(
     validated=False, rectified_rgb=False, image_size_wh=[640,480],
     min_confidence=.5, min_ray_plane_cos=.1,
+    selection_roi=None,  # native pixel ROI; YAML sets production range
     mask_repair=dict(enabled=True, max_attempts=3, budget_s=6.0),
     ring_plane_tcp=dict(point_mm=[0.,0.,0.], normal=[1.,0.,0.]),
     ring=dict(min_area_px=30, area_dominance_ratio=2.,

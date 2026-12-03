@@ -5,7 +5,7 @@ import numpy as np
 
 from .hang_geometry import (HangCalibrationError, HangMeasurementError, array,
                             plane, project_plane, rigid)
-from .hang_masks import select
+from .hang_masks import select, selection_roi
 from .hang_mask_repair import repair_mask, describe
 from types import SimpleNamespace
 
@@ -47,11 +47,13 @@ def analyze_hang(detections, image_shape, K, T_base_tcp, T_tcp_cam, hook_id, con
     detections = list(detections)
     for i,d in enumerate(detections):
         log(f"DET {i} class={d.class_id} conf={d.confidence:.3f} {describe(d.mask)}")
+    roi = selection_roi(config.get('selection_roi'), shape)
+    log(f'ROI 후보 검사 | 범위 {list(roi) if roi is not None else "전체 영상"}')
     ring = select(detections, 'ring', shape,
                   number(r_cfg, 'min_area_px', 1, np.prod(shape)), min_conf,
-                  number(r_cfg, 'area_dominance_ratio', 1.000001, 1000))
+                  number(r_cfg, 'area_dominance_ratio', 1.000001, 1000), roi=roi, log=log)
     pin = select(detections, 'pin', shape,
-                 number(p_cfg, 'min_area_px', 1, np.prod(shape)), min_conf)
+                 number(p_cfg, 'min_area_px', 1, np.prod(shape)), min_conf, roi=roi, log=log)
     log(f'SELECT ring_conf={ring.confidence:.3f} pin_conf={pin.confidence:.3f}')
     enabled=config.get('mask_repair',{}).get('enabled',True) is True
     rm,ru,rmode=repair_mask(ring.mask,pin.mask,'ring',(
