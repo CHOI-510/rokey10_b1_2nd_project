@@ -42,6 +42,16 @@ def analyze(mask, handle_end=None, loop_mask=None, class_id='', *, log=lambda _:
     if wide == 1:
         profile = tuple(v[::-1] for v in profile)
     ss, count, _, smooth, centers = profile
+    peak = float(np.percentile(smooth, S.PEAK_PERCENTILE))
+    threshold = rule.width_fraction * peak
+    broad_ids = np.flatnonzero(smooth >= threshold)
+    from .pca_core import runs
+    intervals = runs(smooth >= threshold)
+    log(f'  폭 경계 | P{S.PEAK_PERCENTILE} {peak:.2f}px | 기준 {rule.width_fraction:.0%} | 임계 폭 {threshold:.2f}px')
+    log(f'  넓은 구간 (0~99, 넓은 쪽부터): {[(int(l), int(r)) for l, r in intervals]}')
+    if not broad_is_handle:
+        last = int(broad_ids[-1]) if broad_ids.size else None
+        log(f'  머리 경계 | 마지막 넓은 구간 {last} | 실패 기준 >= {S.MAX_HEAD_END}')
     handle_lo, handle_hi, target, fitlo, fithi = select_grasp(class_id, smooth, broad_is_handle)
     log(f'  손잡이 구간 {handle_lo}~{handle_hi} / 100 | 파지 구간 {target:.1f} | Local PCA {fitlo}~{fithi}')
     grasp, local_axis, _, _ = local_grasp(mask, c, a, b, ss, count, centers,

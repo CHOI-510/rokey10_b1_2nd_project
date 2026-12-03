@@ -51,14 +51,14 @@ tools:
 # 걸기 직전 고리·걸쇠 위치 (LocateHang, Hang v4). 코드 기본값은 work_vision/hang_settings.py, 여기 값이 우선.
 # 실측 전에는 validated·rectified_rgb 를 false 로 둔다 -> 시작 점검에서 걸기 '준비 안 됨' (정리는 공구를 집기 전에 멈춤)
 hang:
-  validated: true            # 아래 값을 실물로 확인했으면 true
+  validated: false           # new ring plane: verify before enabling automatic hanging
   rectified_rgb: true        # 컬러 영상이 왜곡 보정(rectified)됐고 camera_info K 와 맞는지 확인했으면 true
   image_size_wh: [640, 480]   # 보정할 때의 해상도. 실제 영상과 다르면 실패
   min_confidence: 0.5
   min_ray_plane_cos: 0.1
-  ring_plane_tcp:             # 쥔 공구의 고리 평면 (TCP 기준, mm). 임시값: 실측 필요
-    point_mm: [0.0, 0.0, 0.0]
-    normal: [1.0, 0.0, 0.0]
+  ring_plane_tcp:             # measured distance 225 - 208.4 = 16.6 mm; verify axis and plane
+    point_mm: [0.0, 0.0, 16.6]
+    normal: [0.0, 0.0, 1.0]
   ring: {min_area_px: 30, area_dominance_ratio: 2.0, edge_margin_px: 0, min_opening_radius_px: 5}
   pin: {min_area_px: 20, top_fraction: 0.1, row_support_fraction: 0.3, min_consecutive_rows: 3,
         protrusion_mm: 100.0}   # protrusion_mm: 판 면에서 걸쇠 끝까지 (임시값: 실측 필요)

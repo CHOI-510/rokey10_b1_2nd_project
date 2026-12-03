@@ -12,7 +12,7 @@ class ToolRule:
 
 RULES = MappingProxyType({
     'Hammer': ToolRule(.55, .65),
-    'Wrench': ToolRule(.55, .50),
+    'Wrench': ToolRule(.70, .50),  # trial: distinguish wide handle from head
     'Screwdriver': ToolRule(.72, .50),
     'Cutter': ToolRule(.72, .50),
 })
