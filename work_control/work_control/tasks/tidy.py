@@ -2,9 +2,9 @@
 """정리.
 시작 점검에서 걸기(hang_check)가 안 되면 TIDY·STOW 모두 집기 전에 멈춘다.
 TIDY: 작업대(table_scan) 확인 -> 공구마다 STOW 작업을 큐에 넣는다 (낮은 우선순위).
-STOW: 빈 후크 고르기(아무 빈 후크, board.yaml 위치가 있는 것) -> 다시 찾기
-      (비전은 위/아래(손잡이 쪽)를 모르는 공구를 결과에서 뺀다 -> 그 공구는 정리하지 않고 작업대에 남는다)
-      -> table_refine: 그 공구 위(MoveTo 'table')에서 손목 depth 로 잡을 점·yaw (방향을 모르면 top_view 방향)
+STOW: 빈 후크 고르기(아무 빈 후크, board.yaml 위치가 있는 것) -> 다시 찾기(table_scan: 촬영 위치용 XY 만)
+      -> table_refine: 그 공구 위(MoveTo 'table')에서 손목 RGB-D 로 잡을 점·yaw·방향
+         (손목도 손잡이 쪽을 모르면 집지 않고 멈춘다 -> 그 공구는 작업대에 남는다)
       -> PickPlace(TABLE -> HANG_VIEW, hook_mm): 집어서 쥔 채 그 후크 앞 촬영 자세로 (로봇이 후크 좌표로 계산)
       -> LocateHang(hang_check 손목 카메라): 고리(ring)·걸쇠(pin) 위치. 걸쇠가 그 후크 위치(y, z)와 pin_match_mm 안인지 확인
       -> PickPlace(HAND -> HOOK, ring/pin): 로봇이 보정해서 건다 -> board_check 확인.
@@ -65,10 +65,7 @@ def run_stow(ctx):
         ctx.world.set_tool(tool, ToolLocation.UNKNOWN)
         ctx.announce(f'{ctx.tool_name(tool)} 위치가 바뀌어서 정리하지 않을게요.')
         hold('tool_moved_before_stow')
-    target = ctx.refine_on_table(tool, found[0])        # 공구 위에서 손목 depth 로 잡을 점
-    if not target.heading_known:            # 비전이 빼야 하지만 혹시 오면 걸지 않는다 (로봇도 거절함)
-        ctx.announce(f'{ctx.tool_name(tool)} 방향을 모르겠어요. 작업대에 다시 놓아 주세요.')
-        hold('heading_unknown')
+    target = ctx.refine_on_table(tool, found[0])        # 손목 RGB-D 로 잡을 점·방향 (방향 모르면 여기서 멈춤)
     held = ctx.pick_place(tool, 'TABLE', 'HANG_VIEW', hook, target=target, hook_mm=hook_mm)
     try:
         hang = ctx.locate_hang(hook, held.reached_posx)

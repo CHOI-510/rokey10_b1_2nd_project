@@ -31,6 +31,7 @@ from .geometry import DepthGeometry, HomographyGeometry, MissingCalibration
 from .geometry_local import to_target
 from .depth_quality import grasp_projector
 from .detection_refinement import refine
+from .coarse_detection import coarse_point
 from .rgbd_grasp import inspect_rgbd, is_table_capture
 from .rgbd_overlap import DepthSettings
 from .pick_priority import guard_candidates
@@ -298,6 +299,23 @@ class VisionNode(WorkNode):
             log(f'  검출: {_tool_name(d.class_id)} | 신뢰도 {float(d.confidence)*100:.1f}% | '
                 f'마스크 {before[id(d)]} → {int(d.mask.sum())} px | '
                 f'{"유지" if id(d) in kept else "면적 부족으로 제외"}')
+        # Top View is a camera aiming stage, never a grasp pose. Keep fragmented
+        # masks for rough localization; the wrist stage decides overlap and PCA.
+        if view == 'top_view':
+            for d in dets:
+                if d.class_id not in self.cfg.tools or (want and d.class_id not in want):
+                    continue
+                try:
+                    point = coarse_point(d, frame, geo)
+                    res.targets.append(GraspTarget(class_id=d.class_id, point_mm=point,
+                                                   yaw_deg=0.0, heading_known=False,
+                                                   confidence=float(d.confidence)))
+                    log(f'  {_tool_name(d.class_id)} | COARSE XY: {point[:2]} mm (촬영 위치 전용)')
+                except ValueError as e:
+                    failed.append(f'{d.class_id}: coarse: {e}')
+                    calib = False
+            res.tray_occupied = []
+            return failed, calib and bool(failed)
         # Table and hook refinement share robot_view; only a downward capture
         # enters V3. Analyze raw tool masks before class_filter and grasp refinement.
         if view == 'robot_view' and geo.needs_depth:

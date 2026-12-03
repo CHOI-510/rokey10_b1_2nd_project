@@ -158,25 +158,24 @@ class TaskContext:
 
     def refine_on_table(self, tool, rough):
         """작업대에서 집기 직전 (FETCH·STOW 공통). rough = table_scan(top_view) 결과.
-        로봇이 그 공구 위(MoveTo 'table', robot.yaml table.view_*)로 가서 손목 depth 로 잡을 점을 다시 잰다.
-        -> 잡을 점 (GraspTarget). 위치·yaw 축은 손목 결과를 쓴다.
-           손목이 머리 방향(heading)을 모르면 top_view 방향을 빌린다: 손목 yaw 와 yaw+180 중 top_view yaw 에 가까운 쪽.
-        못 찾으면 알리고 멈춘다 (아직 공구를 쥐기 전이라 pause 하지 않는다)."""
+        top_view 는 마스크 중심 XY 만 준다 (yaw 0, heading_known False) -> 촬영 위치 전용, 잡을 점으로 쓰지 않는다.
+        로봇이 그 위(MoveTo 'table', robot.yaml table.view_*)로 가서 손목 RGB-D 로 잡을 점·yaw·방향을 잰다.
+        못 찾거나 손목도 방향(손잡이 쪽)을 모르면 알리고 멈춘다 (아직 쥐기 전이라 pause 하지 않는다).
+        table_refine 이 손목 카메라 + pose table 인지는 시작할 때 startup.config_problems 가 검사한다."""
         name = self.tool_name(tool)
         self.require_ready('table_refine', f'손목 카메라 준비가 안 돼서 {name}를 작업대에서 집을 수 없어요.')
         near = self.locate('table_refine', [tool], point=rough.point_mm)
         if not near:
             self.announce(f'{name}를 가까이서 찾지 못했어요.')
             hold(f'not_found_near_table:{tool}')
+        # Coarse yaw is a placeholder. Never borrow it or use a coarse pose to grip.
         target = near[0]
-        if not target.heading_known and rough.heading_known:
-            flip = abs(_angle_diff(target.yaw_deg, rough.yaw_deg)) > 90.0
-            target.yaw_deg = float((target.yaw_deg + (180.0 if flip else 0.0)) % 360.0)
-            target.heading_known = True
-            self.event(f'{tool} 손목 방향 모름 -> top_view 방향 사용 (yaw {target.yaw_deg:.0f}, top {rough.yaw_deg:.0f})')
+        if not target.heading_known:
+            self.announce(f'{name} 손잡이 방향을 모르겠어요. 작업대에 다시 놓아 주세요.')
+            hold(f'heading_unknown_near_table:{tool}')
         d = math.hypot(target.point_mm[0] - rough.point_mm[0], target.point_mm[1] - rough.point_mm[1])
         self.event(f'{tool} 손목 depth {[round(v) for v in target.point_mm]} yaw {target.yaw_deg:.0f} '
-                   f'(top_view 와 xy {d:.0f} mm, yaw {_angle_diff(target.yaw_deg, rough.yaw_deg):+.0f}°)')
+                   f'(top_view 촬영 중심과 xy {d:.0f} mm)')
         return target
 
     def at_drop_place(self, target):
@@ -292,11 +291,6 @@ def _code(value):
         return ErrorCode(value).name
     except ValueError:
         return f'code={value}'
-
-
-def _angle_diff(a, b):
-    """a - b 를 [-180, 180) 으로."""
-    return (float(a) - float(b) + 180.0) % 360.0 - 180.0
 
 
 def _finite(target):

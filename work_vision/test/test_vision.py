@@ -89,6 +89,16 @@ def _frame(depth):
               depth=np.full((480, 640), depth, np.uint16), depth_scale_m=0.001)
 
 
+def _table_depth(cfg, mask, tool_mm=20.0, cam_z_mm=500.0):
+    """아래를 보는 손목 촬영(카메라 z = cam_z_mm, _frame 자세)의 합성 depth:
+    작업대 면(cameras.yaml top_view.table_z_mm) + 마스크 자리만 tool_mm 솟은 공구.
+    화면 전체 500 이면 높이 0 = 작업대 아래라 V3 가드(table_overlap)가 depth 를 전부 버린다."""
+    table_z = float(cfg.cameras['top_view']['table_z_mm'])
+    depth = np.full((480, 640), round(cam_z_mm - table_z), np.uint16)
+    depth[mask] = round(cam_z_mm - table_z - tool_mm)
+    return depth
+
+
 def test_no_depth_is_error_not_nan():
     d, ax = _tool()
     with pytest.raises(ValueError):
@@ -199,10 +209,13 @@ def vision():
     n.geometry = {'top_view': flat, 'side_view': flat, 'robot_view': DepthGeometry(np.eye(4))}
     n.cfg.load('board')['hooks']['H01'] = list(HOOK_POS)                 # board.yaml 고정 위치
     n.depth_asked = []
+    n.depth_image = None                                               # 테스트가 정하면 그 depth 를 씀
 
     def frame(view, depth=False):
         n.depth_asked.append(depth)
         f = _frame(500)
+        if n.depth_image is not None:
+            f.depth = n.depth_image.copy()
         f.color, f.header = np.zeros((480, 640, 3), np.uint8), image(7).header
         return f
     n._frame, n.event, n.now_msg = frame, (lambda *a, **k: None), (lambda: image(1).header.stamp)
@@ -232,6 +245,8 @@ def find(n, view='top_view', **kw):
 @pytest.mark.parametrize('view', ['top_view', 'side_view', 'robot_view'])
 def test_all_services_work_with_every_camera(vision, view):
     wrist = view == 'robot_view'
+    if wrist:                                       # 아래를 보는 손목 촬영 -> V3 가드: 작업대 위에 솟은 공구 depth 가 있어야 함
+        vision.depth_image = _table_depth(vision.cfg, vision.dets[0].mask)
     r = find(vision, view, has_capture_posx=wrist, capture_posx=[400.0, 0.0, 500.0, 0.0, 180.0, 0.0])
     assert r.success and [t.class_id for t in r.targets] == ['hammer'] and vision.depth_asked == [wrist]
     board = vision.inspect_board(InspectBoard.Request(view_id=view), InspectBoard.Response())

@@ -11,7 +11,7 @@ scenario 파라미터
   judge_slow        : 판단에 4초 걸림 (판단 중 STOP 시험)
   missing_tool      : 커터가 어디에도 없음
   grasp_fail        : 첫 PickPlace 가 GRASP 단계에서 실패
-  heading_unknown   : 작업대 커터의 위/아래를 몰라 비전이 결과에서 뺌 (정리하지 않고 작업대에 남는지)
+  heading_unknown   : 작업대 커터의 손잡이 쪽을 손목 비전이 모름 (집지 않고 멈춰서 작업대에 남는지)
   slow              : 로봇 동작이 느림 (끼어들기 시험용)
   hold_after_grasp  : 첫 PickPlace 가 공구를 쥔 채 TRANSFER 에서 실패 (5초 뒤 사람이 빼냈다고 가정)
   no_frame          : step1 사진 촬영이 한 번 NO_FRAME 으로 실패 (DONE 재시도 시험)
@@ -36,7 +36,6 @@ scenario 파라미터
   ros2 param set /work_fake_world scenario normal
   바로 바뀌는 것은 점검·판단처럼 물어볼 때마다 보는 값이다. 처음에 만든 상황(공구 위치, 트레이)은 그대로다."""
 import math
-import random
 import threading
 import time
 
@@ -193,11 +192,12 @@ class FakeWorld(WorkNode):
         return self.look_point is not None and abs(self._hook_point(hook)[1] - self.look_point[1]) < 50.0
 
     def _target(self, tool, xy):
+        """top_view(table_scan): 마스크 중심 XY 만 (촬영 위치 전용). 실제 비전처럼 yaw 0, 방향 모름"""
         return GraspTarget(class_id=tool, point_mm=[xy[0], xy[1], 15.0],
-                           yaw_deg=float(random.uniform(0, 359)), heading_known=True, confidence=0.95)
+                           yaw_deg=0.0, heading_known=False, confidence=0.95)
 
     def _heading_unsure(self, tool):
-        """실제 비전(pca_grasp)은 손잡이 쪽을 못 정하면 그 공구를 결과에서 뺀다"""
+        """손목 비전이 손잡이 쪽을 못 정하는 공구 (table_refine 결과가 heading_known False)"""
         return tool == 'cutter' and self.scenario == 'heading_unknown'
 
     # ---------------- vision
@@ -234,9 +234,9 @@ class FakeWorld(WorkNode):
                 items.update({tool: self._drop_xy(slot) for slot, tool in self.tray.items() if tool})
             want, look = set(req.class_filter), self.look_point
             res.targets = [GraspTarget(class_id=t, point_mm=[xy[0] + 3.0, xy[1] - 2.0, 40.0], yaw_deg=90.0,
-                                       heading_known=True, confidence=0.9)
+                                       heading_known=not self._heading_unsure(t), confidence=0.9)
                            for t, xy in items.items()
-                           if (not want or t in want) and not self._heading_unsure(t)
+                           if (not want or t in want)
                            and look is not None and math.hypot(xy[0] - look[0], xy[1] - look[1]) < 60.0]
             res.success, res.error_code = True, int(ErrorCode.OK)
             return self._stamp(res)
@@ -249,8 +249,7 @@ class FakeWorld(WorkNode):
             items.update({tool: self._drop_xy(slot) for slot, tool in self.tray.items() if tool})   # 놓는 자리 공구도 보인다
             res.tray_occupied = []
         want = set(req.class_filter)
-        res.targets = [self._target(t, xy) for t, xy in items.items()
-                       if (not want or t in want) and not self._heading_unsure(t)]
+        res.targets = [self._target(t, xy) for t, xy in items.items() if not want or t in want]
         res.success, res.error_code = True, int(ErrorCode.OK)
         return self._stamp(res)
 
