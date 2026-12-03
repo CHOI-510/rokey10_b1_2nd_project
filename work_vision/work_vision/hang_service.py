@@ -14,7 +14,8 @@ def locate_hang_offset(node, req, res):
     started = time.perf_counter()
     view = req.view_id
     def log(message, level='INFO'):
-        node.event(f'[HANG V4.1] {req.hook_id} {message}', level, 'VISION', req.job_id)
+        from .vision_log_format import hang_message
+        node.event(f'[HANG V4.1 | {req.hook_id}] {hang_message(message)}', level, 'VISION', req.job_id)
     def fail(code, reason):
         log(f'FAIL {ErrorCode(code).name} reason={reason} elapsed={time.perf_counter()-started:.3f}s', 'WARN')
         return node._fail(res, code, reason)

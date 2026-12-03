@@ -33,7 +33,7 @@ cameras:
     depth: /camera/robot_depth/image_raw          # align_depth: true 필수
     depth_scale_m: 0.001                          # cobot_camera 실행 로그의 m/unit 값
     hand_eye: calib/robot_view_hand_eye.yaml      # T_tcp_cam 4x4 (mm). reached_posx 와 같은 TCP 기준
-    ignore_roi: [0, 440, 640, 480]                # 그리퍼 손가락 영역 (그리퍼 최대 개방 기준)
+    ignore_roi: null  # 그리퍼 제외 영역 해제: 망치 머리 잘림 방지 시험
 settle_s: 0.2                 # 요청 뒤 이만큼 지나서 찍힌 프레임부터 사용 (카메라 지연 여유)
 frame_timeout_s: 1.5          # 새 프레임을 기다리는 시간 (control.yaml timeouts_s.service 보다 충분히 짧게)
 udp:                          # camera_mode:=udp (송신 쪽 cobot_camera 는 udp.layout: rgb)

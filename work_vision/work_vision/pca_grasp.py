@@ -11,7 +11,7 @@ from .grasp_rule import TOOLS, select_grasp
 from . import grasp_settings as S
 
 
-def analyze(mask, handle_end=None, loop_mask=None, class_id='') -> AxisResult:
+def analyze(mask, handle_end=None, loop_mask=None, class_id='', *, log=lambda _: None) -> AxisResult:
     """Model class names (Title Case); legacy project IDs accepted at boundary.
     Width-only heading. handle_end must come from cameras.yaml (wide/narrow).
     Ambiguous directions are rejected for all four tools.
@@ -29,6 +29,10 @@ def analyze(mask, handle_end=None, loop_mask=None, class_id='') -> AxisResult:
         middle = np.median(smooth[35:65])
         if middle > 0 and max(np.percentile(smooth[:35],90), np.percentile(smooth[-35:],90))/middle > S.CUTTER_MAX_END_MIDDLE_RATIO:
             raise ValueError('suspect cutter shape')
+    left = float(np.percentile(smooth[:S.END_BINS], S.END_PERCENTILE))
+    right = float(np.percentile(smooth[-S.END_BINS:], S.END_PERCENTILE))
+    ratio = max(left, right) / min(left, right) if min(left, right) > 0 else float('nan')
+    log(f'  폭 비교 P{S.END_PERCENTILE} | 시작 {left:.2f}px / 끝 {right:.2f}px | 비율 {ratio:.3f} (기준 {rule.end_ratio:.2f})')
     wide = broad_end(smooth, rule.end_ratio)
     if not wide:
         raise ValueError('ambiguous broad-end direction')
@@ -38,7 +42,8 @@ def analyze(mask, handle_end=None, loop_mask=None, class_id='') -> AxisResult:
     if wide == 1:
         profile = tuple(v[::-1] for v in profile)
     ss, count, _, smooth, centers = profile
-    _, _, target, fitlo, fithi = select_grasp(class_id, smooth, broad_is_handle)
+    handle_lo, handle_hi, target, fitlo, fithi = select_grasp(class_id, smooth, broad_is_handle)
+    log(f'  손잡이 구간 {handle_lo}~{handle_hi} / 100 | 파지 구간 {target:.1f} | Local PCA {fitlo}~{fithi}')
     grasp, local_axis, _, _ = local_grasp(mask, c, a, b, ss, count, centers,
                                          target, fitlo, fithi)
     if side == 1:
