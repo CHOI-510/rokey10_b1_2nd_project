@@ -24,7 +24,7 @@ gripper:
   host: 192.168.1.1           # 툴체인저 Modbus TCP (cobot2 onrobot.py 와 같음)
   port: 502
   max_width_mm: 110
-  grip_ok_tolerance_mm: 6     # 닫힌 폭이 grip.<공구>.width_mm +-이 값이면 파지 성공
+  grip_ok_tolerance_mm: 9     # 닫힌 폭이 grip.<공구>.width_mm +-이 값이면 파지 성공
   # DsrMotion 만 읽음. RG2 폭 읽기는 원시값 = 패드 간격 + 약 10.3 mm (2026-11-30 실측: 빈손으로 끝까지 닫혀도 11.2, grip 비트도 켜짐)
   width_offset_mm: 10.3       # grip_width() = 원시값 - 이 값 (패드 간격) -> width_mm 과 비교
   empty_raw_mm: 11.2          # 빈손으로 끝까지 닫혔을 때 원시값
@@ -41,9 +41,9 @@ workspace_mm: {x: [150, 890], y: [-300, 300], z: [20, 650]}
 #   force_n   : 잡는 힘
 grip:
   screwdriver: {width_mm: 24.0, open_mm: 44.0, command_mm: 14.0, force_n: 20}
-  hammer:      {width_mm: 12.5, open_mm: 32.5, command_mm: 2.5,  force_n: 20}
+  hammer:      {width_mm: 20.0, open_mm: 40.0, command_mm: 10.0,  force_n: 20}
   wrench:      {width_mm: 26.0, open_mm: 46.0, command_mm: 16.0, force_n: 20}
-  cutter:      {width_mm: 29.0, open_mm: 49.0, command_mm: 19.0, force_n: 20}
+  cutter:      {width_mm: 37.0, open_mm: 57.0, command_mm: 27.0, force_n: 20}
 # 타공판에서 꺼내기 (HOOK -> TRAY)
 #   1) MoveTo('board'): 그 후크 위치(board.yaml)의 y, z, x = view_x_mm, 방향 abc_deg -> 비전이 손목 depth 로 잡을 점을 잰다
 #   2) PickPlace: 그 점 앞 approach_mm 에서 들어가 잡고 lift_mm 들어 올려 뺀다 (1 의 측정 위치와는 별개)
