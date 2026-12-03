@@ -111,7 +111,7 @@
 ## 조립·음성
 | 값 | 상태 | 무엇 |
 |---|---|---|
-| `recipe.yaml` | ⚠️ | 예시 제품(demo_toy). 실제 조립 순서·안내·공구 4종 중에서 |
+| `recipe.yaml` | ⚠️ | 조립 키트 5단계 (start + step1~4 = 조립 상태 모델 1~5단계, `stage`). 안내 문장은 조립 담당이 실제 부품 이름으로 |
 | `work_assembly/config/criteria.yaml` | ⚠️ | 예시. 단계별 판단 문장, 정답 사진(`references`), `min_confidence` |
 | `voice.yaml wakeword` | ⚠️ | '로키' (팀에서 확정) |
 

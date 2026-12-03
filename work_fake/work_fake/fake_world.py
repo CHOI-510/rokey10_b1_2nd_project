@@ -341,7 +341,7 @@ class FakeWorld(WorkNode):
             verdict, advice = Verdict.UNSURE, '부품이 손에 가려졌어요.'
         if self.scenario == 'judge_fail' and second and self.judge_once:
             self.judge_once = False
-            verdict, advice = Verdict.FAIL, '파란 부품이 덜 끼워졌어요.'
+            verdict, advice = Verdict.FAIL, '3단계 부품이 덜 끼워졌어요.'
         res.success, res.error_code = True, int(ErrorCode.OK)
         res.verdict, res.advice, res.confidence = verdict.value, advice, 0.9
         if verdict == Verdict.PASS:
