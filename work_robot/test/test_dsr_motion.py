@@ -303,57 +303,35 @@ def test_held_tool_is_attached_while_holding():
     assert p.held[-1] == 'detach'
 
 
-def test_home_goes_by_joint_values_not_ik():
-    """대기 자세는 어깨 특이점 근처라 역기구학 대신 robot.home_joints 로 간다 (poses.yaml home 과 같은 좌표면)."""
+def test_joint_pose_goes_by_joint_values_not_ik():
+    """poses.yaml {joints: [...]} 자세 (home) 는 역기구학 없이 그 관절값으로 (어깨 특이점 근처라 좌표로 풀면 엉뚱한 해)."""
     home_q = [0.0, -55.0, 116.0, 0.0, 85.0, 90.0]
-    home_x = [169.0, 6.0, 276.0, 0.0, 146.0, 90.0]
     m = motion(pose=[541.0, -36.8, 353.5, 2.3, 91.0, 90.2])
-    m.cfg.poses['home'] = home_x
-    m.p['robot']['home_joints'] = home_q
     ik_calls = []
     orig_ikin, orig_fkin = m.dr.ikin, m.dr.fkin
     m.dr.ikin = lambda *a: ik_calls.append(1) or orig_ikin(*a)
     m.dr.fkin = lambda q, ref: [169.4, 6.3, 276.1, 0.1, 146.1, 90.1] if list(q) == home_q else orig_fkin(q, ref)
-    m.move_to([169.4, 6.3, 276.1, 0.11, 146.15, 90.12])                # 펜던트 값 (반올림 차이는 허용치 안)
+    m.move_joints('home', home_q)
     assert ik_calls == [] and m.dr.q == home_q and m.dr.log[-1][0] == 'movej'
-    m.move_to([450.0, 0.0, 450.0, 0.0, 90.0, 90.0])                   # home 이 아니면 예전처럼 역기구학
-    assert ik_calls != []
-    m.p['robot']['home_joints'] = None                                 # 설정이 없으면 home 도 역기구학
-    ik_calls.clear()
-    m.move_to(home_x)
+    m.move_to([450.0, 0.0, 450.0, 0.0, 90.0, 90.0])                   # TCP 자세는 역기구학
     assert ik_calls != []
 
 
-def test_view_assembly_goes_by_joint_values_not_ik():
-    """조립 확인 자세도 팀이 관절값 (0, -31, 112, 0, 71, 90) 으로 정했다 -> poses.yaml view_assembly 좌표 요청은 그 관절값으로."""
-    view_q = [0.0, -31.0, 112.0, 0.0, 71.0, 90.0]
-    view_x = [306.4, 6.1, 253.4, 0.0, 152.0, 90.0]
+def test_joint_pose_beyond_controller_limit_never_moves():
     m = motion(pose=[541.0, -36.8, 353.5, 2.3, 91.0, 90.2])
-    m.cfg.poses['home'] = [169.0, 6.0, 276.0, 0.0, 146.0, 90.0]
-    m.cfg.poses['view_assembly'] = view_x
-    m.p['robot']['home_joints'] = [0.0, -55.0, 116.0, 0.0, 85.0, 90.0]
-    m.p['robot']['view_assembly_joints'] = view_q
-    ik_calls = []
-    orig_ikin, orig_fkin = m.dr.ikin, m.dr.fkin
-    m.dr.ikin = lambda *a: ik_calls.append(1) or orig_ikin(*a)
-    m.dr.fkin = lambda q, ref: list(view_x) if list(q) == view_q else orig_fkin(q, ref)
-    m.move_to([306.0, 3.6, 256.8, 180.0, -151.0, -90.0])                # 펜던트 값 (같은 자세의 다른 ZYZ 표기, 반올림 차이)
-    assert ik_calls == [] and m.dr.q == view_q and m.dr.log[-1][0] == 'movej'
-    m.p['robot']['view_assembly_joints'] = None                         # 설정이 없으면 역기구학
-    m.move_to(view_x)
-    assert ik_calls != []
+    with pytest.raises(MotionError) as e:
+        m.move_joints('home', [0.0, -55.0, 140.0, 0.0, 85.0, 90.0])  # J3 140 > 135
+    assert e.value.stage == 'CHECK' and m.dr.log == []
 
 
 def test_already_at_goal_does_not_plan_or_move():
-    """이미 목표 자세면 계획 · 명령 없이 성공 (home 과 같은 좌표의 view_assembly 를 home 에서 요청한 경우, 2026-12-03)."""
+    """이미 목표 자세면 계획 · 명령 없이 성공 (Goal already reached 로 점 하나짜리 경로를 받아 실패로 보였음, 2026-12-03)."""
     home_q = [0.0, -55.0, 116.0, 0.0, 85.0, 90.0]
-    home_x = [169.0, 6.0, 276.0, 0.0, 146.0, 90.0]
     p = FakePlanner()
     m = motion(pose=[169.4, 6.3, 276.1, 0.1, 146.1, 90.1], planner=p)
-    m.cfg.poses['home'] = home_x
-    m.p['robot']['home_joints'] = home_q
     m.dr.q = list(home_q)                                             # 이미 대기 자세
-    m.move_to(home_x)                                                 # view_assembly = home 좌표
+    m.dr.fkin = lambda q, ref: [169.4, 6.3, 276.1, 0.1, 146.1, 90.1]
+    m.move_joints('home', home_q)
     assert p.calls == [] and m.dr.log == []
 
 

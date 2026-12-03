@@ -69,6 +69,8 @@ class Motion:
     def current_posx(self): raise NotImplementedError('current_posx')
     # 이동
     def move_to(self, posx): raise NotImplementedError('move_to')
+    # poses.yaml 에 {joints: [...]} 로 적힌 자세 (관절값 deg 그대로, 역기구학 없이)
+    def move_joints(self, name, joints): raise NotImplementedError('move_joints')
     # 그리퍼
     def grip(self, command_mm, force_n): raise NotImplementedError('grip')
     def grip_width(self): raise NotImplementedError('grip_width')

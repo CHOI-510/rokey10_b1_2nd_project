@@ -38,8 +38,7 @@ DEFAULTS = {
               'tool_weight_kg': 1.53, 'tool_cog_mm': [13.52, 79.74, 0.12], 'tool_inertia': [0.0] * 6,
               'vel': 60, 'acc': 60, 'vel_fast': [100, 60], 'acc_fast': [200, 120],
               'vel_slow': [60, 60], 'acc_slow': [90, 90], 'reach_tol_mm': 3.0, 'reach_tol_deg': 2.0,
-              'singularity': 'var_vel',
-              'home_joints': None, 'view_assembly_joints': None, 'home_match_mm': 5.0, 'home_match_deg': 3.0},
+              'singularity': 'var_vel'},
     'gripper': {'width_offset_mm': 10.3, 'empty_raw_mm': 11.2, 'empty_margin_mm': 3.0, 'move_timeout_s': 5.0},
     'board': {'approach_mm': 100.0, 'front_x_mm': None, 'retract_mm': 150.0, 'grasp_depth_mm': -4.0, 'finger_tip_ahead_mm': 22.0,
               'tip_board_clear_mm': 1.5, 'max_standoff_mm': 120.0, 'lift_force_abort_n': 35.0, 'lift_mm': 30.0},
@@ -679,7 +678,7 @@ class DsrMotion(Motion):
         관절해는 덜 도는 것부터 ik_candidates 개, 전부 PTP 먼저 -> OMPL 은 ompl_execute 일 때만 (_plan_free).
         MoveIt 이 없으면 moveit.required 면 움직이지 않고 실패,
         아니면 예전처럼 가장 가까운 관절해로 movej (충돌 검사 없음).
-        joints: 관절 목표를 정해서 줄 때 (대기 자세 home_joints). 역기구학을 쓰지 않고, 도착도 관절값으로 확인한다."""
+        joints: 관절 목표를 정해서 줄 때 (poses.yaml {joints: [...]} 자세, move_joints). 역기구학을 쓰지 않고, 도착도 관절값으로 확인한다."""
         self._need()
         pose = self.check_pose(name, pose)
         r, m = self.p['robot'], self.p['moveit']
@@ -757,29 +756,20 @@ class DsrMotion(Motion):
         return hit, peak
 
     # ------------------------------------------------------------ Motion: 이동 · 그리퍼
-    JOINT_POSES = (('home', 'home_joints'), ('view_assembly', 'view_assembly_joints'))   # poses.yaml 이름, robot.yaml 키
-
-    def _home_joints_for(self, posx):
-        """목표가 poses.yaml home · view_assembly 와 같으면 (이름, robot.yaml 의 관절값). 아니면 (None, None).
-        대기 자세 (0, -55, 116, 0, 85, 90) 는 TCP 가 몸통 앞(x 약 169)이라 어깨 특이점 근처 -> 좌표로 역기구학을 풀면
-        1축 134° 처럼 엉뚱한 해만 나온다 (가상 2026-12-03). 그래서 팀이 관절값으로 정한 자세는 관절값으로 간다."""
-        r = self.p['robot']
-        for name, key in self.JOINT_POSES:
-            pose, joints = (self.cfg.poses or {}).get(name), r.get(key)
-            if not pose or not joints or len(joints) != 6:
-                continue
-            dist = math.dist([float(v) for v in posx[:3]], [float(v) for v in pose[:3]])
-            if dist <= float(r['home_match_mm']) and angle_between(posx[3:6], pose[3:6]) <= float(r['home_match_deg']):
-                return name, [float(v) for v in joints]
-        return None, None
-
     def move_to(self, posx):
-        posx = [float(v) for v in posx]
-        name, joints = self._home_joints_for(posx)
-        if joints is not None:
-            self._move_free('MOVE', name, posx, joints=joints)
-        else:
-            self._move_free('MOVE', 'move_to', posx)
+        self._move_free('MOVE', 'move_to', [float(v) for v in posx])
+
+    def move_joints(self, name, joints):
+        """poses.yaml 에 {joints: [...]} 로 적힌 자세로 관절값 그대로 (역기구학 안 씀, 경로는 MoveIt 계획).
+        대기 자세 home (0, -55, 116, 0, 85, 90) 은 TCP 가 몸통 앞(x 약 169)이라 어깨 특이점 근처 -> 좌표로 풀면
+        1축 134° 처럼 엉뚱한 해만 나온다 (가상 2026-12-03). 좌표는 poses.yaml 한 곳에만 둔다 (팀 결정 2026-12-03)."""
+        q = [float(v) for v in joints]
+        if len(q) != 6 or any(abs(v) > lim - JOINT_MARGIN_DEG for v, lim in zip(q, JOINT_LIMIT_DEG)):
+            raise MotionError('CHECK', f'{name}: 관절값이 범위 밖 {q} (한계 {JOINT_LIMIT_DEG})', ErrorCode.INVALID_REQUEST)
+        self._need()
+        with self._dr_lock:
+            pose = [float(v) for v in np.asarray(self.dr.fkin(q, self.dr.DR_BASE), dtype=float).ravel()]
+        self._move_free('MOVE', name, pose, joints=q)
 
     def _open(self, tool=None):
         t = tool or self.held or {}

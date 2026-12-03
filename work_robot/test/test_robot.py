@@ -27,7 +27,7 @@ class FakeMotion(Motion):
         self.dsr_state, self.recovered = 1, 0             # 두산 상태 번호 (1 STANDBY)
 
     def __getattribute__(self, name):
-        if name in ('move_to', 'grip', 'approach_board', 'leave_board', 'approach_table', 'lift',
+        if name in ('move_to', 'move_joints', 'grip', 'approach_board', 'leave_board', 'approach_table', 'lift',
                     'place_tray', 'to_hang_view', 'hang', 'release', 'retreat', 'stop'):
             def call(*args):
                 self.calls.append(name)
@@ -371,6 +371,18 @@ def test_shutdown_during_motion_tries_to_stop(node):
 
 
 # ---------------- 움직이기 전 실패 · 공구 전달 · 점검
+def test_joint_pose_in_poses_yaml_goes_by_joints(node):
+    """poses.yaml 한 곳: {joints: [...]} 면 move_joints (작업영역 검사 대신 관절값), 리스트면 move_to."""
+    node.cfg.poses['home'] = {'joints': [0, -55, 116, 0, 85, 90]}
+    assert node.do_move_to(Handle(MoveTo.Goal(pose_name='home'))).success
+    assert node.motion.args[-1] == ('move_joints', ('home', [0.0, -55.0, 116.0, 0.0, 85.0, 90.0]))
+    for bad in ({'joints': [0, 1]}, {'posx': POSE}, {'joints': POSE, 'posx': POSE}):
+        node.motion.calls.clear()
+        node.cfg.poses['home'] = bad
+        r = node.do_move_to(Handle(MoveTo.Goal(pose_name='home')))
+        assert not r.success and r.error_code == ErrorCode.INVALID_REQUEST and node.motion.calls == []
+
+
 def test_motion_started_tells_control_if_robot_moved(node):
     bad = node.do_pick_place(pick(place_id='tray_2'))              # 자세 없음 -> 검사에서 실패
     assert not bad.success and bad.failed_stage == 'CHECK' and bad.motion_started is False
