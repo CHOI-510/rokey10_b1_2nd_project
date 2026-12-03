@@ -7,6 +7,7 @@ fetch:
   trays: [tray]                # 공구를 놓는 자리 = poses.yaml 자세 이름 (자세가 있는 첫 칸). 차 있는지 보지 않는다 (트레이 칸 규칙 없음)
   handed_radius_mm: 150        # 방금 건넨 공구가 놓는 자리에서 이만큼 안에 있으면 다시 집지 않고 '이미 있어요' (0 이면 끔)
 tidy:
+  vision_order: false         # REVIEW: enable only after ordered vision response is validated
   max_rounds: 2                # 정리 후 재스캔 횟수 (공구는 빈 후크 아무 데나 건다)
   pin_match_mm: 60             # 손목으로 잰 걸쇠(pin)가 board.yaml 후크 위치와 y, z 로 이만큼 안이어야 그 후크로 본다
 views:                         # 과정별 카메라와 촬영 전에 이동할 자세. 어떤 과정이든 카메라 3대 중 하나를 쓸 수 있다
