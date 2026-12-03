@@ -154,6 +154,8 @@ class MoveItPlanner:
         traj = res.result.planned_trajectory.joint_trajectory
         idx = [traj.joint_names.index(j) for j in JOINTS]
         pts = [[math.degrees(p.positions[i]) for i in idx] for p in traj.points]
+        if len(pts) == 1 and max(abs(a - float(b)) for a, b in zip(pts[0], q_deg)) <= START_CHECK_DEG:
+            return [list(pts[0])]                      # 이미 목표 (MoveIt 'Goal already reached') -> 실행할 게 없음
         if len(pts) < 2:
             raise MotionError('', f'MoveIt {label}: 계획 경로가 비어 있음')
         if start_deg is not None and max(abs(a - float(b)) for a, b in zip(pts[0], start_deg)) > START_CHECK_DEG:

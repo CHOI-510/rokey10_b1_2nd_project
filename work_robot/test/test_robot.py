@@ -182,6 +182,7 @@ def test_missing_robot_config_never_moves(node, change, goal):
 
 
 def test_no_workspace_or_pose_never_moves(node):
+    node.cfg.poses['view_assembly'] = None                            # 비어 있는(티칭 전) 자세 - 실제 설정값과 무관하게
     assert node.do_move_to(Handle(MoveTo.Goal(pose_name='view_assembly'))).error_code == ErrorCode.UNKNOWN_POSE   # null 자세
     assert node.do_move_to(Handle(MoveTo.Goal(pose_name='tray'))).success
     node.motion.calls.clear()

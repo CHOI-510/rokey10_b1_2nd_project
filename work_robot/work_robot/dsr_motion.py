@@ -684,22 +684,27 @@ class DsrMotion(Motion):
                 cands = [[float(v) for v in joints]] if joints is not None else self._joint_targets(pose)
             except MotionError as e:
                 raise MotionError(stage, e.message, e.code) from None
-            planner = self._planner(refresh=True) if m['enabled'] else None
-            if planner is None:
-                if m['enabled'] and m['required']:
-                    raise MotionError(stage, f'{name}: MoveIt(move_group) 이 없어 움직이지 않음 '
-                                      '(move_group 실행 또는 robot.yaml moveit.required: false)',
-                                      ErrorCode.MOTION_FAILED)
-                self._ok(stage, f'{name} movej', self.dr.movej(cands[0], vel=r['vel'], acc=r['acc']))
+            if joint_gap(self._posj(), cands[0]) <= SAME_JOINT_DEG:
+                # 이미 목표 자세 (예: home 과 같은 좌표인 view_assembly 를 home 에서 요청). 계획하면 MoveIt 이
+                # 'Goal already reached' 로 점 하나짜리 경로를 줘서 실패로 보였다 (2026-12-03) -> 움직이지 않고 성공
+                self._info(f'{name}: 이미 목표 자세 -> 움직이지 않음')
             else:
-                if self.held is not None and not self._held_attached:
-                    self._attach_to(planner)             # 쥔 직후 못 붙였으면 한 번 더
-                    if not self._held_attached:
-                        raise MotionError(stage, f'{name}: 쥔 공구를 MoveIt 장면에 붙이지 못해 움직이지 않음 '
-                                          '(빈손 모델로 계획하면 공구가 판 · 책상에 부딪힐 수 있음)', ErrorCode.MOTION_FAILED)
-                start = self._posj()
-                q, wps, kind = self._plan_free(stage, name, planner, cands, start)
-                self._run_planned(stage, name, q, wps, kind, planned_from=start)
+                planner = self._planner(refresh=True) if m['enabled'] else None
+                if planner is None:
+                    if m['enabled'] and m['required']:
+                        raise MotionError(stage, f'{name}: MoveIt(move_group) 이 없어 움직이지 않음 '
+                                          '(move_group 실행 또는 robot.yaml moveit.required: false)',
+                                          ErrorCode.MOTION_FAILED)
+                    self._ok(stage, f'{name} movej', self.dr.movej(cands[0], vel=r['vel'], acc=r['acc']))
+                else:
+                    if self.held is not None and not self._held_attached:
+                        self._attach_to(planner)             # 쥔 직후 못 붙였으면 한 번 더
+                        if not self._held_attached:
+                            raise MotionError(stage, f'{name}: 쥔 공구를 MoveIt 장면에 붙이지 못해 움직이지 않음 '
+                                              '(빈손 모델로 계획하면 공구가 판 · 책상에 부딪힐 수 있음)', ErrorCode.MOTION_FAILED)
+                    start = self._posj()
+                    q, wps, kind = self._plan_free(stage, name, planner, cands, start)
+                    self._run_planned(stage, name, q, wps, kind, planned_from=start)
         self.check_abort()
         end = time.monotonic() + float(m['settle_s'])
         while True:                                # 계획 실행 뒤 잠깐 더 움직이므로 도착을 기다린다
