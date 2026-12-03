@@ -174,6 +174,26 @@ def test_move_to_board_front_is_computed(node):
     assert node.motion.calls == []
 
 
+def test_move_to_table_view_puts_wrist_camera_over_tool(node):
+    """MoveTo('table'): 손목 카메라가 top_view 공구 좌표 바로 위(view_height_mm)에서 아래를 보게 TCP 를 역산한다.
+    abc [0, 180, 90] 이면 툴 +Y(카메라) = base +x, 툴 +X = base +y, 툴 -z = base +z"""
+    node.cfg.load('robot')['table'].update(view_abc_deg=[0.0, 180.0, 90.0], view_height_mm=400.0,
+                                           view_cam_in_tool_mm=[34.0, 78.0, -179.0])
+    r = node.do_move_to(Handle(MoveTo.Goal(pose_name='table', has_point=True, point_mm=[500.0, 50.0, 27.0])))
+    name, (pose,) = node.motion.args[-1]
+    assert r.success and name == 'move_to'
+    assert pose[:3] == pytest.approx([500.0 - 78.0, 50.0 - 34.0, 27.0 + 400.0 - 179.0], abs=1e-6)
+    assert pose[3:] == [0.0, 180.0, 90.0]
+    node.motion.calls.clear()
+    assert not node.do_move_to(Handle(MoveTo.Goal(pose_name='table'))).success                     # 좌표 없음
+    assert not node.do_move_to(Handle(MoveTo.Goal(pose_name='table', has_point=True,
+                                                  point_mm=[500.0, 9999.0, 27.0]))).success     # 작업영역 밖
+    del node.cfg.load('robot')['table']['view_height_mm']
+    assert not node.do_move_to(Handle(MoveTo.Goal(pose_name='table', has_point=True,
+                                                  point_mm=[500.0, 50.0, 27.0]))).success       # 설정 없음
+    assert node.motion.calls == []
+
+
 @pytest.mark.parametrize('change, goal', [
     (lambda c: c.load('robot').update(hang_view={'offset_mm': None, 'abc_deg': POSE[3:]}),
      dict(place_to='HANG_VIEW', place_id='H01', hook_mm=HOOK, **target()))])   # 걸기 촬영 자세를 모름

@@ -245,6 +245,12 @@ def _hammer(x=400.0):
     return GraspTarget(class_id='hammer', point_mm=[x, 0.0, 15.0], heading_known=True, confidence=0.9)
 
 
+def _above(x=400.0, yaw=0.0, heading=True, tool='hammer'):
+    """table_refine: 작업대 공구 위에서 손목 depth 로 잰 잡을 점 (top_view 와 수 mm 차이)"""
+    return _targets(GraspTarget(class_id=tool, point_mm=[x + 3.0, -2.0, 40.0], yaw_deg=yaw, heading_known=heading,
+                                confidence=0.9))
+
+
 def test_stow_does_not_use_old_coordinates(node):
     node.io.responses = [_board(H01=''), _targets()]
     with pytest.raises(TaskEnd) as e:
@@ -254,7 +260,7 @@ def test_stow_does_not_use_old_coordinates(node):
 
 @pytest.mark.parametrize('hung, ok', [('hammer', True), ('wrench', False), ('', False)])
 def test_stow_checks_tool_class(node, hung, ok):
-    node.io.responses = [_board(H01=''), _targets(_hammer()), _hang(), _board(H01=hung)]
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _above(), _hang(), _board(H01=hung)]
     ctx = TaskContext(node, Job(JobKind.STOW, 'hammer'))
     if ok:
         assert tidy.run_stow(ctx)[0] == Outcome.PASS
@@ -264,31 +270,32 @@ def test_stow_checks_tool_class(node, hung, ok):
         assert e.value.pause and node.world.location('hammer') == ToolLocation.UNKNOWN
 
 
-def test_stow_does_not_refine_unknown_heading(node):
-    """방향 모르는 공구는 비전이 빼지만, 혹시 오면 다시 보지 않고 집기 전에 멈춘다"""
+def test_stow_does_not_pick_unknown_heading(node):
+    """방향 모르는 공구는 비전이 빼지만, 혹시 top_view·손목 둘 다 모르면 집기 전에 멈춘다"""
     unsure = GraspTarget(class_id='hammer', point_mm=[400.0, 0.0, 15.0], heading_known=False, confidence=0.9)
-    node.io.responses = [_board(H01=''), _targets(unsure)]
+    node.io.responses = [_board(H01=''), _targets(unsure), _above(heading=False)]
     with pytest.raises(TaskEnd) as e:
         tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))
-    assert e.value.reason == 'heading_unknown' and node.io.picks == [] and len(node.io.requests) == 2
+    assert e.value.reason == 'heading_unknown' and node.io.picks == [] and len(node.io.requests) == 3
 
 
 def test_stow_hangs_in_two_steps_with_ring_and_pin(node):
-    node.io.responses = [_board(H01=''), _targets(_hammer()), _hang(), _board(H01='hammer')]
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _above(), _hang(), _board(H01='hammer')]
     assert tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))[0] == Outcome.PASS
     first, second = node.io.picks
     assert (first.pick_from, first.place_to, first.place_id) == ('TABLE', 'HANG_VIEW', 'H01')
     assert list(first.hook_mm) == _point('H01')                    # 촬영 자세는 로봇이 후크 좌표로 계산
     assert (second.pick_from, second.place_to, second.has_hang) == ('HAND', 'HOOK', True)
     assert list(second.pin_mm) == [790.0, 100.0, 400.0] and list(second.ring_mm) == [788.0, 98.0, 395.0]
-    hang_req = node.io.requests[2]
+    assert list(first.target.point_mm) == [403.0, -2.0, 40.0]       # 손목 depth 로 잰 점으로 집음
+    hang_req = node.io.requests[3]
     assert hang_req.hook_id == 'H01' and hang_req.view_id == node.cfg.control['views']['hang_check']['view']
     assert node.robot.holding_checks.count(True) == 1            # 2단계만 공구를 쥔 상태를 확인
 
 
 @pytest.mark.parametrize('hang', [_hang(ok=False), _hang(confidence=0.1), _hang(origin='REAL')])
 def test_stow_hang_not_seen_pauses_holding_tool(node, hang):
-    node.io.responses = [_board(H01=''), _targets(_hammer()), hang]
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _above(), hang]
     with pytest.raises(TaskEnd) as e:
         tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))
     assert e.value.pause and len(node.io.picks) == 1               # 걸지 않고 쥔 채 멈춤
@@ -296,7 +303,7 @@ def test_stow_hang_not_seen_pauses_holding_tool(node, hang):
 
 
 def test_stow_stops_holding_tool_if_pin_is_not_at_hook(node):
-    node.io.responses = [_board(H01=''), _targets(_hammer()), _hang(off=(90.0, 0.0))]   # 화면 가운데 걸쇠가 옆 후크 것
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _above(), _hang(off=(90.0, 0.0))]   # 화면 가운데 걸쇠가 옆 후크 것
     with pytest.raises(TaskEnd) as e:
         tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))
     assert e.value.pause and e.value.reason.startswith('pin_not_at_hook:H01') and len(node.io.picks) == 1
@@ -315,7 +322,7 @@ def test_no_hang_check_means_no_pick(node, kind):
 
 
 def test_stow_picks_any_empty_hook_with_point(node):
-    node.io.responses = [_board(H01='wrench', H02='', H03='', no_point=('H02',)), _targets(_hammer()), _hang(hook='H03'),
+    node.io.responses = [_board(H01='wrench', H02='', H03='', no_point=('H02',)), _targets(_hammer()), _above(), _hang(hook='H03'),
                          _board(H03='hammer')]
     assert tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))[1] == 'stowed:H03'
     assert node.io.picks[0].place_id == 'H03' and list(node.io.picks[0].hook_mm) == _point('H03')
@@ -339,6 +346,45 @@ def test_fetch_from_board_measures_depth_with_vision(node):
     goal = node.io.picks[0]
     assert (goal.pick_from, goal.pick_hook_id, goal.place_to, goal.has_target) == ('HOOK', 'H02', 'TRAY', True)
     assert list(goal.target.point_mm) == [795.0, 200.0, 400.0]              # 비전이 depth 로 잰 3D 점
+
+
+def test_fetch_from_table_measures_depth_with_vision(node):
+    """top_view 좌표 -> 로봇이 그 공구 위로(MoveTo 'table') -> 비전이 손목 depth 로 잡을 점 -> 로봇은 그 점으로"""
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _above(yaw=30.0)]
+    assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))[0] == Outcome.PASS
+    move = [m for m in node.io.moves if m.pose_name == 'table'][0]
+    assert move.has_point and list(move.point_mm) == [400.0, 0.0, 15.0]       # 측정 자세는 로봇이 top_view 좌표로 계산
+    refine = node.io.requests[2]
+    assert refine.view_id == 'robot_view' and refine.has_capture_posx and list(refine.class_filter) == ['hammer']
+    goal = node.io.picks[0]
+    assert (goal.pick_from, goal.place_to, goal.has_target) == ('TABLE', 'TRAY', True)
+    assert list(goal.target.point_mm) == [403.0, -2.0, 40.0] and goal.target.yaw_deg == 30.0
+
+
+def test_fetch_from_table_not_found_near_holds_before_pick(node):
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _targets()]
+    with pytest.raises(TaskEnd) as e:
+        fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
+    assert e.value.reason == 'not_found_near_table:hammer' and not e.value.pause and node.io.picks == [] and node.said
+
+
+def test_fetch_from_table_needs_wrist_depth(node):
+    from work_interfaces.msg import PreflightItem
+    node.preflight_items = [PreflightItem(name='table_refine', level='WARN', detail='robot_view depth 없음')]
+    node.io.responses = [_board(H01=''), _targets(_hammer())]
+    with pytest.raises(TaskEnd) as e:
+        fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
+    assert e.value.reason.startswith('table_refine_not_ready') and node.io.picks == []
+    assert not any(m.pose_name == 'table' for m in node.io.moves)              # 공구 위로 가지도 않음
+
+
+@pytest.mark.parametrize('wrist_yaw, top_yaw, want', [(10.0, 0.0, 10.0), (190.0, 0.0, 10.0), (350.0, 170.0, 170.0)])
+def test_table_refine_borrows_top_heading(node, wrist_yaw, top_yaw, want):
+    """손목이 머리 방향을 모르면 yaw 축은 손목, 방향은 top_view (yaw / yaw+180 중 가까운 쪽)"""
+    top = GraspTarget(class_id='hammer', point_mm=[400.0, 0.0, 15.0], yaw_deg=top_yaw, heading_known=True, confidence=0.9)
+    node.io.responses = [_above(yaw=wrist_yaw, heading=False)]
+    t = TaskContext(node, Job(JobKind.STOW, 'hammer')).refine_on_table('hammer', top)
+    assert t.heading_known and abs(t.yaw_deg - want) < 1e-6
 
 
 def test_fetch_from_board_not_found_near_holds_before_pick(node):
@@ -630,7 +676,7 @@ def test_stop_and_cancel_are_not_attempts(node, monkeypatch):
 
 
 # ---------------- 과정별 카메라
-@pytest.mark.parametrize('process', [p for p in PROCESSES if p not in ('hang_check', 'hook_refine')])
+@pytest.mark.parametrize('process', [p for p in PROCESSES if p not in ('hang_check', 'hook_refine', 'table_refine')])
 @pytest.mark.parametrize('view', ['top_view', 'side_view', 'robot_view'])
 def test_any_process_can_use_any_camera(node, process, view):
     wrist = view == 'robot_view'
@@ -666,6 +712,19 @@ def test_hook_refine_is_wrist_at_board(node, view):
 def test_board_pose_only_for_hook_refine(node):
     node.cfg.control['views']['table_scan'] = {'view': 'robot_view', 'pose': 'board'}
     assert any("'board'" in p for p in config_problems(node.cfg))
+
+
+@pytest.mark.parametrize('view', [{'view': 'robot_view', 'pose': 'view_assembly'}, {'view': 'top_view', 'pose': 'table'},
+                                  {'view': 'robot_view', 'pose': 'board'}])
+def test_table_refine_is_wrist_at_table(node, view):
+    assert config_problems(node.cfg) == []
+    node.cfg.control['views']['table_refine'] = view
+    assert any('table_refine' in p for p in config_problems(node.cfg))
+
+
+def test_table_pose_only_for_table_refine(node):
+    node.cfg.control['views']['assembly'] = {'view': 'robot_view', 'pose': 'table'}
+    assert any("'table'" in p and 'table_refine' in p for p in config_problems(node.cfg))
 
 
 def test_hang_check_has_no_pose(node):
@@ -883,7 +942,7 @@ def test_fetch_ignores_tray_occupancy(node, on_board):
     _two_trays(node)
     full = ['tray', 'tray_2']
     node.io.responses = ([_board(H01='hammer'), _near('hammer', 'H01'), _board(H01='')] if on_board
-                         else [_board(H01=''), _locate_with(_hammer(), trays=full)])
+                         else [_board(H01=''), _locate_with(_hammer(), trays=full), _above()])
     assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))[0] == Outcome.PASS
     assert node.io.picks[-1].place_id == 'tray'
     rec = node.world.tools['hammer']
@@ -893,7 +952,7 @@ def test_fetch_ignores_tray_occupancy(node, on_board):
 def test_drop_place_skips_slot_without_pose(node):
     _two_trays(node)
     node.cfg.poses['tray'] = None                                # 티칭 전 자리
-    node.io.responses = [_board(H01=''), _locate_with(_hammer())]
+    node.io.responses = [_board(H01=''), _locate_with(_hammer()), _above()]
     fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
     assert node.io.picks[-1].place_id == 'tray_2'
 
@@ -918,7 +977,7 @@ def test_handed_tool_moved_away_from_drop_spot_is_fetched(node):
     tray = node.cfg.poses['tray']
     node.world.set_tool('hammer', ToolLocation.HANDED, 'tray')
     far = _hammer(x=tray[0] - 300.0)                             # 쓰고 작업대 다른 곳에 내려놓음
-    node.io.responses = [_board(H01=''), _locate_with(far)]
+    node.io.responses = [_board(H01=''), _locate_with(far), _above(x=far.point_mm[0])]
     assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))[0] == Outcome.PASS
     assert node.io.picks[-1].pick_from == 'TABLE'
 

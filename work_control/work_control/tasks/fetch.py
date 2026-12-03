@@ -3,7 +3,9 @@
 1. 타공판(board_check: 점유 + side_view 로 잰 공구 중앙)
    -> hook_refine: 로봇이 그 공구 앞으로(MoveTo 'board') -> 비전이 손목 RealSense depth 로 잡을 점(3D)
    -> PickPlace(HOOK -> 놓는 자리, 그 점): 로봇이 들어가 잡고 들어 올려 뺀다 (로봇은 카메라를 쓰지 않는다)
-2. 작업대(table_scan) -> PickPlace(TABLE -> 놓는 자리)
+2. 작업대(table_scan: top_view 로 대략 위치)
+   -> table_refine: 로봇이 그 공구 위로(MoveTo 'table') -> 비전이 손목 RealSense depth 로 잡을 점(3D)·yaw
+   -> PickPlace(TABLE -> 놓는 자리, 그 점)
    단, 방금 건넨(HANDED) 공구가 놓는 자리 근처(fetch.handed_radius_mm)에 그대로 있으면 다시 집지 않고 알린다
 3. 둘 다 없으면 HANDED 기록 여부에 따라 안내
 순서는 world 의 마지막 기록으로 정한다 (FLOOR 였으면 작업대 먼저).
@@ -72,7 +74,8 @@ def _from_table(ctx, tool, cfg):
     if ctx.world.location(tool) == ToolLocation.HANDED and ctx.at_drop_place(found[0]):
         return 'already_at_drop'                        # 방금 건넨 공구: 다시 집지 않는다
     tray = ctx.drop_place()
-    ctx.event(f'{tool} 작업대에서 집기 (conf={found[0].confidence:.2f}) -> {tray}')
-    ctx.pick_place(tool, 'TABLE', 'TRAY', tray, target=found[0])
+    target = ctx.refine_on_table(tool, found[0])        # 공구 위에서 손목 depth 로 잡을 점
+    ctx.event(f'{tool} 작업대에서 집기 (conf={target.confidence:.2f}) -> {tray}')
+    ctx.pick_place(tool, 'TABLE', 'TRAY', tray, target=target)
     ctx.world.set_tool(tool, ToolLocation.HANDED, tray)
     return True

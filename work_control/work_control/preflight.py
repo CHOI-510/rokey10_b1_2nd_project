@@ -9,6 +9,7 @@ robot              O     로봇 Action 서버, 이 관제 시작 뒤 측정한 R
 board_check        O     후크 확인 카메라 영상, 공구 모델, 후크 ROI (board.yaml 후크 전부)
 table_scan         O     작업대 카메라 영상, 공구 모델, 좌표 보정값
 hook_refine        -     손목 카메라 영상·depth·보정값 (없으면 타공판에서 꺼내지 못함)
+table_refine       -     손목 카메라 영상·depth·보정값 (없으면 작업대에서 집지 못함: 꺼내기·정리 모두)
 hang_check         -     손목 카메라 영상·depth·보정값, 걸기 모델(ring·pin) (없으면 정리(걸기)를 못 함)
 assembly           -     조립 판단 서비스·자체 점검(API 키)·조립 사진 카메라. FAIL 이면 조립 시작을 막는다
 voice              -     문장 해석 서비스 (없으면 버튼·CLI 만)
@@ -21,7 +22,7 @@ from work_interfaces.srv import CheckVision, SelfCheck
 
 from .clients import CallError
 from .robot_monitor import unknown_safety
-from .startup import BOARD_POSE
+from .startup import POINT_POSES
 
 REQUIRED = ('robot', 'board_check', 'table_scan')
 
@@ -43,10 +44,10 @@ def failed(items, name):
 
 
 def used_poses(cfg):
-    """관제가 로봇에 보낼 수 있는 자세 이름 (실제 로봇이면 값이 있어야 함). 후크 앞 자세는 로봇이 계산하므로 없다."""
+    """관제가 로봇에 보낼 수 있는 자세 이름 (실제 로봇이면 값이 있어야 함). 후크 앞·작업대 위 측정 자세는 로봇이 계산하므로 없다."""
     poses = set(cfg.control['fetch']['trays'])
     poses.update(v.get('pose') for v in cfg.control['views'].values())
-    return sorted(p for p in poses if p and p != BOARD_POSE)
+    return sorted(p for p in poses if p and p not in POINT_POSES)
 
 
 class Preflight:
@@ -117,7 +118,7 @@ class Preflight:
     # ---------------------------------------------------------------- 카메라·비전
     def vision(self):
         views = self.cfg.control['views']
-        processes = ['board_check', 'table_scan', 'hook_refine', 'hang_check']
+        processes = ['board_check', 'table_scan', 'hook_refine', 'table_refine', 'hang_check']
         cams = sorted({views[p]['view'] for p in processes} | {views['assembly']['view']})
         res, why = self._call(names.CHECK_VISION, CheckVision.Request(view_ids=cams))
         self.vision_origin = res.origin if res is not None else ''
