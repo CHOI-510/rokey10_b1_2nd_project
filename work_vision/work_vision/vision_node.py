@@ -160,19 +160,15 @@ class VisionNode(WorkNode):
             if pos and (class_id or not occupied):
                 state.point_mm, state.has_point = pos, True
             res.hooks.append(state)
-        summary = '; '.join(
-            f'{h.hook_id}:'
-            f'{h.class_id or ("BLOCKED" if h.occupied else "EMPTY")}'
-            f' conf={h.confidence:.2f}'
-            f' point={list(h.point_mm) if h.has_point else None}'
-            for h in res.hooks
-        )
-        self.event(
-            f'inspect_board {req.view_id}: '
-            f'hooks={len(res.hooks)} [{summary}] '
-            f'elapsed={time.perf_counter() - started:.3f}s',
-            'INFO', 'VISION', req.job_id
-        )
+        lines = [f'타공판 검사 | {req.view_id} | {count}프레임 | 작업 {req.job_id}',
+                 '----------------------------------------']
+        for h in res.hooks:
+            state = _tool_name(h.class_id) if h.class_id else ('점유 / 종류 불명' if h.occupied else '비어 있음')
+            confidence = f'{float(h.confidence)*100:.1f}%' if h.class_id else '-'
+            point = _xyz(h.point_mm) if h.has_point else '미확정'
+            lines.append(f'  {h.hook_id} : {state} | 신뢰도 {confidence} | BASE {point}')
+        lines.append(f'검사 완료: {len(res.hooks)}개 후크 / {time.perf_counter()-started:.3f}초')
+        self.event('\n' + '\n'.join(lines), 'INFO', 'VISION', req.job_id)
         return self._ok(res)
 
     def _inspect_board_original(self, req, res):
@@ -218,31 +214,41 @@ class VisionNode(WorkNode):
         except FrameError as e:
             return self._fail(res, e.code, e.reason)
         frame.capture_posx = list(req.capture_posx)
-        failed, calib = self._find_targets(view, geo, frame, set(req.class_filter), res)
+        self.event(f'공구 탐색 시작 | {view} | 요청: {", ".join(map(_tool_name, req.class_filter)) or "전체"} | '
+                   f'좌표 방식: {"RGB-D" if geo.needs_depth else "Homography"}', 'INFO', 'VISION', req.job_id)
+        failed, calib = self._find_targets(view, geo, frame, set(req.class_filter), res, job_id=req.job_id)
         if failed and not res.targets:
             code = ErrorCode.NO_CALIBRATION if calib else ErrorCode.NO_DEPTH if geo.needs_depth else ErrorCode.INTERNAL
             return self._fail(res, code, '; '.join(failed))
         if failed:
             self.event(f'좌표 계산 실패: {"; ".join(failed)}', 'WARN', 'VISION', req.job_id)
-        summary = '; '.join(
-            f'{t.class_id} conf={t.confidence:.2f} '
-            f'point={tuple(round(v, 1) for v in t.point_mm)} '
-            f'yaw={t.yaw_deg:.1f}'
-            for t in res.targets
-        )
-        self.event(
-            f'locate {view}: targets={len(res.targets)} '
-            f'[{summary}] '
-            f'elapsed={time.perf_counter() - started:.3f}s',
-            'INFO', 'VISION', req.job_id
-        )
+        lines = [f'공구 탐색 결과 | {view} | 작업 {req.job_id}',
+                 '----------------------------------------']
+        for t in res.targets:
+            lines.append(f'  {_tool_name(t.class_id)} | 신뢰도 {float(t.confidence)*100:.1f}%')
+            lines.append(f'    파지점 BASE: {_xyz(t.point_mm)} | Yaw {float(t.yaw_deg):.1f}°')
+        lines.append(f'탐색 완료: 유효 공구 {len(res.targets)}개 / {time.perf_counter()-started:.3f}초')
+        self.event('\n' + '\n'.join(lines), 'INFO', 'VISION', req.job_id)
         return self._ok(res)
 
-    def _find_targets(self, view, geo, frame, want, res):
+    def _find_targets(self, view, geo, frame, want, res, *, job_id=""):
         """res.targets 를 채우고, (좌표를 못 구한 이유들, 모두 설정 누락인지) 를 돌려준다.
         트레이(놓는 자리) 안의 공구도 다른 공구와 똑같이 찾는다 (예전 '트레이 칸 점유' 규칙은 없앰).
         tray_occupied 필드는 인터페이스 호환용으로 남기고 항상 비워 둔다."""
-        dets, failed, calib = self._ignore(view, self.tool_det.run(frame.color)), [], True
+        def log(message, level='INFO'):
+            self.event(message, level, 'VISION', job_id)
+        tick = time.perf_counter()
+        raw = list(self.tool_det.run(frame.color))
+        before = {id(d): int(d.mask.sum()) for d in raw}
+        dets, failed, calib = self._ignore(view, raw), [], True
+        roi = self.cfg.cameras.get(view, {}).get('ignore_roi')
+        log(f'  영상 {frame.color.shape[1]}×{frame.color.shape[0]} | YOLO {len(raw)}개 / {time.perf_counter()-tick:.3f}초 | '
+            f'제외 ROI: {roi if roi else "없음"}')
+        kept = {id(d) for d in dets}
+        for d in raw:
+            log(f'  검출: {_tool_name(d.class_id)} | 신뢰도 {float(d.confidence)*100:.1f}% | '
+                f'마스크 {before[id(d)]} → {int(d.mask.sum())} px | '
+                f'{"유지" if id(d) in kept else "면적 부족으로 제외"}')
         rejected = refine([d for d in dets if d.class_id in self.cfg.tools], frame.color.shape, view)
         for d in dets:
             if d.class_id not in self.cfg.tools:
@@ -251,16 +257,20 @@ class VisionNode(WorkNode):
                 continue
             if id(d) in rejected:
                 failed.append(f"{d.class_id}: {rejected[id(d)]}")
+                log(f'  {_tool_name(d.class_id)} | 마스크 검사 실패: {rejected[id(d)]}', 'WARN')
                 calib = False
                 continue
             tool = self.cfg.vision_tool(d.class_id)
+            stage = 'PCA / 손잡이 방향'
             try:
-                # Compute PCA first; do not initialize depth projection for invalid masks.
-                ax = analyze(d.mask, tool.get('handle_end'), None, class_id=d.class_id)
-                project = grasp_projector(geo, d, frame, tool)
+                ax = analyze(d.mask, tool.get('handle_end'), None, class_id=d.class_id, log=log)
+                log(f'  {_tool_name(d.class_id)} | PCA 통과 | 파지 픽셀 {_xyz(ax.grasp, "px")}')
+                stage = 'Depth / 3D 좌표' if geo.needs_depth else 'Homography / 좌표'
+                project = grasp_projector(geo, d, frame, tool, log=log)
                 res.targets.append(to_target(d, ax, project, tool.get('grasp_offset_mm')))
             except ValueError as e:
-                failed.append(f'{d.class_id}: {e}')
+                failed.append(f'{d.class_id}: {stage}: {e}')
+                log(f'  {_tool_name(d.class_id)} | {stage} 실패: {e}', 'WARN')
                 calib = calib and isinstance(e, MissingCalibration)
         res.tray_occupied = []
         return failed, calib and bool(failed)
@@ -317,6 +327,14 @@ class VisionNode(WorkNode):
                 v.detail = e.reason
             res.views.append(v)
         return self._ok(res)
+
+
+def _tool_name(name):
+    return {'hammer': '망치', 'screwdriver': '드라이버', 'wrench': '렌치', 'cutter': '커터'}.get(name, name)
+
+
+def _xyz(values, unit='mm'):
+    return '[' + ', '.join(f'{float(v):.1f}' for v in values) + '] ' + unit
 
 
 def _centroid(mask):

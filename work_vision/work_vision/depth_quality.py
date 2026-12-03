@@ -38,8 +38,9 @@ def _depth_values(mask, depth, scale):
     return depth[mask & np.isfinite(depth) & (depth > 0)].astype(float) * scale
 
 
-def _project(u, v, vals, max_spread, K, T):
+def _project(u, v, vals, max_spread, K, T, log=lambda _: None):
     p10, med, p90 = np.percentile(vals, (10, 50, 90))
+    log(f'    Depth ({u:.1f}, {v:.1f}) | 중앙값 {med:.2f}mm | P10~P90 {p10:.2f}~{p90:.2f}mm | 편차 {p90-p10:.2f}/{max_spread:.2f}mm')
     if p90 - p10 > max_spread:
         raise ValueError('inconsistent depth')
     p = g.transform(T, g.deproject(u, v, med, K))
@@ -48,7 +49,7 @@ def _project(u, v, vals, max_spread, K, T):
     return p
 
 
-def _local_projector(geo, det, frame, min_samples, max_spread):
+def _local_projector(geo, det, frame, min_samples, max_spread, log=lambda _: None):
     mask, depth, K, scale, T = _geometry(geo, det, frame)
     h, w = mask.shape
     def project(uv):
@@ -56,14 +57,15 @@ def _local_projector(geo, det, frame, min_samples, max_spread):
         for r in S.DEPTH_RADII_PX:
             win = (slice(max(0,y-r),min(h,y+r+1)), slice(max(0,x-r),min(w,x+r+1)))
             vals = _depth_values(mask[win], depth[win], scale)
+            log(f'    Depth 표본 ({u:.1f}, {v:.1f}) | {2*r+1}×{2*r+1} 영역 | 유효 {vals.size}개 (최소 {min_samples}개)')
             if vals.size >= min_samples:
-                return _project(u,v,vals,max_spread,K,T)
+                return _project(u,v,vals,max_spread,K,T,log)
         raise ValueError('insufficient local depth samples')
     return project
 
 
-def grasp_projector(geo, det, frame, tool):
+def grasp_projector(geo, det, frame, tool, *, log=lambda _: None):
     if not geo.needs_depth:
         return geo.projector(det, frame, tool)
-    return _local_projector(geo,det,frame,S.DEPTH_MIN_SAMPLES,S.DEPTH_MAX_P90_P10_MM)
+    return _local_projector(geo,det,frame,S.DEPTH_MIN_SAMPLES,S.DEPTH_MAX_P90_P10_MM,log)
 
