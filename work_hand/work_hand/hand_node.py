@@ -15,7 +15,7 @@ from work_common.geometry import homography_apply
 from work_common.types import Origin
 from work_interfaces.srv import LocateHand
 
-from .palm import PalmDetector
+from .palm import AmbiguousHands, PalmDetector
 
 
 def load_top_view(config_dir):
@@ -48,7 +48,8 @@ class WorkHand(Node):
             if not (0.0 <= min_hand <= 1.0 and 0.0 <= min_handedness <= 1.0):
                 raise ValueError('신뢰도 기준은 0과 1 사이여야 합니다')
             self.matrix, self.plane_z_mm = load_top_view(config_dir)
-            self.detector = PalmDetector(model_path, min_hand, min_handedness)
+            reject_multiple = self.declare_parameter('reject_multiple', False).value
+            self.detector = PalmDetector(model_path, min_hand, min_handedness, reject_multiple)
             self.create_service(LocateHand, names.LOCATE_HAND_XY, self.locate)
         except Exception:
             self.destroy_node()
@@ -61,6 +62,12 @@ class WorkHand(Node):
         if request.view_id != 'top_view' or not request.image.data:
             response.error_code = int(ErrorCode.INVALID_REQUEST)
             response.reason = 'view_id=top_view 및 압축 영상이 필요합니다'
+            return response
+
+        stamp = request.image.header.stamp
+        if stamp.sec < 0 or not 0 <= stamp.nanosec < 1000000000 or (stamp.sec == 0 and stamp.nanosec == 0):
+            response.error_code = int(ErrorCode.INVALID_REQUEST)
+            response.reason = '유효한 영상 촬영 시각이 필요합니다'
             return response
 
         try:
@@ -77,6 +84,10 @@ class WorkHand(Node):
 
         try:
             palm = self.detector.detect(image)
+        except AmbiguousHands as error:
+            response.success = True
+            response.reason = str(error)
+            return response
         except (ValueError, RuntimeError, cv2.error) as error:
             response.error_code = int(ErrorCode.INTERNAL)
             response.reason = f'MediaPipe 손 검출 실패: {error}'
