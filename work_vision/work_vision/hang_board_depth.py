@@ -8,7 +8,7 @@ class BoardDepthError(HangMeasurementError):
     pass
 
 
-def measure_board(depth, scale_m, shape, K, T, detections, pin_mask, cfg):
+def measure_board(depth, scale_m, shape, K, T, detections, pin_mask, cfg, *, log=lambda _: None):
     from .hang_analyzer import number, integer
     z = np.asarray(depth)
     try:
@@ -46,6 +46,7 @@ def measure_board(depth, scale_m, shape, K, T, detections, pin_mask, cfg):
     zz = z[yy,xx].astype(float)*scale
     good = eligible & np.isfinite(zz) & (zz>0)
     count = int(good.sum())
+    log(f"DEPTH roi={[x0,y0,x1,y1]} stride={stride} eligible={int(eligible.sum())} valid={count} ratio={count/max(1,int(eligible.sum())):.3f}")
     min_samples = integer(cfg,'min_samples',3,h*w)
     if count < min_samples or count/max(1,int(eligible.sum())) < number(cfg,'min_valid_ratio',.01,1):
         raise BoardDepthError('insufficient board depth samples')
@@ -71,6 +72,7 @@ def measure_board(depth, scale_m, shape, K, T, detections, pin_mask, cfg):
     ranked = sorted(starts,key=lambda b:(-(occupancy.get(b,0)+occupancy.get(b+1,0)),b))
     best = ranked[0]
     best_count = occupancy.get(best,0)+occupancy.get(best+1,0)
+    log(f"DEPTH_HIST bins={len(unique)} selected=[{best*width:.2f},{(best+2)*width:.2f}) support={best_count}/{count} ratio={best_count/count:.3f}")
     if best_count < min_samples or best_count/count < number(cfg,'min_plane_ratio',.5,1):
         raise BoardDepthError('no dominant board plane')
     # Reject similarly supported disjoint peaks rather than picking a wrong surface.
@@ -81,6 +83,7 @@ def measure_board(depth, scale_m, shape, K, T, detections, pin_mask, cfg):
     if np.ptp(u[inliers])<span or np.ptp(v[inliers])<span:
         raise BoardDepthError('insufficient spatial support on board')
     p10,med,p90 = np.percentile(values[inliers],[10,50,90])
+    log(f"DEPTH_PLANE p10={p10:.2f} median={med:.2f} p90={p90:.2f} spread={p90-p10:.2f}mm span_px={[int(np.ptp(u[inliers])),int(np.ptp(v[inliers]))]}")
     if p90-p10 > number(cfg,'max_spread_mm',.001,1000):
         raise BoardDepthError('board surface depth inconsistent')
     # This is a dominant plane hypothesis, not semantic board recognition.
