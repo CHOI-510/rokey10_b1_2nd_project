@@ -941,10 +941,22 @@ class DsrMotion(Motion):
         self._movel('LIFT', 'table_lift', shifted(cur, dz=float(self.p['table']['lift_mm'])))
 
     # ------------------------------------------------------------ 걸기 (실물 미검증)
+    HANG_VIEW_ABC = (0.0, 90.0, 90.0)        # 걸기 촬영 방향 (robot.yaml hang_view.abc_deg): 툴 z = +x(판), 툴 +Y = 위
+    HANG_VIA_ABC = (0.0, 180.0, 90.0)        # 경유 방향: 그리퍼 아래, 툴 +Y(카메라) = +x -> 촬영 방향까지 b 만 바뀜 (툴 x 축 꺾기)
+
     def to_hang_view(self, tool, posx):
-        """쥔 채 촬영 자세로 (관절 이동, 충돌 검사 없음 -> 저속 확인). posx = 후크 자리 + hang_view (노드가 계산)."""
+        """쥔 채 촬영 자세로 (MoveIt 계획). posx = 후크 자리 + hang_view (노드가 계산).
+        작업대에서 잡은 뒤 바로 가면 잡은 yaw 에 따라 손목이 크게 돌며 공구가 옆(-y)으로 휘둘려 작업자 구역에 닿아
+        계획이 막혔다 (2026-12-03 실물, 드라이버 yaw 14). 그래서 먼저 잡은 자리 위(촬영 높이)에서 방향을 HANG_VIA_ABC 로
+        맞춘 뒤 촬영 자세로 간다: 잡은 yaw 와 상관없이 마지막 이동은 툴 x 축 꺾기만 (공구가 xz 평면에서만 움직임).
+        경유 높이 = 촬영 높이 이상: 꺾을 때 머리(카메라 반대 약 135 mm)가 내려오므로 들어 올린 높이에서 꺾으면 매트에 닿는다."""
         self.held = self.held or tool
-        self._move_free('TO_VIEW', 'hang_view', [float(v) for v in posx])
+        target = [float(v) for v in posx]
+        cur = self.current_posx()
+        if angle_between(target[3:6], self.HANG_VIEW_ABC) <= 1.0 and angle_between(cur[3:6], self.HANG_VIEW_ABC) > 30.0:
+            via = [cur[0], cur[1], max(cur[2], target[2]), *self.HANG_VIA_ABC]
+            self._move_free('TO_VIEW', 'hang_via', via)
+        self._move_free('TO_VIEW', 'hang_view', target)
 
     def hang(self, tool, ring_mm, pin_mm):
         """꺼내기의 반대: d = pin - ring 만큼 옮기되, 걸쇠 앞(entry_mm)·위(lift_mm)에서 시작 ->

@@ -298,9 +298,23 @@ def test_held_tool_is_attached_while_holding():
     m._planner()
     assert 'attach' in p.held and m._held_attached
     tcp = float(m.p['robot']['tcp_z_mm'])
-    assert p.held_center == [tcp, 0.0, 0.0]        # tool0 +x = 플랜지 정면 (z 면 손목 옆에 붙음)
+    off = m.p['moveit']['held_tool_offset_mm']
+    assert p.held_center == [tcp + off[0], off[1], off[2]]   # tool0 +x = 플랜지 정면 (z 면 손목 옆에 붙음), y = 머리 쪽 치우침
     m.release()
     assert p.held[-1] == 'detach'
+
+
+def test_hang_view_goes_via_board_facing_tilt():
+    """작업대에서 잡은 뒤 촬영 자세로: 먼저 잡은 자리 위(촬영 높이)에서 [0, 180, 90] 으로 맞추고 -> 촬영 자세 (b 만 꺾기).
+    잡은 yaw 와 상관없이 같은 경유 (2026-12-03 실물: yaw 14 에서 공구가 작업자 구역 쪽으로 휘둘려 계획 실패)."""
+    for yaw_c in (14.0, 203.0):
+        m = motion(pose=[486.0, -4.0, 151.0, 0.0, 180.0, yaw_c])
+        m.to_hang_view(TOOL, [700.0, 65.0, 325.0, 0.0, 90.0, 90.0])
+        assert moves(m) == [('movej', [486.0, -4.0, 325.0]), ('movej', [700.0, 65.0, 325.0])]
+        assert m.dr.log[-2][1][3:] == [0.0, 180.0, 90.0]
+    m = motion(pose=[650.0, 65.0, 325.0, 0.0, 95.0, 90.0])               # 이미 판 방향 (판에서 꺼낸 뒤 등) -> 경유 없음
+    m.to_hang_view(TOOL, [700.0, 65.0, 325.0, 0.0, 90.0, 90.0])
+    assert moves(m) == [('movej', [700.0, 65.0, 325.0])]
 
 
 def test_joint_pose_goes_by_joint_values_not_ik():

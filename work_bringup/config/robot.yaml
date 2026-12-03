@@ -96,8 +96,8 @@ moveit:
   ik_candidates: 3            # 관절해를 덜 도는 것부터 몇 개까지 계획해 볼지 (전부 PTP 먼저, 다 막히면 OMPL)
   ompl_execute: false         # OMPL 우회 경로를 실물로 보낼지. 경유점을 솎아 movesj(스플라인)로 보내 검사한 경로와
                               # 달라질 수 있어 꺼 둠 -> PTP 가 다 막히면 움직이지 않고 실패. 보낼 경로 재검사를 만든 뒤 켠다
-  held_tool_box_mm: [40, 250, 40]   # 쥔 공구 상자 (tool0 기준 x · y · z 크기, y = 공구 길이) - 가정값
-  held_tool_offset_mm: [0, 0, 0]    # 상자 중심 = tool0 (tcp_z_mm + x, y, z). tool0 +x = 플랜지 정면, z = 손가락 벌림
+  held_tool_box_mm: [27, 205, 70]   # 쥔 공구 상자 (tool0 기준 x 두께 · y 길이 · z 폭). 가장 큰 해머 실측 (2026-12-03): 길이 카메라 쪽 70 + 반대쪽 135, 폭 70, 두께 27
+  held_tool_offset_mm: [0, 32.5, 0] # 상자 중심 = tool0 (tcp_z_mm + x, y, z). tool0 +x = 플랜지 정면, +y = 툴 -Y (카메라 반대 = 머리 쪽), z = 손가락 벌림. (135 - 70) / 2 = 32.5
   scene:                      # 충돌 장면 상자 (base, mm). 셀 실측 (core_project pegboard.yaml)
     desk_z_mm: 7.2
     desk_x_mm: [-400, 912]
