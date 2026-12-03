@@ -3,22 +3,22 @@
 # stage: 팀원 분류 모델의 상태 번호 1~5 와 완료 판정의 기대 단계 매핑.
 # 지금 조립에는 별도 공구가 필요 없다 (tools: []). 나중에 필요하면 tools 에 넣고 control.yaml assembly.auto_fetch_tools: true
 product: assembly_kit
-start: {id: start, stage: 1, guide: 밑판만 작업대에 놓아 주세요.}     # 조립 시작 전 상태 확인 (모델 1단계)
+start: {id: start, stage: 1, guide: 아무 부품도 끼우지 않은 흰 밑판을 작업대에 놓아 주세요.}     # 조립 시작 전 상태 확인 (모델 1단계)
 steps:
   - id: step1
     stage: 2
-    guide: 2단계 부품을 밑판에 끼워 주세요.          # TODO(조립 담당): 실제 부품 이름으로
+    guide: 검은 고리형 손잡이를 밑판 중앙에 끼워 주세요.
     tools: []
   - id: step2
     stage: 3
-    guide: 3단계 부품을 끼워 주세요.                 # TODO(조립 담당)
+    guide: 파란 집게 두 개를 밑판 가이드 양쪽에 하나씩 끼워 주세요.
     tools: []
   - id: step3
     stage: 4
-    guide: 4단계 부품을 끼워 주세요.                 # TODO(조립 담당)
+    guide: 빨간색 표시 기어와 초록색 표시 기어를 밑판 양쪽의 기어 자리에 하나씩 끼워 주세요.
     tools: []
   - id: step4
     stage: 5
-    guide: 마지막 부품을 끼워 주세요.                # TODO(조립 담당)
+    guide: 작은 연결부품 두 개를 손잡이와 기어 사이에 하나씩 끼워 주세요.
     tools: []
 # 선택: actor: robot 을 넣으면 FASTEN 작업을 등록한다 (아직 미구현)

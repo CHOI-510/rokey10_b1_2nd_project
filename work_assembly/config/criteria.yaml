@@ -1,27 +1,26 @@
 # 조립 판단 기준 (판단 담당, GPT-4o). id 는 recipe.yaml 과 같아야 하고, 빠진 단계가 있으면 노드가 시작되지 않는다
 # 조립 키트 1~5단계 = 조립 상태 모델(assembly_yolo11n.pt) 학습 단계와 같은 기준. stage 는 recipe.yaml 과 같은 번호
-# TODO(조립 담당): criteria 문장을 학습 데이터 기준 실제 장착 상태로 바꾸고, 단계마다 학습 사진 중 대표 1~2장을
-#   work_assembly/references/ 에 넣어 references 에 적는다 (정답 예 + 헷갈리는 예). 문장이 모호하면 GPT 가 UNSURE 를 낸다
+# 사진 예시를 사용하려면 references/ 파일과 이 문서의 references 목록을 함께 등록한다.
 product: assembly_kit
 min_confidence: 0.7         # PASS 인데 이보다 낮으면 UNSURE. 시험 사진으로 정할 것
 steps:
   start:
     stage: 1
-    criteria: 밑판만 놓여 있고 밑판 위에 장착된 부품이 없다 (조립 1단계). 주변에 따로 놓인 부품은 장착으로 보지 않는다.
+    criteria: 흰 밑판 위에 장착된 부품이 없다. 주변에 따로 놓인 부품은 장착으로 보지 않는다.
     references: []          # 예) [{file: stage1_ok.jpg, label: 정답}, {file: stage2_ok.jpg, label: 잘못된 예}]
   step1:
     stage: 2
-    criteria: 조립 2단계 상태다. 밑판 위에 2단계 부품이 장착되어 있고 3단계 이후 부품은 장착되어 있지 않다.
+    criteria: 검은 고리형 손잡이 1개가 흰 밑판 중앙에 장착돼 있고, 파란 집게 2개와 기어 2개, 작은 연결부품 2개는 장착돼 있지 않다. 주변에 따로 놓인 부품은 장착으로 보지 않는다.
     references: []
   step2:
     stage: 3
-    criteria: 조립 3단계 상태다. 3단계 부품까지 장착되어 있고 4단계 이후 부품은 장착되어 있지 않다.
+    criteria: 검은 고리형 손잡이 1개와 파란 집게 2개가 밑판에 장착돼 있고, 집게는 가이드 양쪽에 하나씩 있으며, 기어 2개와 작은 연결부품 2개는 장착돼 있지 않다. 주변에 따로 놓인 부품은 장착으로 보지 않는다.
     references: []
   step3:
     stage: 4
-    criteria: 조립 4단계 상태다. 4단계 부품까지 장착되어 있고 마지막 부품은 장착되어 있지 않다.
+    criteria: 검은 고리형 손잡이 1개와 파란 집게 2개가 장착돼 있고, 빨강·초록 표시 기어 2개가 밑판 양쪽의 기어 자리에 하나씩 장착돼 있으며, 작은 연결부품 2개는 장착돼 있지 않다. 주변에 따로 놓인 부품은 장착으로 보지 않는다.
     references: []
   step4:
     stage: 5
-    criteria: 조립 5단계(완성) 상태다. 모든 부품이 밑판 위에 장착되어 있다.
+    criteria: 검은 고리형 손잡이 1개, 파란 집게 2개와 빨강·초록 표시 기어 2개가 장착돼 있고, 작은 연결부품 2개가 손잡이와 두 기어 사이에 각각 하나씩 장착돼 있다. 주변에 따로 놓인 부품은 장착으로 보지 않는다.
     references: []
