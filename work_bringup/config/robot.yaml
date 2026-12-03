@@ -35,14 +35,14 @@ control_timeout_s: 1.0        # 동작 중 관제 신호(0.1초마다)가 이만
 workspace_mm: {x: [150, 890], y: [-300, 300], z: [20, 650]}
 # 공구별 그리퍼 값. 하나라도 없으면 그 공구는 집지 않음
 #   width_mm  : 잡는 부분 폭 (실측). 잡은 뒤 재지는 폭이 이 값 +- grip_ok_tolerance_mm 면 파지 성공
-#   open_mm   : 다가가기 전에 벌리는 폭 = width_mm + 20
+#   open_mm   : 다가가기 전에 벌리는 폭 = width_mm + 30 (팀 결정 2026-12-03, +20 -> +30)
 #   command_mm: 잡을 때 보내는 폭. 공구보다 좁게 보내야 force_n 으로 조인다 (= width_mm - 10, 조정 가능)
 #   force_n   : 잡는 힘
 grip:
-  screwdriver: {width_mm: 24.0, open_mm: 44.0, command_mm: 14.0, force_n: 30}
-  hammer:      {width_mm: 20.0, open_mm: 40.0, command_mm: 10.0,  force_n: 30}
-  wrench:      {width_mm: 26.0, open_mm: 46.0, command_mm: 16.0, force_n: 30}
-  cutter:      {width_mm: 37.0, open_mm: 57.0, command_mm: 27.0, force_n: 30}
+  screwdriver: {width_mm: 24.0, open_mm: 54.0, command_mm: 14.0, force_n: 30}
+  hammer:      {width_mm: 20.0, open_mm: 50.0, command_mm: 10.0,  force_n: 30}
+  wrench:      {width_mm: 26.0, open_mm: 56.0, command_mm: 16.0, force_n: 30}
+  cutter:      {width_mm: 37.0, open_mm: 67.0, command_mm: 27.0, force_n: 30}
 # 타공판에서 꺼내기 (HOOK -> TRAY)
 #   1) MoveTo('board'): 그 후크 위치(board.yaml)의 y, z, x = view_x_mm, 방향 abc_deg -> 비전이 손목 depth 로 잡을 점을 잰다
 #   2) PickPlace: 그 점 앞 approach_mm 에서 들어가 잡고 lift_mm 들어 올려 뺀다 (1 의 측정 위치와는 별개)
@@ -82,11 +82,14 @@ table:
   approach_mm: 100            # 잡는 자세 위 이만큼에서 내려간다
   grasp_dz_mm: 24             # 잡는 TCP z = 작업대 윗면(cameras.yaml top_view.table_z_mm, 없으면 point z) + 이 값 (핑거 끝 약 2 mm 위, 2026-12-03 25 -> 24)
   lift_mm: 100
+  grip_depth_mm: 20          # 잡는 TCP z 의 윗면 기준: 핑거 끝이 손목 depth 로 잰 공구 윗면(table_refine point z)보다 이만큼 아래.
+                              # 잡는 높이 = max(작업대 + grasp_dz_mm, 윗면 - 이 값 + 핑거 끝 앞 22). 얇은 공구 하나면 바닥 기준, 얹힌 공구는 윗면 기준
+  max_top_mm: 80              # 잰 윗면이 작업대보다 이만큼 넘게 높으면 depth 오류로 보고 움직이지 않음
   yaw_offset_deg: -90         # 툴 +X = yaw_deg + 이 값 -> 손잡이→머리 = 툴 -Y (카메라 반대쪽). 손가락이 툴 X 로 벌어지는 우리 RG2 기준
   # 집기 전 손목 depth 측정 자세 (MoveTo 'table', 관제 table_refine). 로봇 노드가 top_view 공구 좌표로 계산한다
   #   카메라 목표 = 공구 (x, y, z + view_height_mm), TCP = 카메라 목표 - R(view_abc_deg) @ view_cam_in_tool_mm
   view_abc_deg: [0.0, 180.0, 90.0]          # 그리퍼 아래(툴 z = base -z), 툴 +Y(카메라) = base +x. poses.yaml hang_via 와 같은 방향
-  view_height_mm: 400                       # 카메라에서 공구(top_view z = 작업대 윗면)까지. D435 최소 약 280. 망치가 화면에 다 들어오게 저속 확인
+  view_height_mm: 352                       # 카메라에서 공구(top_view z = 작업대 윗면)까지. 352 -> TCP z 약 200 (27.2 + 352 - 179.4, 팀 결정 2026-12-03, 400 -> 352). D435 최소 약 280
   view_cam_in_tool_mm: [33.9, 77.8, -179.4] # 손목 카메라 위치 (툴 좌표) = calib/robot_view_hand_eye.yaml T_tcp_cam 의 이동값. 재보정하면 같이 바꿀 것
 # MoveIt (DsrMotion 만 읽음). 큰 이동은 move_group 으로 충돌 없는 경로를 계획하고 DSR movej/movesj 로 실행한다
 #   move_group 은 /dsr01 에 뜬다: system.launch.py robot:=true 면 같이 (moveit:=auto), 따로는 ros2 launch work_bringup moveit.launch.py
