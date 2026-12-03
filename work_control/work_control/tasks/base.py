@@ -95,21 +95,40 @@ class TaskContext:
             hold(f'origin_mismatch: mode=real {what}={origin}')
 
     def locate_hand_xy(self):
+        # Existing LocateHand remains one image per request. Only control repeats it.
         view = 'top_view'
-        picture = self._call(names.CAPTURE_IMAGE, CaptureImage.Request(job_id=self.job.job_id, view_id=view))
-        self._need_real(picture.origin, '탑뷰 사진')
-        stamp = to_ns(picture.image.header.stamp)
-        if not picture.image.data or stamp <= self.io.settled_at:
-            hold('handoff: HOME 도착 이후의 탑뷰 사진이 필요합니다')
-        reply = self._call(names.LOCATE_HAND_XY, LocateHand.Request(
-            job_id=self.job.job_id, view_id=view, image=picture.image))
-        self._need_real(reply.origin, '손 XY')
-        xy = list(reply.point_mm[:2])
-        if not (reply.found and reply.palm_open and reply.has_point and to_ns(reply.stamp) == stamp
-                and all(math.isfinite(value) for value in xy)):
-            hold(f'handoff: 사용할 손 XY가 없습니다 ({reply.reason})')
-        self.origins.update((picture.origin, reply.origin))
-        return xy
+        deadline = time.monotonic() + self.t['service']
+        samples = []
+        last_stamp = 0
+        while time.monotonic() < deadline:
+            self.check_stop()
+            picture = self._call(names.CAPTURE_IMAGE, CaptureImage.Request(job_id=self.job.job_id, view_id=view),
+                                 timeout=max(.01, deadline-time.monotonic()))
+            self._need_real(picture.origin, '탑뷰 사진')
+            stamp = to_ns(picture.image.header.stamp)
+            if not picture.image.data or stamp <= self.io.settled_at or stamp <= last_stamp:
+                samples.clear()
+                continue
+            last_stamp = stamp
+            if time.monotonic() >= deadline:
+                break
+            reply = self._call(names.LOCATE_HAND_XY, LocateHand.Request(
+                job_id=self.job.job_id, view_id=view, image=picture.image), timeout=max(.01,deadline-time.monotonic()))
+            self._need_real(reply.origin, '손 XY')
+            xy = list(reply.point_mm[:2])
+            if not (reply.found and reply.palm_open and reply.has_point and to_ns(reply.stamp) == stamp
+                    and all(math.isfinite(value) for value in xy)):
+                samples.clear()
+                continue
+            if samples and (stamp-samples[-1][0] > 2_000_000_000 or any(math.dist(xy,p)>10.0 for _,p in samples)):
+                samples.clear()
+            samples.append((stamp,xy))
+            samples = [sample for sample in samples if stamp-sample[0] <= 3_000_000_000]
+            self.origins.update((picture.origin,reply.origin))
+            if len(samples)>=3 and stamp-samples[0][0]>=500_000_000:
+                # Latest point belongs to the latest validated observation.
+                return xy
+        hold('handoff: 정지한 손 XY를 확보하지 못했습니다')
 
     def locate_hand_depth(self, xy, pose):
         reply = self._call(names.LOCATE_HAND_DEPTH, LocateHandDepth.Request(
