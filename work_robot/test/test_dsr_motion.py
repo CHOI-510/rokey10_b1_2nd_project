@@ -324,6 +324,19 @@ def test_home_goes_by_joint_values_not_ik():
     assert ik_calls != []
 
 
+def test_already_at_goal_does_not_plan_or_move():
+    """이미 목표 자세면 계획 · 명령 없이 성공 (home 과 같은 좌표의 view_assembly 를 home 에서 요청한 경우, 2026-12-03)."""
+    home_q = [0.0, -55.0, 116.0, 0.0, 85.0, 90.0]
+    home_x = [169.0, 6.0, 276.0, 0.0, 146.0, 90.0]
+    p = FakePlanner()
+    m = motion(pose=[169.4, 6.3, 276.1, 0.1, 146.1, 90.1], planner=p)
+    m.cfg.poses['home'] = home_x
+    m.p['robot']['home_joints'] = home_q
+    m.dr.q = list(home_q)                                             # 이미 대기 자세
+    m.move_to(home_x)                                                 # view_assembly = home 좌표
+    assert p.calls == [] and m.dr.log == []
+
+
 def test_state_and_safety_from_cache():
     m = motion()
     m._cache.update(robot_state=1, motion=0, grip=True, raw=34.3, t=1.0)
