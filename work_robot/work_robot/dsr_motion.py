@@ -53,7 +53,7 @@ DEFAULTS = {
                          'board_thick_mm': 20.0, 'board_half_width_mm': 277.5, 'board_center_y_mm': -8.5,
                          'board_height_mm': 555.0, 'mat_size_mm': [515.0, 515.0], 'mat_thick_mm': 20.0,
                          'operator_zone_y_mm': -321.0, 'operator_zone_depth_mm': 1000.0, 'operator_zone_height_mm': 2000.0}},
-    'hang': {'entry_mm': 60.0, 'insert_mm': 20.0, 'lift_mm': 0.0, 'drop_mm': 20.0, 'retract_mm': 120.0},
+    'hang': {'entry_mm': 60.0, 'insert_mm': 30.0, 'lift_mm': 0.0, 'drop_mm': 30.0, 'retract_mm': 120.0},
 }
 
 
