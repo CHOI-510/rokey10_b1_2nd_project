@@ -159,9 +159,12 @@ def test_board_target_is_a_tcp_target(node):
 
 def test_move_to_board_front_is_computed(node):
     """MoveTo('board'): 후크 위치의 y, z + x = board.view_x_mm (depth 측정 위치), 방향 board.abc_deg"""
-    node.cfg.load('robot')['board'].update(abc_deg=POSE[3:], view_x_mm=400.0)
+    node.cfg.load('robot')['board'].update(abc_deg=POSE[3:], view_x_mm=400.0, view_z_mm=None)
     r = node.do_move_to(Handle(MoveTo.Goal(pose_name='board', has_point=True, point_mm=[500.0, 0.0, 200.0])))
     assert r.success and node.motion.args[-1] == ('move_to', ([400.0, 0.0, 200.0] + POSE[3:],))
+    node.cfg.load('robot')['board']['view_z_mm'] = 300.0                                   # 측정 높이 고정: y 만 후크를 따름
+    r = node.do_move_to(Handle(MoveTo.Goal(pose_name='board', has_point=True, point_mm=[500.0, 50.0, 200.0])))
+    assert r.success and node.motion.args[-1] == ('move_to', ([400.0, 50.0, 300.0] + POSE[3:],))
     node.motion.calls.clear()
     assert not node.do_move_to(Handle(MoveTo.Goal(pose_name='board'))).success                     # 좌표 없음
     assert not node.do_move_to(Handle(MoveTo.Goal(pose_name='board', has_point=True,
