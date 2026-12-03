@@ -118,11 +118,12 @@ PYTHONPATH=work_common:work_assembly:$PYTHONPATH python3 -m pytest -q work_assem
 기존 ROS 오버레이를 빌드하고 source한 다음, 모델 의존성이 있는 Python 3.12
 환경에서 실행합니다. YOLO는 CPU PyTorch, torchvision, ultralytics가 필요합니다.
 가상환경을 쓰면 ROS Python 패키지를 읽을 수 있도록 `--system-site-packages`로
-만듭니다. 아래 경로는 이 저장소 루트 기준입니다.
+만듭니다. 모델 파일은 저장소에 올리지 않고 공용 노트북의 `~/work_models/`에 둡니다
+(`assembly_yolo11n.pt`, `smolvlm2_v2/`). 담당자에게 받아서 같은 위치에 넣습니다.
 
 ```bash
 python -m work_assembly.assembly_stage_node --ros-args \
-  -p model_path:="$PWD/work_assembly/models/assembly_yolo11n.pt"
+  -p model_path:="$HOME/work_models/assembly_yolo11n.pt"
 ```
 
 다른 터미널에서 `ros2 topic echo /work/assembly/stage`로 결과를 확인합니다.
@@ -138,11 +139,11 @@ ROI는 `-p roi:='[0.2, 0.15, 0.8, 0.85]'`처럼 왼쪽·위·오른쪽·아래�
 함께 지정합니다.
 
 ```text
-assembly_monitor:=true assembly_stage_model:=<저장소>/work_assembly/models/assembly_yolo11n.pt
+assembly_monitor:=true assembly_stage_model:=$HOME/work_models/assembly_yolo11n.pt
 ```
 
 SmolVLM2를 선택할 때는 standalone에서 `-p backend:=smolvlm2`로 지정하고
-`model_path`에 `work_assembly/models/smolvlm2_v2` 디렉터리를 넘깁니다.
+`model_path`에 `~/work_models/smolvlm2_v2` 디렉터리를 넘깁니다.
 팀 launch에서는 `assembly_stage_backend:=smolvlm2`와
 `assembly_stage_model:=<어댑터 디렉터리 절대 경로>`를 씁니다.
 Transformers, PEFT, Accelerate, Pillow, num2words가 필요합니다. 첫 실행에서
