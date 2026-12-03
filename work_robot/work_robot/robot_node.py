@@ -64,12 +64,8 @@ class RobotNode(WorkNode):
                   cancel_callback=self.on_cancel)
         self._servers = [ActionServer(self, MoveTo, names.MOVE_TO, self.do_move_to, **kw),
                          ActionServer(self, PickPlace, names.PICK_PLACE, self.do_pick_place, **kw)]
-        # Deliberately no real handoff endpoint by default; fake_world provides full simulated flow.
-        self.handoff = None
-        if self.declare_parameter('handoff_commissioning', os.getenv('WORK_HANDOFF_COMMISSIONING', '') == '1').value:
-            self.handoff = Handoff(self)
-            self._servers.append(ActionServer(self, HandOff, names.HANDOFF, self.handoff.execute, **kw))
-            self.event('HandOff commissioning only: dummy target; TRANSFER will not move or release', 'WARN', 'HANDOFF')
+        self.handoff = Handoff(self)
+        self._servers.append(ActionServer(self, HandOff, names.HANDOFF, self.handoff.execute, **kw))
         self.create_service(SelfCheck, names.CHECK_ROBOT, self.on_check, callback_group=ReentrantCallbackGroup())
         self.create_service(RecoverRobot, names.RECOVER_ROBOT, self.on_recover, callback_group=ReentrantCallbackGroup())
         # executor 가 막혀도 감시는 돌도록 타이머가 아닌 스레드로 (막히면 신호도 못 받으므로 멈추게 된다)

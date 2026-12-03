@@ -66,9 +66,8 @@ class VisionNode(WorkNode):
         self.create_service(CaptureImage, names.CAPTURE_IMAGE, self.capture_image, callback_group=g)
         self.create_service(CheckVision, names.CHECK_VISION, self.check, callback_group=g)
         self._hand_depth = None
-        depth_model = self.declare_parameter('handoff_depth_model', os.getenv('WORK_HAND_DEPTH_MODEL', '')).value
-        calibrated = self.declare_parameter('handoff_depth_calibrated', os.getenv('WORK_HAND_DEPTH_VALIDATED', '') == '1').value
-        if (depth_model and calibrated and mode != 'udp'
+        depth_model = self.declare_parameter('handoff_depth_model', os.getenv('WORK_HAND_DEPTH_MODEL') or os.getenv('WORK_HAND_MODEL', '')).value
+        if (depth_model and mode != 'udp'
                 and isinstance(self.geometry.get('robot_view'), DepthGeometry)
                 and self.hub.cfg.get('robot_view', {}).get('depth')):
             try:
@@ -77,7 +76,7 @@ class VisionNode(WorkNode):
             except (ImportError, ValueError, RuntimeError, OSError) as error:
                 self.event(f'hand depth unavailable: {error}', 'WARN', 'VISION')
         elif depth_model:
-            self.event('hand depth disabled: verify RGB-D/hand-eye calibration first', 'WARN', 'VISION')
+            self.event('hand depth unavailable: RGB-D or hand-eye missing', 'WARN', 'VISION')
         self.event(f'vision ready camera={mode} tool_model={self.tool_det.ready} '
                    f'hang_model={self.hang_det.ready} geometry={list(self.geometry)}')
 

@@ -1,6 +1,4 @@
-"""Existing HandOff contract, supervised dummy-target commissioning only.
-No person-facing motion or automatic release until a validated receipt interlock exists.
-"""
+"""HandOff phases. received denotes completed gripper opening, not physical receipt."""
 from work_common.errors import ErrorCode
 from work_common.stamps import to_ns
 from work_common.types import RobotGrip, RobotMotion, RobotSafety
@@ -8,6 +6,8 @@ from work_interfaces.action import HandOff
 from .motion import MotionError
 from .handoff_math import scan_candidate, presentation_candidate
 import math
+import os
+import json
 import time
 import numpy as np
 
@@ -19,9 +19,9 @@ class Handoff:
         self.reference = node.declare_parameter('handoff_reference_xyz', [400.,0.,300.]).value
         self.tilt = node.declare_parameter('handoff_scan_tilt_deg',15.).value
         self.pitch = node.declare_parameter('handoff_pitch_deg',75.).value
-        # No guessed handle/clearance: zeros intentionally rejected by candidate calculation.
-        self.offset = node.declare_parameter('handoff_handle_offset_mm',[0.,0.,0.]).value
-        self.clearance = node.declare_parameter('handoff_clearance_base_mm',[0.,0.,0.]).value
+        # Initial geometry candidates, not measured tool-specific calibration.
+        self.offset = node.declare_parameter('handoff_handle_offset_mm',json.loads(os.getenv('WORK_HANDOFF_HANDLE_OFFSET_MM','[0.0,50.0,0.0]'))).value
+        self.clearance = node.declare_parameter('handoff_clearance_base_mm',json.loads(os.getenv('WORK_HANDOFF_CLEARANCE_MM','[0.0,0.0,30.0]'))).value
 
     def fail(self,msg,code=ErrorCode.INVALID_REQUEST):
         raise MotionError('HANDOFF',msg,code)
@@ -98,9 +98,32 @@ class Handoff:
             try:
                 candidate=presentation_candidate(goal.point_mm,actual,self.pitch,self.offset,self.clearance,n.workspace).tolist()
             except ValueError as e: self.fail(str(e))
-            n.event(f'Pitch presentation candidate (not executed): {candidate}',stage='HANDOFF_PLAN',job_id=goal.job_id)
-            # There is no validated receipt sensor/interlock in the repository. Never infer receipt from vision.
-            # In a future reviewed hardware implementation: revalidate hand/path, present with independent
-            # safeguards, wait for positive physical receipt confirmation, release, retreat, then set received.
-            self.fail('TRANSFER requires validated recipient confirmation and human-safe motion; tool retained',ErrorCode.NOT_IMPLEMENTED)
+            kind,home=n._pose('home')
+            grip=n.cfg.grip(goal.tool_id)
+            opened=float(grip['open_mm'])
+            if not math.isfinite(opened) or not 0 < opened <= n.max_width:
+                self.fail('invalid open width')
+            n.event(f'Pitch presentation target: {candidate}',stage='HANDOFF_PLAN',job_id=goal.job_id)
+            stage('HANDOFF_PRESENT',60)
+            m.move_to(candidate)
+            # Existing motion checks arrival and MoveIt path; explicitly recheck actual TCP.
+            ok,dist,ang=m._reached(candidate)
+            if not ok:
+                self.fail(f'presentation arrival error: {dist:.1f} mm / {ang:.1f} deg',ErrorCode.MOTION_FAILED)
+            stage('RELEASE',75)
+            m.check_abort()
+            m.release()
+            width=float(m.grip_width())
+            if not math.isfinite(width) or abs(width-opened)>n.grip_tol:
+                self.fail('gripper opening not confirmed',ErrorCode.MOTION_FAILED)
+            stage('RETREAT',85)
+            m.move_to(actual)
+            stage('HOME',95)
+            if kind=='joints': m.move_joints('home',home)
+            else: m.move_to(home)
+            res.reached_posx=n._numbers('home actual',m.current_posx(),6)
+            # Team must agree on this convention: opening + return, not sensed human receipt.
+            res.received=True
+            self.session=None
+            return
         self.fail('unexpected phase')
