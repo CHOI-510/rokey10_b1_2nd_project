@@ -108,3 +108,49 @@ PYTHONPATH=work_common:work_assembly:$PYTHONPATH python3 -m pytest -q work_assem
 | 관제가 "확인하지 못했어요" | API 실패·시간 초과. `try_judge` 로 시간을 재고 `judge_timeout_s` 를 맞춘다. `.env` 의 키 확인 |
 | 실제 사진만 틀림 | 참고 사진과 촬영 조건(자세·조명·udp 압축)이 다르다. 실제 경로로 다시 찍는다 |
 | fake 모드에서 내 코드가 안 돈다 | `assembly:=true` 를 안 줬다. 안 주면 fake 판단이 대신한다 |
+
+## RealSense 조립 단계 모니터
+
+조립 실습용 키트의 실제 조립 상태를 1~5단계로 관측합니다. 기존
+`/work/assembly/judge`의 PASS/FAIL 계약은 기존 제품·레시피에 적용됩니다.
+새 모델은 관측 전용이고 공정 진행이나 Robot Action을 호출하지 않습니다.
+
+기존 ROS 오버레이를 빌드하고 source한 다음, 모델 의존성이 있는 Python 3.12
+환경에서 실행합니다. YOLO는 CPU PyTorch, torchvision, ultralytics가 필요합니다.
+가상환경을 쓰면 ROS Python 패키지를 읽을 수 있도록 `--system-site-packages`로
+만듭니다. 아래 경로는 이 저장소 루트 기준입니다.
+
+```bash
+python -m work_assembly.assembly_stage_node --ros-args \
+  -p model_path:="$PWD/work_assembly/models/assembly_yolo11n.pt"
+```
+
+다른 터미널에서 `ros2 topic echo /work/assembly/stage`로 결과를 확인합니다.
+기본 입력은 `/camera/robot_view/image_raw`입니다. 압축 영상은
+`-p source:=compressed -p camera_topic:=/camera/robot_view/image_raw/compressed`로
+선택합니다. 팀 UDP 수신 노드를 쓰는 경우 기존 launch의 `camera_mode:=udp`로
+ROS 영상 토픽을 생성합니다. 영상 입력은 모델과 별도로 기동되어야 합니다.
+ROI는 `-p roi:='[0.2, 0.15, 0.8, 0.85]'`처럼 왼쪽·위·오른쪽·아래를 0~1로
+지정합니다. 기본 ROI는 전체 이미지입니다.
+
+팀 launch에 붙일 때는 기존 명령에 아래 인자를 추가합니다. 별도 Python
+가상환경이 있다면 `assembly_stage_python:=<가상환경 Python 절대 경로>`를
+함께 지정합니다.
+
+```text
+assembly_monitor:=true assembly_stage_model:=<저장소>/work_assembly/models/assembly_yolo11n.pt
+```
+
+SmolVLM2를 선택할 때는 standalone에서 `-p backend:=smolvlm2`로 지정하고
+`model_path`에 `work_assembly/models/smolvlm2_v2` 디렉터리를 넘깁니다.
+팀 launch에서는 `assembly_stage_backend:=smolvlm2`와
+`assembly_stage_model:=<어댑터 디렉터리 절대 경로>`를 씁니다.
+Transformers, PEFT, Accelerate, Pillow, num2words가 필요합니다. 첫 실행에서
+기본 가중치 `HuggingFaceTB/SmolVLM2-2.2B-Instruct`를 내려받습니다.
+이 브랜치의 v2 어댑터로 실제 RealSense 판정과 CPU·GPU 속도는 현장에서 검증합니다.
+
+`/work/assembly/stage`는 `std_msgs/msg/String`의 JSON입니다.
+`stage`는 기본 연속 3회 같은 단계로 판정되면 1~5, 그 외는 `null`입니다.
+`last_confirmed`는 이전 확정값을 기억하고, 이전보다 낮은 단계가 확정되면
+`regression`이 한 번 참이 됩니다. `status`는 `confirmed`, `uncertain`,
+`no_frame`, `error` 중 하나입니다. `score`와 `margin`은 YOLO에서만 제공됩니다.
