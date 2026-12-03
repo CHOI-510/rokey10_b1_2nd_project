@@ -37,7 +37,7 @@ DEFAULTS = {
               'tool_weight_kg': 1.53, 'tool_cog_mm': [13.52, 79.74, 0.12], 'tool_inertia': [0.0] * 6,
               'vel': 60, 'acc': 60, 'vel_fast': [100, 60], 'acc_fast': [200, 120],
               'vel_slow': [60, 60], 'acc_slow': [90, 90], 'reach_tol_mm': 3.0, 'reach_tol_deg': 2.0,
-              'singularity': 'var_vel'},
+              'singularity': 'var_vel', 'home_joints': None, 'home_match_mm': 5.0, 'home_match_deg': 3.0},
     'gripper': {'width_offset_mm': 10.3, 'empty_raw_mm': 11.2, 'empty_margin_mm': 3.0, 'move_timeout_s': 5.0},
     'board': {'approach_mm': 100.0, 'front_x_mm': None, 'retract_mm': 150.0, 'grasp_depth_mm': -4.0, 'finger_tip_ahead_mm': 22.0,
               'tip_board_clear_mm': 1.5, 'max_standoff_mm': 120.0, 'lift_force_abort_n': 35.0, 'lift_mm': 30.0},
@@ -670,17 +670,18 @@ class DsrMotion(Motion):
                 self._warn(f'{name}: 이 관절해로는 우회 경로도 없음 -> 다음 관절해 ({e.message})')
         raise MotionError(stage, f'{name}: MoveIt 이 충돌 없는 경로를 찾지 못해 움직이지 않음 ({last.message})', last.code)
 
-    def _move_free(self, stage, name, pose):
+    def _move_free(self, stage, name, pose, joints=None):
         """방향이 크게 바뀌는 이동. MoveIt 으로 충돌 없는 경로를 **계획**하고 DSR 로 실행한다.
         관절해는 덜 도는 것부터 ik_candidates 개, 전부 PTP 먼저 -> OMPL 은 ompl_execute 일 때만 (_plan_free).
         MoveIt 이 없으면 moveit.required 면 움직이지 않고 실패,
-        아니면 예전처럼 가장 가까운 관절해로 movej (충돌 검사 없음)."""
+        아니면 예전처럼 가장 가까운 관절해로 movej (충돌 검사 없음).
+        joints: 관절 목표를 정해서 줄 때 (대기 자세 home_joints). 역기구학을 쓰지 않고, 도착도 관절값으로 확인한다."""
         self._need()
         pose = self.check_pose(name, pose)
         r, m = self.p['robot'], self.p['moveit']
         with self._dr_lock:
             try:
-                cands = self._joint_targets(pose)
+                cands = [[float(v) for v in joints]] if joints is not None else self._joint_targets(pose)
             except MotionError as e:
                 raise MotionError(stage, e.message, e.code) from None
             planner = self._planner(refresh=True) if m['enabled'] else None
@@ -702,7 +703,11 @@ class DsrMotion(Motion):
         self.check_abort()
         end = time.monotonic() + float(m['settle_s'])
         while True:                                # 계획 실행 뒤 잠깐 더 움직이므로 도착을 기다린다
-            ok, dist, ang = self._reached(pose)
+            if joints is not None:
+                gap = joint_gap(self._posj(), cands[0])
+                ok, dist, ang = gap <= REACHED_JOINT_DEG, 0.0, gap
+            else:
+                ok, dist, ang = self._reached(pose)
             if ok or time.monotonic() > end:
                 break
             time.sleep(0.1)
@@ -743,8 +748,26 @@ class DsrMotion(Motion):
         return hit, peak
 
     # ------------------------------------------------------------ Motion: 이동 · 그리퍼
+    def _home_joints_for(self, posx):
+        """목표가 poses.yaml home 과 같으면 robot.yaml robot.home_joints (없으면 None).
+        대기 자세 (0, -55, 116, 0, 85, 90) 는 TCP 가 몸통 앞(x 약 169)이라 어깨 특이점 근처 -> 좌표로 역기구학을 풀면
+        1축 134° 처럼 엉뚱한 해만 나온다 (가상 2026-12-03). 그래서 home 은 관절값으로 간다."""
+        r = self.p['robot']
+        home, joints = (self.cfg.poses or {}).get('home'), r.get('home_joints')
+        if not home or not joints or len(joints) != 6:
+            return None
+        dist = math.dist([float(v) for v in posx[:3]], [float(v) for v in home[:3]])
+        if dist > float(r['home_match_mm']) or angle_between(posx[3:6], home[3:6]) > float(r['home_match_deg']):
+            return None
+        return [float(v) for v in joints]
+
     def move_to(self, posx):
-        self._move_free('MOVE', 'move_to', [float(v) for v in posx])
+        posx = [float(v) for v in posx]
+        joints = self._home_joints_for(posx)
+        if joints is not None:
+            self._move_free('MOVE', 'home', posx, joints=joints)
+        else:
+            self._move_free('MOVE', 'move_to', posx)
 
     def _open(self, tool=None):
         t = tool or self.held or {}

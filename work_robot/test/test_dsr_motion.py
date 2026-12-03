@@ -303,6 +303,27 @@ def test_held_tool_is_attached_while_holding():
     assert p.held[-1] == 'detach'
 
 
+def test_home_goes_by_joint_values_not_ik():
+    """대기 자세는 어깨 특이점 근처라 역기구학 대신 robot.home_joints 로 간다 (poses.yaml home 과 같은 좌표면)."""
+    home_q = [0.0, -55.0, 116.0, 0.0, 85.0, 90.0]
+    home_x = [169.0, 6.0, 276.0, 0.0, 146.0, 90.0]
+    m = motion(pose=[541.0, -36.8, 353.5, 2.3, 91.0, 90.2])
+    m.cfg.poses['home'] = home_x
+    m.p['robot']['home_joints'] = home_q
+    ik_calls = []
+    orig_ikin, orig_fkin = m.dr.ikin, m.dr.fkin
+    m.dr.ikin = lambda *a: ik_calls.append(1) or orig_ikin(*a)
+    m.dr.fkin = lambda q, ref: [169.4, 6.3, 276.1, 0.1, 146.1, 90.1] if list(q) == home_q else orig_fkin(q, ref)
+    m.move_to([169.4, 6.3, 276.1, 0.11, 146.15, 90.12])                # 펜던트 값 (반올림 차이는 허용치 안)
+    assert ik_calls == [] and m.dr.q == home_q and m.dr.log[-1][0] == 'movej'
+    m.move_to([450.0, 0.0, 450.0, 0.0, 90.0, 90.0])                   # home 이 아니면 예전처럼 역기구학
+    assert ik_calls != []
+    m.p['robot']['home_joints'] = None                                 # 설정이 없으면 home 도 역기구학
+    ik_calls.clear()
+    m.move_to(home_x)
+    assert ik_calls != []
+
+
 def test_state_and_safety_from_cache():
     m = motion()
     m._cache.update(robot_state=1, motion=0, grip=True, raw=34.3, t=1.0)
