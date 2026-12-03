@@ -164,13 +164,36 @@ def test_wait_returns_when_frame_arrives(hub):
 def vision():
     n = VisionNode.__new__(VisionNode)                                 # ROS 통신 없이 로직만
     n.cfg = Config()
+
+    # Synthetic calibration for Hang V4 tests only.
+    n.cfg.load('cameras')['hang'] = dict(
+        validated=True,
+        rectified_rgb=True,
+        image_size_wh=[640, 480],
+        ring_plane_tcp=dict(
+            point_mm=[0.0, 0.0, 100.0],
+            normal=[0.0, 0.0, 1.0],
+        ),
+        pin=dict(protrusion_mm=100.0),
+        board=dict(normal_base=[0.0, 0.0, -1.0]),
+    )
+    n.cfg.control['tidy']['pin_match_mm'] = 60.0
     n.cfg.tray_areas = lambda: []                                      # 트레이 칸 영역 (poses.yaml 놓는 자세에서 계산)
     for v in n.cfg.cameras.values():
         v['hook_rois'] = {'H01': ROI}
     # n.dets = [det('hammer', 110, 130, 110, 190)]  # 기존 대칭 직사각형
     n.dets = [_hammer()]
     n.tool_det = NS(ready=True, run=lambda bgr: [Detection(d.class_id, d.confidence, d.mask.copy()) for d in n.dets])
-    n.hang_dets = [det('ring', 300, 330, 300, 330), det('pin', 200, 215, 315, 325), det('pin', 200, 215, 40, 50)]
+    yy, xx = np.indices((480, 640))
+    ring = Detection(
+        'ring', 0.9,
+        (xx - 315)**2 + (yy - 315)**2 <= 12**2
+    )
+    n.hang_dets = [
+        ring,
+        det('pin', 200, 215, 315, 326),
+        det('pin', 200, 215, 40, 51),
+    ]
     n.hang_det = NS(ready=True, run=lambda bgr: [Detection(d.class_id, d.confidence, d.mask.copy())
                                                  for d in n.hang_dets])
     flat = HomographyGeometry(np.eye(3), 10.0)
@@ -184,6 +207,22 @@ def vision():
         f.color, f.header = np.zeros((480, 640, 3), np.uint8), image(7).header
         return f
     n._frame, n.event, n.now_msg = frame, (lambda *a, **k: None), (lambda: image(1).header.stamp)
+    # Side Board V2 synthetic camera
+    n.settle_s = 0.0
+    n.frame_timeout_s = 1.5
+    n.get_clock = lambda: NS(
+        now=lambda: NS(nanoseconds=0)
+    )
+
+    def wait(view, after, timeout, depth=False):
+        f = frame(view, depth)
+        stamp = max(1, int(after))
+        f.header.stamp.sec = stamp // 10**9
+        f.header.stamp.nanosec = stamp % 10**9
+        return f
+
+    n.hub = NS(wait=wait)
+
     return n
 
 
@@ -222,11 +261,39 @@ def hang(n, view='robot_view', hook='H01'):
 
 
 def test_locate_hang_returns_ring_and_center_pin_from_one_frame(vision):
+    # Synthetic camera looks toward BASE -Z.
+    vision.cfg.load('board')['hooks']['H01'] = [
+        400.0, -26.6666667, 100.0
+    ]
+
     r = hang(vision)
-    assert r.success and vision.depth_asked == [True]
-    assert all(np.isfinite([*r.ring_mm, *r.pin_mm])) and r.confidence == pytest.approx(0.9)
-    # 화면 가운데에 가까운 pin(u=320 근처, base x≈400)을 고른다. 가장자리 pin 은 base x≈630
-    assert r.pin_mm[0] == pytest.approx(400.4, abs=1) and r.ring_mm[1] - r.pin_mm[1] == pytest.approx(89.6, abs=1)
+
+    assert r.success, r.reason
+    assert vision.depth_asked == [True]
+    assert np.all(np.isfinite([*r.ring_mm, *r.pin_mm]))
+    assert r.confidence == pytest.approx(0.9)
+
+    np.testing.assert_allclose(
+        r.ring_mm,
+        [400.8333333, 12.5, 400.0],
+        atol=0.01,
+    )
+    np.testing.assert_allclose(
+        r.pin_mm,
+        [400.0, -26.6666667, 100.0],
+        atol=0.01,
+    )
+
+
+@pytest.mark.parametrize('key', ['validated', 'rectified_rgb'])
+def test_locate_hang_rejects_incomplete_calibration(vision, key):
+    vision.cfg.load('cameras')['hang'][key] = False
+
+    r = hang(vision)
+
+    assert not r.success
+    assert r.error_code == ErrorCode.NO_CALIBRATION
+    assert vision.depth_asked == []
 
 
 @pytest.mark.parametrize('change, code', [

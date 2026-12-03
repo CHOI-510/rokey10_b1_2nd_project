@@ -9,6 +9,13 @@ cameras:
     homography: calib/top_view_homography.yaml   # 픽셀 -> 작업대 XY(mm), 3x3
     table_z_mm: 27.2
   side_view:
+    board_detection:
+      frame_count: 3
+      mask_iou_threshold: 0.7
+      in_hook: 0.3
+      blocked: 0.1
+      min_confidence: 0.5
+      budget_s: 7.0
     color: /camera/side_view/image_raw
     compressed: /camera/side_view/image_raw/compressed
     depth: null

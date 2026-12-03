@@ -162,3 +162,34 @@ PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/
 | 공구는 잡히는데 방향이 반대 | 고리 마스크가 공구와 안 겹친다(노드는 마스크를 조금 넓혀서 찾는다), 또는 `handle_end` 규칙이 그 공구에 안 맞는다 |
 | 그리퍼가 공구로 잡힘 | `cameras.yaml robot_view.ignore_roi` 를 그리퍼 최대 개방 기준으로 넓힌다 |
 | fake 모드에서 내 코드가 안 돈다 | `vision:=true` 를 안 줬다. 안 주면 fake 비전이 대신한다 |
+
+
+## Hang V4 회귀 테스트 및 성공 로그
+
+- `test_vision.py`는 가상 Hang 보정값을 Config 캐시에
+  주입한다. 실제 cameras.yaml을 수정하지 않는다.
+- Ring/Pin 검출 성공, 유한 좌표, 미검출 오류,
+  validated 및 rectified_rgb 미확인 상태를 시험한다.
+- 실물 검증 전 cameras.yaml의 두 플래그는 false 유지.
+
+### 성공 로그
+
+- InspectBoard: 후크별 상태, 종류, 신뢰도, 고정 좌표.
+- LocateTools: 반환된 공구 개수, 종류, 신뢰도,
+  파지점, yaw, 트레이 점유.
+- LocateHang: 검출 개수, ring_mm, pin_mm, 신뢰도.
+- CaptureImage: 해상도, JPEG 크기.
+
+모든 로그는 INFO / VISION / job_id 및 처리 시간을 포함한다.
+추가 로그를 위해 YOLO 추론을 다시 수행하지 않는다.
+
+### 패키지 테스트
+
+```bash
+colcon test --packages-select work_vision \
+  --event-handlers console_direct+
+colcon test-result --verbose
+```
+
+실제 장비에서 보정 및 반복 좌표 검증을 마친 후에만
+cameras.yaml의 검증 플래그를 true로 변경한다.
