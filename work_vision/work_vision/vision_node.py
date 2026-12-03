@@ -33,8 +33,8 @@ from .depth_quality import grasp_projector
 from .detection_refinement import refine
 from .coarse_detection import coarse_point
 from .rgbd_grasp import inspect_rgbd, is_table_capture
-from .rgbd_overlap import DepthSettings
-from .pick_priority import guard_candidates
+from .area_overlap import AreaSettings, require_references
+from .pick_priority import guard_area_candidates
 from .pca_grasp import analyze            # <- 팀원 코드로 교체할 곳
 from .hang_settings import hang_ready
 
@@ -239,7 +239,7 @@ class VisionNode(WorkNode):
         return self._ok(res)
 
     def _find_table_overlap(self, geo, frame, dets, want, res, log):
-        """V3 only for downward wrist RGB-D. None = legacy path (e.g. hook view)."""
+        """V5.2 area-first for downward wrist RGB-D. None = legacy path (e.g. hook view)."""
         opts = self.cfg.load('cameras').get('table_overlap') or {}
         mode = opts.get('mode', 'off')
         if mode == 'off':
@@ -250,36 +250,50 @@ class VisionNode(WorkNode):
             if not is_table_capture(frame, geo):
                 return None
             table_z = float(self.cfg.cameras['top_view']['table_z_mm'])
-            settings = DepthSettings(**(opts.get('settings') or {}))
+            settings = AreaSettings(**(opts.get('settings') or {}))
             configs = {key: self.cfg.vision_tool(key) for key in self.cfg.tools}
+            if mode == 'guard':
+                require_references(settings, configs)
             candidates, relations = inspect_rgbd(
                 dets, frame, geo, configs, table_z, cfg=settings,
                 log=log if mode == 'guard' else lambda _: None)
         except (ValueError, TypeError, AttributeError, KeyError, cv2.error) as e:
-            log(f'  TABLE overlap V3 failed: {e}', 'WARN')
+            log(f'  TABLE overlap V5.2 failed: {e}', 'WARN')
             if mode == 'observe':
                 return None  # diagnostic only, never use observe for real motion
             return [f'table_overlap_guard: {e}'], False
-        log(f'  TABLE overlap V3 | mode={mode} | {len(candidates)} candidates')
+        log(f'  TABLE overlap V5.2 | mode={mode} | {len(candidates)} candidates')
         ids = {id(c.detection): c.instance_id for c in candidates}
         for c in candidates:
-            log(f'    #{c.rank} {c.instance_id} {c.state} | blocked_by={",".join(c.blocked_by) or "-"} | '
-                f'grasp_valid={c.grasp_valid} | {c.reason}')
+            a = c.area_stats
+            loss = a['loss_fraction']
+            loss_text = '--' if loss is None else f'{loss:.1%}'
+            log(f'    #{c.rank} {c.instance_id} {c.state} | area={a["area_px"]}px ref={a["reference_px"]} '
+                f'loss={loss_text} ({a["reason"]}) | blocked_by={",".join(c.blocked_by) or "-"} | '
+                f'grasp_valid={c.grasp_valid} bbox_clear={c.bbox_clear} | '
+                f'return={c.return_allowed} {c.return_reason or c.bbox_reason}')
         for e in relations.evidence:
             log(f'    pair {ids[e["i"]]} / {ids[e["j"]]} | {e["reason"]} | '
-                f'cover={e["bridge_i_below_j"]}/{e["bridge_j_below_i"]} | '
-                f'delta_z={e["delta_j_i_mm"]}mm | {e["depth_evidence"]} | {e["overlap_source"]}')
+                f'loss={e["loss_i"]}/{e["loss_j"]} | '
+                f'shared={e["shared_fraction"]:.1%} | touching={e["touching"]}')
         if mode == 'observe':
             return None  # old outputs unchanged; stopped-robot bench diagnostics only
-        # Current robot still uses fixed table-plane grasp Z. UPPER is NOT safe to pass.
-        # Analyze all detections first, then restrict by the caller's class_filter.
-        accepted, rejected = guard_candidates(candidates, want)
+        # Analyze all detections first, then restrict by class_filter. Keep the
+        # final vision order; confidence retains its original meaning.
+        accepted, rejected = guard_area_candidates(candidates, want)
         for c in accepted:
             res.targets.append(GraspTarget(
                 class_id=c.detection.class_id, point_mm=[float(v) for v in c.surface_xyz_mm],
                 yaw_deg=float(c.yaw_deg), heading_known=bool(c.heading_known),
                 confidence=float(c.detection.confidence)))
         res.tray_occupied = []
+        # A successful unfiltered scan with no permitted target is not a
+        # sensor/calibration error: TIDY can inspect another coarse aim.
+        # Filtered STOW/FETCH still fail closed if the requested class is rejected.
+        if not want and not res.targets:
+            if rejected:
+                log('  TABLE no eligible target: ' + '; '.join(rejected), 'WARN')
+            return [], False
         return [f'table_overlap_guard: {reason}' for reason in rejected], False
 
     def _find_targets(self, view, geo, frame, want, res, *, job_id=""):

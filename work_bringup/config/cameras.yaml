@@ -34,24 +34,28 @@ cameras:
     depth_scale_m: 0.001                          # cobot_camera 실행 로그의 m/unit 값
     hand_eye: calib/robot_view_hand_eye.yaml      # T_tcp_cam 4x4 (mm). reached_posx 와 같은 TCP 기준
     ignore_roi: null  # 그리퍼 제외 영역 해제: 망치 머리 잘림 방지 시험
-# [비전 V3] 작업대 손목 RGB-D 전용. 타공판 및 top_view 경로는 기존 방식 유지.
-# guard: CLEAR + 유효한 파지점만 반환 (현재 로봇은 적층 높이에 맞춰 Z를 보정하지 않음).
-# observe: 기존 응답 유지 + V3 로그 (로봇 이동 없는 진단 전용). off: 기존 방식.
+# [비전 V5.2] 작업대 손목 RGB-D: 고정 촬영 거리의 정상 SEG 면적 대비 감소율.
+# guard: CLEAR, UPPER 및 정상 면적의 단순 접촉 UNKNOWN 중 정밀 파지 검사를 통과한 후보를 반환.
+# observe/off: 기존 반환 경로를 사용하므로 정지 상태 진단용으로만 사용.
 table_overlap:
   mode: guard
   settings:
+    image_size_wh: [640, 480]
+    capture_height_mm: 352.0
+    height_tolerance_mm: 5.0   # 촬영 조건 확인용; 필요 시 실측으로 조정
+    min_down_cos: 0.9962        # 약 5도 이내, 수직 촬영 조건
+    reference_k: null         # 기준 수집 도구가 생성 ([fx, fy, cx, cy])
+    reference_areas: {}        # 실측 전 임의 기준값 금지. calibrate_area_reference.py로 생성
+    min_loss_fraction: 0.10    # 실험용 초기값; 정상 하한 미만 조건도 필요
     near_px: 4
-    local_px: 20
-    erode_px: 1
-    connected_fraction: 0.90
-    min_bridge_cover: 0.65
-    strong_cover: 0.85
-    min_samples: 10
-    min_valid_ratio: 0.30
-    min_delta_mm: 5.0
-    max_spread_mm: 25.0       # 겹침 판단용. 실제 파지점 Depth 검사 8 mm는 변경하지 않음.
-    min_height_mm: -3.0
-    adjacent_max_overlap_fraction: 0.01
+    contact_px: 1
+    max_shared_fraction: 0.05
+    min_mask_px: 50
+    min_confidence: 0.5
+    bbox_margin_px: 20          # 보수적 초기 2D 여유, 실제 핑거 충돌 보증 아님
+    erode_px: 1                 # 정밀 파지 Depth용
+    min_height_mm: -3.0         # 정밀 파지 Depth용
+    max_surface_height_mm: 80.0 # robot.yaml table.max_top_mm와 동일
 settle_s: 0.2                 # 요청 뒤 이만큼 지나서 찍힌 프레임부터 사용 (카메라 지연 여유)
 frame_timeout_s: 1.5          # 새 프레임을 기다리는 시간 (control.yaml timeouts_s.service 보다 충분히 짧게)
 udp:                          # camera_mode:=udp (송신 쪽 cobot_camera 는 udp.layout: rgb)

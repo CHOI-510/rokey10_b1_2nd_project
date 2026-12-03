@@ -1,0 +1,269 @@
+"""Fixed-view worktable occlusion inference from visible SEG pixel area.
+
+No connected-component/bridge or inter-tool Depth comparison is used. A smaller
+mask is evidence of missing visible area, not proof of physical support. The
+inferred upper/lower labels are diagnostics, never motion authorization.
+"""
+from dataclasses import dataclass, field
+from typing import Mapping
+import math
+import cv2
+import numpy as np
+from .overlap_analysis import State  # common labels; ADJACENT is legacy only
+
+
+@dataclass(frozen=True)
+class AreaSettings:
+    reference_areas: Mapping = field(default_factory=dict)
+    reference_k: list | None = None  # [fx, fy, cx, cy], same color stream
+    image_size_wh: tuple = (640, 480)
+    capture_height_mm: float = 352.0  # camera origin BASE Z - table Z
+    height_tolerance_mm: float = 5.0
+    min_down_cos: float = .9962
+    intrinsics_relative_tolerance: float = .01
+    min_loss_fraction: float = .10  # trial only; also require below normal low
+    near_px: int = 4
+    contact_px: int = 1
+    max_shared_fraction: float = .05
+    min_mask_px: int = 50
+    min_confidence: float = .5
+    bbox_margin_px: int = 20  # diagnostic, not physical finger clearance
+    erode_px: int = 1
+    min_height_mm: float = -3.0  # grasp Depth filtering only
+    max_surface_height_mm: float = 80.0  # match current robot.yaml table.max_top_mm
+
+    def __post_init__(self):
+        if (len(self.image_size_wh) != 2 or any(int(x) != x or x < 2 for x in self.image_size_wh)
+                or not math.isfinite(self.capture_height_mm) or self.capture_height_mm <= 0
+                or not math.isfinite(self.height_tolerance_mm) or self.height_tolerance_mm < 0
+                or not .85 <= self.min_down_cos <= 1
+                or not 0 < self.intrinsics_relative_tolerance <= .1
+                or not 0 < self.min_loss_fraction < 1
+                or not 1 <= self.contact_px <= self.near_px
+                or not 0 <= self.max_shared_fraction <= 1
+                or self.min_mask_px < 1 or not 0 <= self.min_confidence <= 1
+                or self.bbox_margin_px < 0 or self.erode_px < 0
+                or not math.isfinite(self.min_height_mm)
+                or not math.isfinite(self.max_surface_height_mm) or self.max_surface_height_mm <= 0):
+            raise ValueError('invalid area overlap settings')
+        for name in ('near_px','contact_px','min_mask_px','bbox_margin_px','erode_px'):
+            if not isinstance(getattr(self,name), int):
+                raise ValueError(f'{name} must be an integer')
+        if not isinstance(self.reference_areas, Mapping):
+            raise ValueError('reference_areas must be a mapping')
+        for cls, ref in self.reference_areas.items():
+            try:
+                low, med, high = (float(ref[k]) for k in ('low_px','median_px','high_px'))
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError(f'{cls}: invalid area reference') from e
+            if not all(map(math.isfinite,(low,med,high))) or not 0 < low <= med <= high <= np.prod(self.image_size_wh):
+                raise ValueError(f'{cls}: invalid reference bounds')
+        if self.reference_k is not None:
+            k = np.asarray(self.reference_k,dtype=float)
+            if k.shape != (4,) or not np.isfinite(k).all() or min(k[:2]) <= 0:
+                raise ValueError('invalid reference_k')
+
+
+@dataclass
+class AreaResult:
+    states: dict
+    blocked_by: dict
+    nearby: dict
+    uncertain: dict
+    evidence: list
+    area_stats: dict
+
+
+def validate_capture(T, K, table_z, shape, cfg):
+    """Reject mismatched distance/angle/resolution rather than compare bad areas."""
+    if tuple(shape[:2][::-1]) != tuple(cfg.image_size_wh):
+        raise ValueError('area calibration resolution mismatch')
+    T = np.asarray(T,dtype=float)
+    K = np.asarray(K,dtype=float).reshape(3,3)
+    if (T.shape != (4,4) or not np.isfinite(T).all() or not np.isfinite(K).all()
+            or min(K[0,0],K[1,1]) <= 0 or not math.isfinite(table_z)):
+        raise ValueError('invalid area capture geometry')
+    R=T[:3,:3]
+    if not np.allclose(R.T@R,np.eye(3),atol=1e-3) or not np.isclose(np.linalg.det(R),1,atol=1e-3) or not np.allclose(T[3],[0,0,0,1]):
+        raise ValueError('invalid area capture transform')
+    distance=float(T[2,3]-table_z)
+    if T[2,2] > -cfg.min_down_cos:
+        raise ValueError('area calibration requires near-perpendicular table view')
+    if abs(distance-cfg.capture_height_mm) > cfg.height_tolerance_mm:
+        raise ValueError(f'area calibration distance mismatch: {distance:.1f} mm vs {cfg.capture_height_mm:.1f} mm')
+    if cfg.reference_k is not None:
+        current=np.array([K[0,0],K[1,1],K[0,2],K[1,2]])
+        ref=np.asarray(cfg.reference_k,dtype=float)
+        if np.any(np.abs(current-ref)>cfg.intrinsics_relative_tolerance*np.maximum(np.abs(ref),1.)):
+            raise ValueError('area calibration color intrinsics mismatch')
+    return distance
+
+
+def require_references(cfg, classes):
+    """ROS guard requires a complete real baseline; bench viewer may collect it."""
+    missing = sorted(set(classes) - set(cfg.reference_areas))
+    if missing or cfg.reference_k is None:
+        raise ValueError(f"area reference not calibrated: missing={missing}, reference_k={cfg.reference_k is not None}")
+
+
+def _kernel(radius):
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*radius+1,)*2)
+
+
+def mask_box(mask):
+    """Inclusive pixel bounds, or None for an empty mask."""
+    x,y,w,h=cv2.boundingRect(np.asarray(mask,dtype=np.uint8))
+    return (x,y,x+w-1,y+h-1) if w and h else None
+
+
+def measure_area(det, cfg):
+    m=np.asarray(det.mask,dtype=bool)
+    if m.shape != tuple(cfg.image_size_wh[::-1]):
+        raise ValueError('area mask resolution mismatch')
+    area=int(np.count_nonzero(m)); box=mask_box(m)
+    rec=dict(area_px=area, reference_px=None, normal_low_px=None,
+             normal_high_px=None, loss_fraction=None, area_state='UNKNOWN', reason='')
+    if box is None or area<cfg.min_mask_px:
+        rec['reason']='small_mask'; return rec
+    if not np.isfinite(det.confidence) or not cfg.min_confidence<=float(det.confidence)<=1:
+        rec['reason']='invalid_or_low_confidence'; return rec
+    x0,y0,x1,y1=box; h,w=m.shape
+    if x0==0 or y0==0 or x1==w-1 or y1==h-1:
+        rec['reason']='clipped_mask'; return rec
+    ref=cfg.reference_areas.get(det.class_id)
+    if ref is None:
+        rec['reason']='missing_reference'; return rec
+    low,med,high=(float(ref[k]) for k in ('low_px','median_px','high_px'))
+    loss=1.-area/med
+    rec.update(reference_px=med,normal_low_px=low,normal_high_px=high,loss_fraction=loss)
+    if low<=area<=high:
+        rec.update(area_state='NORMAL',reason='within_reference_range')
+    elif area<low and loss>=cfg.min_loss_fraction:
+        rec.update(area_state='DEFICIT',reason='area_loss')
+    elif area>high:
+        rec['reason']='area_above_reference'
+    else:
+        rec['reason']='below_normal_but_loss_insufficient'
+    return rec
+
+
+def analyze_area(detections, cfg=AreaSettings()):
+    """Area-first, no bridge. Only infer direction for one unique normal neighbor.
+
+    Nearby is a pair-selection/diagnostic property, not a fifth state. A loss
+    without a visible unique cause, excessive shared pixels, invalid reference,
+    or two normal masks touching are unresolved. Never invent a hidden tool.
+    """
+    dets=list(detections); ids=[id(d) for d in dets]
+    if len(set(ids)) != len(ids): raise ValueError('duplicate detection identities')
+    stats={id(d):measure_area(d,cfg) for d in dets}
+    # Project contract: at most one physical tool of each class. Multiple masks
+    # of one class cannot safely establish a unique blocker or grasp target.
+    counts={d.class_id:sum(e.class_id==d.class_id for e in dets) for d in dets}
+    for d in dets:
+        if counts[d.class_id]>1:
+            stats[id(d)].update(area_state='UNKNOWN',reason='duplicate_tool_class')
+    masks={id(d):np.asarray(d.mask,dtype=bool) for d in dets}
+    boxes={i:mask_box(m) for i,m in masks.items()}
+    near={i:set() for i in ids}; uncertain={i:set() for i in ids}; blocked={i:set() for i in ids}
+    pairs=[]; conflicts=set()
+    dilated={i:cv2.dilate(m.astype(np.uint8),_kernel(cfg.near_px)).astype(bool) for i,m in masks.items()}
+    contact={i:cv2.dilate(m.astype(np.uint8),_kernel(cfg.contact_px)).astype(bool) for i,m in masks.items()}
+    for n,i in enumerate(ids):
+        a=boxes[i]
+        if a is None: continue
+        for j in ids[n+1:]:
+            b=boxes[j]
+            if b is None or max(a[0]-b[2],b[0]-a[2],a[1]-b[3],b[1]-a[3])>cfg.near_px: continue
+            if not (np.any(dilated[i]&masks[j]) or np.any(dilated[j]&masks[i])): continue
+            near[i].add(j); near[j].add(i)
+            shared=float(np.count_nonzero(masks[i]&masks[j])/max(1,min(stats[i]['area_px'],stats[j]['area_px'])))
+            touching=bool(np.any(contact[i]&masks[j]) or np.any(contact[j]&masks[i]))
+            pairs.append(dict(i=i,j=j,shared_fraction=shared,touching=touching,
+                              loss_i=stats[i]['loss_fraction'],loss_j=stats[j]['loss_fraction'],reason='near_only'))
+            if shared>cfg.max_shared_fraction:
+                conflicts.add(frozenset((i,j)))
+                uncertain[i].add(j); uncertain[j].add(i)
+    # Infer only a unique potential blocker whose own visible area is normal.
+    # This is an estimate (even touching is not proof of physical stacking).
+    for i in ids:
+        if stats[i]['area_state']!='DEFICIT': continue
+        neighbors=near[i]
+        if len(neighbors)==1:
+            j=next(iter(neighbors))
+            if (stats[j]['area_state']=='NORMAL' and frozenset((i,j)) not in conflicts
+                    and any(e['touching'] and {e['i'],e['j']}=={i,j} for e in pairs)):
+                blocked[i].add(j); continue
+        for j in neighbors:
+            uncertain[i].add(j); uncertain[j].add(i)
+    for e in pairs:
+        i,j=e['i'],e['j']; a,b=stats[i]['area_state'],stats[j]['area_state']
+        if frozenset((i,j)) in conflicts:
+            e['reason']='ambiguous_shared_mask'
+        elif j in blocked[i]: e['reason']='j_probably_above_i'
+        elif i in blocked[j]: e['reason']='i_probably_above_j'
+        elif a!='NORMAL' or b!='NORMAL' or e['touching']:
+            uncertain[i].add(j); uncertain[j].add(i); e['reason']='unresolved_area_or_contact'
+    upper={j for v in blocked.values() for j in v}
+    states={}
+    for i in ids:
+        if blocked[i]: states[i]=State.BLOCKED
+        elif stats[i]['area_state']!='NORMAL' or uncertain[i]: states[i]=State.UNKNOWN
+        elif i in upper: states[i]=State.UPPER
+        else: states[i]=State.CLEAR
+    # UNKNOWN is not split into states: only normal-area, contact-only cases
+    # are eligible for the explicitly enabled experimental return policy.
+    for i in ids:
+        incident=[e for e in pairs if i in (e['i'],e['j'])]
+        stats[i]['contact_only_unknown'] = bool(
+            states[i]==State.UNKNOWN and stats[i]['area_state']=='NORMAL'
+            and uncertain[i] and all(stats[j]['area_state']=='NORMAL' for j in near[i])
+            and all(e['shared_fraction']==0.0 for e in incident)
+            and all(e['touching'] for e in incident if (e['j'] if e['i']==i else e['i']) in uncertain[i]))
+    return AreaResult(states,blocked,near,uncertain,pairs,stats)
+
+
+def exclusive_inner_masks(detections, shape, erode_px):
+    """For precise grasp Depth only, not part of area measurement."""
+    masks={id(d):np.asarray(d.mask,dtype=bool) for d in detections}
+    occupancy=np.zeros(shape,np.uint16)
+    for m in masks.values(): occupancy+=m
+    return {i:cv2.erode(m.astype(np.uint8),_kernel(erode_px)).astype(bool)&(occupancy==1)
+            for i,m in masks.items()}
+
+
+def grasp_bbox_check(detection, uv, detections, cfg):
+    """2D point-vs-expanded-box diagnostic; does not certify finger clearance."""
+    u,v=np.asarray(uv,dtype=float)
+    h,w=cfg.image_size_wh[::-1]; r=cfg.bbox_margin_px
+    if not np.isfinite([u,v]).all() or not (r<=u<w-r and r<=v<h-r):
+        return False, [], 'grasp_near_image_border'
+    blockers=[]
+    for d in detections:
+        if d is detection: continue
+        box=mask_box(d.mask)
+        if box is None:
+            blockers.append(id(d)); continue
+        x0,y0,x1,y1=box
+        if x0-r<=u<=x1+r and y0-r<=v<=y1+r: blockers.append(id(d))
+    return not blockers,blockers,'inside_expanded_other_bbox' if blockers else 'outside_expanded_other_bboxes'
+
+
+def grasp_bbox_clearance(detection, uv, detections):
+    """Minimum Euclidean pixel distance to other raw boxes; None if none.
+
+    This is a diagnostic 2D measure, not a physical clearance certificate.
+    Empty other masks are treated as zero clearance (unresolved).
+    """
+    u, v = np.asarray(uv, dtype=float)
+    if not np.isfinite([u,v]).all():
+        raise ValueError('invalid grasp pixel')
+    distances = []
+    for d in detections:
+        if d is detection: continue
+        box = mask_box(d.mask)
+        if box is None:
+            return 0.0
+        x0,y0,x1,y1 = box
+        distances.append(math.hypot(max(x0-u,0.,u-x1), max(y0-v,0.,v-y1)))
+    return min(distances) if distances else None

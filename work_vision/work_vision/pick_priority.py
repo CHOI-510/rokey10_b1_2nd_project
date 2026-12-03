@@ -51,3 +51,75 @@ def guard_candidates(candidates, want=()):
         else:
             accepted.append(c)
     return accepted, failed
+
+
+# Active area-based table pipeline (legacy V3 rank/guard preserved for its tests).
+AREA_RANK={State.CLEAR:1,State.UPPER:2,State.UNKNOWN:3,State.BLOCKED:4}
+
+
+def sort_area_priority(detections,result):
+    return sorted(detections,key=lambda d:AREA_RANK[result.states[id(d)]])
+
+
+def area_return_reason(c):
+    """Empty string = passes fixed vision screen, NOT collision certification."""
+    if c.state == State.BLOCKED.value:
+        return 'probable lower tool'
+    a = c.area_stats
+    loss = a.get('loss_fraction')
+    if loss is None or not math.isfinite(loss) or a.get('area_state') != 'NORMAL':
+        return 'normal calibrated area required'
+    if c.state == State.UNKNOWN.value:
+        if not a.get('contact_only_unknown', False):
+            return 'unresolved area or possible lower tool'
+    elif c.state not in (State.CLEAR.value, State.UPPER.value):
+        return 'unsupported overlap state'
+    if not c.grasp_valid:
+        return c.reason or 'invalid grasp'
+    if not c.heading_known:
+        return 'unknown heading'
+    if not c.bbox_clear:
+        return c.bbox_reason or 'bbox screen failed'
+    if (c.surface_xyz_mm is None or len(c.surface_xyz_mm) != 3
+            or not all(math.isfinite(v) for v in c.surface_xyz_mm)
+            or c.yaw_deg is None or not math.isfinite(c.yaw_deg)
+            or not 0 <= c.yaw_deg < 360
+            or not math.isfinite(c.detection.confidence) or not 0 <= c.detection.confidence <= 1):
+        return 'invalid projected grasp'
+    return ''
+
+
+def guard_area_candidates(candidates, want=()):
+    """Preserve final ranked order; filter classes only AFTER full analysis."""
+    accepted, failed = [], []
+    want = set(want)
+    for c in candidates:
+        if want and c.detection.class_id not in want:
+            continue
+        reason = area_return_reason(c)
+        if reason:
+            failed.append(f'{c.instance_id}: {c.state}; {reason}')
+        else:
+            accepted.append(c)
+    return accepted, failed
+
+
+def rank_area_candidates(candidates):
+    """Final order after PCA/depth/bbox; separate from return policy."""
+    def key(c):
+        state_rank = AREA_RANK[State(c.state)]
+        if c.state != State.UNKNOWN.value:
+            return (state_rank,)
+        loss = c.area_stats.get('loss_fraction')
+        calibrated = loss is not None and math.isfinite(loss)
+        ready = calibrated and c.grasp_valid and c.heading_known and c.bbox_clear
+        distance = c.bbox_clearance_px
+        # None means no other visible box, only when the screen passed.
+        clearance = (float('inf') if c.bbox_clear else 0.) if distance is None else distance
+        return (state_rank, not ready, not calibrated,
+                abs(loss) if calibrated else float('inf'), -clearance,
+                -float(c.detection.confidence))
+    ordered = sorted(candidates, key=key)
+    for rank, c in enumerate(ordered, 1):
+        c.rank = rank
+    return ordered
