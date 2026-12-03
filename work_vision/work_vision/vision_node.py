@@ -44,9 +44,10 @@ class VisionNode(WorkNode):
         super().__init__('work_vision')
         self.declare_parameter('tool_model', '')       # 공구 seg 모델 (.pt)
         conf = self.cfg.load('cameras')['min_confidence']
-        self.tool_det = Detector(self.get_parameter('tool_model').value, conf, retina_masks=True)
+        device = self.declare_parameter('device', '0').value
+        self.tool_det = Detector(self.get_parameter('tool_model').value, conf, device=device, retina_masks=True)
         self.declare_parameter('hang_model', '')       # 걸기 seg 모델 (.pt): ring, pin 두 클래스
-        self.hang_det = Detector(self.get_parameter('hang_model').value, conf, retina_masks=True)   # <- 팀원 검출기로 바꿔도 됨
+        self.hang_det = Detector(self.get_parameter('hang_model').value, conf, device=device, retina_masks=True)
         cams = self.cfg.cameras
         ccfg = self.cfg.load('cameras')
         mode = self.declare_parameter('camera_mode', 'topic').value

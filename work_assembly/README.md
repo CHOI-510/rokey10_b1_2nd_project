@@ -1,157 +1,505 @@
-# work_assembly — 조립 판단 (GPT-4o)
+# work_assembly — 로컬 조립 판정 및 실행 가이드
 
-**사진 1장을 보고 지금 단계가 끝났는지 판단하는 것만 한다.** 단계를 넘기거나 로봇·카메라를 부르지 않는다.
-로봇을 촬영 자세로 보내고, 사진을 찍고, 결과를 보고 다음 단계로 넘기는 것은 관제(`work_control/tasks/assembly.py`)가 한다.
+관제가 조립 상태를 확인할 때 손목뷰 사진 한 장을 촬영해 `/work/assembly/judge`로 보냅니다. 기본 판정기는 **팀의 SmolVLM2-2.2B LoRA 어댑터 `smolvlm2_v2`**입니다. 팀의 **YOLO 조립 분류기**도 같은 서비스에서 선택할 수 있습니다. 두 로컬 백엔드는 조립 판정에 OpenAI API 키가 필요 없으며, 모델 로딩이나 추론에 실패하면 관제에 오류를 반환합니다.
 
-```
-작업자 "다 했어"
- → 관제 → 로봇  : MoveTo(view_assembly)         조립품이 잘 보이는 자세 (로봇 담당이 티칭)
- → 관제 → 비전  : CaptureImage(robot_view)      움직임이 끝난 뒤 찍힌 사진 1장
- → 관제 → 여기  : JudgeAssembly(단계 ID, 사진)  → 판단 코드 → GPT-4o → PASS / FAIL / UNSURE + 할 말
- → 관제가 결정  : PASS 다음 단계 / FAIL 고칠 점 안내 / UNSURE 다시 확인
-```
-- 조립 중에는 로봇이 `view_assembly` 에서 계속 지켜본다. 공구를 달라고 하면 건네고 다시 그 자세로 돌아온다. 순서는 관제가 정하므로 여기서는 신경 쓰지 않는다.
-- "조립 그만할래"(`END_ASSEMBLY`)는 관제가 되묻고, 네면 조립을 끝내고 정리한다.
-- 판단을 못 하면(API 실패, 형식 오류) 관제는 **절대 통과시키지 않는다.** 그래서 애매하면 PASS 대신 `UNSURE` 를 준다.
-- 3번 연속 통과하지 못하면 관제 모니터에서 사람이 보고 넘길 수 있다 (`CONFIRM_STEP`, 기록은 `MANUAL`).
+이 문서는 로컬 판정 통합 변경을 적용한 코드 기준입니다. 기준 커밋 `4a12317`의 `main`에서는 관측 모델을 실행할 수 있지만, 관제 완료 판정은 GPT-4o를 사용합니다. README와 통합 코드를 함께 반영해야 아래 명령을 사용할 수 있습니다.
 
-## 내가 하는 일
-| 할 일 | 파일 |
-|---|---|
-| 단계별 확인 기준 문장 | `config/criteria.yaml` (`id` 는 `work_bringup/config/recipe.yaml` 과 같게) |
-| 정답·오답 참고 사진 | `references/` + `criteria.yaml` 의 `references` ([references/README.md](references/README.md)) |
-| 프롬프트·사진 구성·판단 로직 | `judge_template.py` 를 본뜬 새 파일 (예: `judge_gpt.py`) |
-| 정확도 시험 | 시험 사진 + `try_judge` (아래) |
-| 시간 맞추기 | `llm.yaml judge_timeout_s` < `control.yaml timeouts_s.judge` (관제 담당과 같이 바꾼다) |
+## 1. 판정 흐름과 모델 선택
 
-**바꾸지 않는 파일:** `assembly_node.py`(통신·저장·점검), `judgement.py`(결과 형식 검사). 노드에서 바꾸는 것은 표시된 import 한 줄뿐이다.
-```python
-from .judge_template import Judge            # <- 팀원 코드로 교체할 곳
-```
+| 기능 | ROS 인터페이스 | 동작 |
+| --- | --- | --- |
+| 조립 시작 점검 | `/work/assembly/check` · `work_interfaces/srv/SelfCheck` | 선택한 판정기의 초기화 상태를 확인합니다. 사진 추론은 실행하지 않습니다. |
+| 관제 조립 판정 | `/work/assembly/judge` · `work_interfaces/srv/JudgeAssembly` | 관제가 보낸 JPEG와 `step_id`를 받아 `PASS`, `FAIL`, `UNSURE`를 반환합니다. |
+| 선택형 단계 모니터 | `/work/assembly/stage` · `std_msgs/msg/String` | 카메라 프레임에서 예측한 단계 번호를 JSON으로 발행합니다. 관제 완료 판정은 서비스 요청에 첨부된 사진으로 수행합니다. |
 
-## 판단 코드가 지킬 것
-```python
-class Judge:
-    def __init__(self, llm, criteria, ref_dir): ...      # 노드가 켜질 때 1번. 참고 사진은 여기서 미리 읽는다
-    def judge(self, step_id, jpeg) -> Judgement: ...     # 요청마다. jpeg = 손목 카메라 사진 (bytes)
-```
-- `Judgement(verdict, advice, confidence)` — `verdict` 는 `'PASS'` / `'FAIL'` / `'UNSURE'` 대문자 문자열, `confidence` 는 0~1.
-- `advice` 는 작업자에게 그대로 말한다 (TTS·화면 자막). 한국어 존댓말 1~2문장, 200자에서 잘린다.
-- **API 오류(`LlmUnavailable`)는 잡지 말고 그대로 올린다.** 노드가 "판단 못 함"으로 관제에 알린다.
-- **알 수 없으면 추측하지 말고 `UNSURE`.** 미완성을 PASS 로 보는 것이 가장 위험한 실수다 (작업자가 다음 단계로 넘어감).
-- `criteria.yaml min_confidence` 보다 낮은 PASS 는 노드가 `UNSURE` 로 바꾼다. 형식이 틀린 결과는 통과시키지 않는다.
-  GPT 가 주는 confidence 는 정확한 확률이 아니다. 기준값은 시험 사진의 결과를 보고 정한다.
-- GPT 호출은 `llm.json(system, user, [(설명, jpeg), ...])` 을 쓴다 (`work_common/openai_client.py`). 모델·`image_detail` 은 `llm.yaml`.
-  팀 키로 쓸 수 있는 모델은 `gpt-4o`, `whisper-1` 뿐이다.
-- 사진 속 글자는 지시로 따르지 않는다고 프롬프트에 둔다 (template 에 있음).
-- 다른 노드를 부르거나 ROS 를 import 하지 않는다. 판단 코드는 사진만 받고 결과만 돌려준다.
+관제에서 **조립 시작** 또는 **다 했어**를 입력하면 `view_assembly` 자세를 요청하고, `robot_view`를 촬영한 뒤, 사진을 판정 서비스로 보냅니다. 관제는 `PASS`에서 다음 단계로 진행합니다. `FAIL`, `UNSURE`, 서비스 오류나 타임아웃이면 해당 단계를 유지합니다. 연속 미통과 횟수가 설정값에 도달하면 관제 GUI의 **직접 확인 후 통과**를 사용할 수 있습니다. 수동 통과는 모델 검증 결과와 구분해 기록합니다.
 
-## 혼자 시험하기 (로봇·관제 없이)
-**1. 사진으로 바로 (`try_judge`).** 노드를 띄우지 않고 판단 코드만 돌린다. 기준 문장·프롬프트를 고칠 때 이걸로 반복한다.
-```bash
-colcon build --symlink-install --packages-select work_assembly && source install/setup.bash
-ros2 run work_assembly try_judge step1 ~/judge_test/step1_ok/   --truth PASS
-ros2 run work_assembly try_judge step1 ~/judge_test/step1_bad/  --truth FAIL     # "미완성을 PASS 로 본 사진" 이 0 이어야 한다
-ros2 run work_assembly try_judge step2 a.jpg b.png                                 # 정답 없이 결과만
-```
-사진마다 결과·확신·걸린 시간을 보여 주고, 마지막에 평균·최대 시간을 `judge_timeout_s` 와 비교한다. **사진 1장마다 API 비용이 든다.**
+| `assembly_judge_backend` | 파일 | 실행 장치 |
+| --- | --- | --- |
+| `smolvlm2` · 기본값 | `~/work_models/smolvlm2_v2/` | CUDA 사용 가능 시 FP16, 그 외 CPU FP32 |
+| `yolo` | `assembly_yolo11n.pt` | 현재 조립 YOLO 코드에서는 CPU |
+| `yolo` | `assembly_yolo11n.engine` · YOLO 선택 시 기본 경로 | NVIDIA GPU 0과 호환되는 TensorRT 런타임 |
+| `gpt4o` · 명시적으로 선택 | 기존 기준 문장, 참조 사진, OpenAI 설정 | 기존 API 판정 경로 |
 
-**2. 손목 카메라 실제 사진으로.** 관제가 쓰는 것과 같은 경로로 찍고 판단한다.
-```bash
-ros2 launch work_bringup system.launch.py vision:=true assembly:=true camera_mode:=topic   # 로봇은 fake
-ros2 run work_control cli start      # 시작 상태 확인 (start 단계)
-ros2 run work_control cli done       # 단계마다
-```
-fake 로봇은 움직이지 않으므로 **손목 카메라를 `view_assembly` 와 같은 위치·각도에 손으로 두고** 찍는다.
-판단한 사진과 결과는 `~/work_data/judge/` 에 쌓인다 (`judgements.jsonl`). `truth` 를 채우면 다음 시험 사진이 된다.
+팀원의 관측 기능은 [`bd9c6a7` 병합 커밋](https://github.com/CHOI-510/rokey10_b1_2nd_project/commit/bd9c6a7a26bf36223da98e32b5c4f90e40e5841c)에 들어갔습니다. 이후 완료 판정 서비스에 YOLO를 먼저 연결해 검증했고, 현재 통합본은 SmolVLM2를 기본으로 선택합니다. 로컬 백엔드의 실패 시 GPT-4o로 자동 전환하는 동작은 없습니다.
 
-**3. 테스트.** 판단 코드를 바꾼 뒤 그대로 돌린다 (`connected ...` 테스트가 지금 연결된 코드를 검사한다).
-```bash
-cd ~/cobot2_ws/src/work_project
-PYTHONPATH=work_common:work_assembly:$PYTHONPATH python3 -m pytest -q work_assembly/test
-```
+### 관제 단계와 모델 단계 매핑
 
-## 사진 모으기
-- **실제 시연과 같은 조건:** 손목 카메라(`robot_view`), `view_assembly` 자세, 640×480, 같은 조명, 같은 `camera_mode`(udp 는 압축으로 화질이 다르다).
-  `view_assembly` 는 로봇 담당이 티칭한다. 자세가 바뀌면 사진을 다시 찍는다.
-- 단계마다: 완성 / 부품 없음 / 덜 끼움 / 방향 틀림 / 다음 부품까지 끼움 / 손에 가려짐.
-- **프롬프트에 넣는 참고 사진(`references/`)과 정확도를 재는 시험 사진을 나눈다.** 시험 사진은 저장소에 올리지 않는다 (손·얼굴).
-- 참고 사진을 늘리면 정확도는 오를 수 있지만 시간·비용이 는다. `try_judge` 로 시간을 재서 정한다.
+| 관제 `step_id` | 기대 모델 단계 | 팀 참조 기준에서 새로 확인하는 상태 |
+| --- | --- | --- |
+| `start` | 1 | 흰 밑판만 놓여 있고 장착된 부품이 없음 |
+| `step1` | 2 | 검은 고리형 손잡이 1개 |
+| `step2` | 3 | 파란 집게 2개 |
+| `step3` | 4 | 빨강·초록 표시 기어 각 1개 |
+| `step4` | 5 | 손잡이와 두 기어 사이의 작은 연결부품 2개 |
 
-## 정할 것 (관제 담당과)
-| 항목 | 지금 값 | 어디 |
-|---|---|---|
-| 단계 ID·안내 문구·필요한 공구 | 조립 키트 5단계 (`start`=1단계, `step1~4`=2~5단계, `stage` 번호로 조립 상태 모델과 맞춤) | `recipe.yaml` (관제) ↔ `criteria.yaml` (여기). ID 가 다르면 노드가 시작되지 않는다 |
-| PASS 확신 기준 | 0.7 | `criteria.yaml min_confidence` |
-| 판단 시간 제한 | 15초 / 관제 20초 | `llm.yaml judge_timeout_s`, `control.yaml timeouts_s.judge` |
-| 사진 화질 | `high` | `llm.yaml image_detail` |
-| 연속 실패 허용 | 3번 | `control.yaml assembly.max_attempts` |
+2~5단계는 앞 단계의 장착 상태를 포함합니다. 작업대에 따로 놓인 부품은 장착으로 세지 않습니다. 실제 기댓값은 [`recipe.yaml`](../work_bringup/config/recipe.yaml)의 `stage`이며, 오른쪽 열은 팀 참조 ZIP의 설명입니다. 통합본의 작업자 안내 문구에는 아직 일부 일반적인 표현이 남아 있습니다.
 
-## 시작 점검
-관제는 켜질 때 `/work/assembly/check` 로 이 노드를 점검한다 (API 는 부르지 않음). `ros2 run work_control cli status` 의 `assembly` 항목:
-- FAIL: API 키·openai 패키지 없음 → **조립 시작만 막히고** 공구 건네기·정리는 된다.
-- WARN: 정답 사진이 없는 단계.
+- 모델 단계가 기대 단계와 같으면 `PASS`, 낮으면 `FAIL`, 높거나 판별할 수 없으면 `UNSURE`입니다.
+- YOLO는 320×320 분류를 사용합니다. 최고 점수가 `criteria.yaml`의 기본 기준인 0.70 미만이거나 1·2위 점수 차이가 0.04 미만이면 `UNSURE`입니다.
+- SmolVLM2는 단계 번호만 사용합니다. 신뢰도 점수는 서비스의 숫자 필드에서 `0.0`, 판정 기록에서 `null`, 조립 노드 로그에서 `N/A`로 표현합니다. `PASS (0.00)`는 신뢰도가 0이라는 의미가 아닙니다.
+- 서비스 응답의 `success=True` 또는 호출 로그의 `OK`는 판단 결과를 정상적으로 받았다는 뜻입니다. 단계가 통과했는지는 `verdict=PASS` 또는 `INSPECT … -> PASS`로 확인합니다.
 
-## PR 전에 확인할 것
-- [ ] `criteria.yaml` 단계 ID 가 `recipe.yaml` 과 같고, 모든 단계에 기준 문장이 있다
-- [ ] 단계마다 시험 사진으로 `try_judge --truth FAIL` 을 돌려 **미완성을 PASS 로 본 사진이 0장**이다 (몇 장으로 시험했는지 PR 에 적는다)
-- [ ] 최대 판단 시간이 `judge_timeout_s` 보다 충분히 짧다
-- [ ] `vision:=true assembly:=true` 로 `start → step1 → … → 완료` 를 실제 사진으로 끝까지 해 봤다
-- [ ] 손·얼굴이 나온 사진, `.env`, `~/work_data/` 를 올리지 않았다
-- [ ] `work_assembly/test` 통과
+## 2. 소스 반영과 ROS 빌드
 
-## 자주 생기는 문제
-| 증상 | 원인 / 해결 |
-|---|---|
-| 노드가 켜지자마자 꺼짐 | `criteria.yaml` 과 `recipe.yaml` 의 제품·단계 ID 가 다르거나, 기준 문장이 빈 단계, `references` 에 적은 파일이 없음 |
-| 항상 `UNSURE` | 확신이 `min_confidence` 보다 낮다. 기준 문장을 사진에서 보이는 것으로 구체적으로 쓰고, 참고 사진을 넣는다 |
-| 관제가 "확인하지 못했어요" | API 실패·시간 초과. `try_judge` 로 시간을 재고 `judge_timeout_s` 를 맞춘다. `.env` 의 키 확인 |
-| 실제 사진만 틀림 | 참고 사진과 촬영 조건(자세·조명·udp 압축)이 다르다. 실제 경로로 다시 찍는다 |
-| fake 모드에서 내 코드가 안 돈다 | `assembly:=true` 를 안 줬다. 안 주면 fake 판단이 대신한다 |
+기준 환경은 **Ubuntu 24.04, ROS 2 Jazzy, 시스템 Python 3.12**, 워크스페이스는 `~/cobot2_ws`입니다. Jazzy 워크스페이스를 Ubuntu 22.04의 기본 Python 환경에 그대로 복사해 실행하는 방식은 이 가이드의 재현 환경과 다릅니다. 집 RTX 2060에서도 동일한 ROS 환경을 준비하거나, 우선 모델만 별도 Python 환경에서 점검합니다.
 
-## RealSense 조립 단계 모니터
+### 새 작업 트리에 통합본 적용
 
-조립 실습용 키트의 실제 조립 상태를 1~5단계로 관측합니다. 기존
-`/work/assembly/judge`의 PASS/FAIL 계약은 기존 제품·레시피에 적용됩니다.
-새 모델은 관측 전용이고 공정 진행이나 Robot Action을 호출하지 않습니다.
+코드 변경이 아직 포함되지 않은 작업 트리에서는 동봉된 `assembly-local-backends.patch`를 사용합니다. 이 패치는 `4a12317` 기준이고, YOLO 판정 연결, SmolVLM2 기본 판정, 비전 Python·장치 지정 변경을 한 번에 포함합니다. 이전의 개별 YOLO·SmolVLM2·비전 패치를 모두 적용한 작업 트리에서는 README만 교체하면 됩니다. 모델 파일은 Git 변경과 별도로 준비합니다.
 
-기존 ROS 오버레이를 빌드하고 source한 다음, 모델 의존성이 있는 Python 3.12
-환경에서 실행합니다. YOLO는 CPU PyTorch, torchvision, ultralytics가 필요합니다.
-가상환경을 쓰면 ROS Python 패키지를 읽을 수 있도록 `--system-site-packages`로
-만듭니다. 모델 파일은 저장소에 올리지 않고 공용 노트북의 `~/work_models/`에 둡니다
-(`assembly_yolo11n.pt`, `smolvlm2_v2/`). 담당자에게 받아서 같은 위치에 넣습니다.
+아래 예시는 `README.md`와 패치 파일을 모두 `~/Downloads`에 둔 경우입니다. 이미 프로젝트 폴더에 있는 파일이라면 절대 경로만 바꾸면 됩니다. 깨끗한 작업 트리에서 작업 브랜치를 만든 다음 아래를 실행합니다.
 
 ```bash
-python -m work_assembly.assembly_stage_node --ros-args \
-  -p model_path:="$HOME/work_models/assembly_yolo11n.pt"
+cd "$HOME/cobot2_ws/src/work_project"
+git status --short --branch
+git rev-parse --short HEAD
+
+git apply --check "$HOME/Downloads/assembly-local-backends.patch" &&
+  git apply "$HOME/Downloads/assembly-local-backends.patch" &&
+  cp "$HOME/Downloads/README.md" work_assembly/README.md &&
+  git diff --check
 ```
 
-다른 터미널에서 `ros2 topic echo /work/assembly/stage`로 결과를 확인합니다.
-기본 입력은 `/camera/robot_view/image_raw`입니다. 압축 영상은
-`-p source:=compressed -p camera_topic:=/camera/robot_view/image_raw/compressed`로
-선택합니다. 팀 UDP 수신 노드를 쓰는 경우 기존 launch의 `camera_mode:=udp`로
-ROS 영상 토픽을 생성합니다. 영상 입력은 모델과 별도로 기동되어야 합니다.
-ROI는 `-p roi:='[0.2, 0.15, 0.8, 0.85]'`처럼 왼쪽·위·오른쪽·아래를 0~1로
-지정합니다. 기본 ROI는 전체 이미지입니다.
+### 빌드
 
-팀 launch에 붙일 때는 기존 명령에 아래 인자를 추가합니다. 별도 Python
-가상환경이 있다면 `assembly_stage_python:=<가상환경 Python 절대 경로>`를
-함께 지정합니다.
+기존 팀 프로젝트의 로봇, 카메라, MoveIt 패키지가 별도 워크스페이스에 있으면 팀에서 사용하는 underlay를 먼저 source합니다. 첫 설치는 전체 워크스페이스를 한 번 빌드하고, 기존 빌드가 있다면 아래 변경 패키지를 다시 빌드합니다.
+
+```bash
+cd "$HOME/cobot2_ws"
+source /opt/ros/jazzy/setup.bash
+# 별도 팀 underlay를 사용하는 PC에서만 그 underlay의 install/setup.bash를 source합니다.
+colcon build --symlink-install
+source install/setup.bash
+```
+
+```bash
+cd "$HOME/cobot2_ws"
+source install/setup.bash
+colcon build --symlink-install --packages-select work_assembly work_vision work_bringup work_control
+source install/setup.bash
+
+ros2 pkg prefix work_assembly
+ros2 interface show work_interfaces/srv/JudgeAssembly
+ros2 launch work_bringup system.launch.py --show-args |
+  grep -E 'assembly_judge_(backend|model|python)|vision_(python|device)'
+```
+
+`--show-args` 출력에 두 종류의 인자가 모두 있어야 합니다. 실행 옵션을 바꾸거나 Python 라이브러리만 업그레이드할 때는 실행 중인 노드를 종료하고 다시 시작하면 됩니다.
+
+## 3. 모델 파일과 Hugging Face 캐시
+
+이 가이드의 공통 위치는 `~/work_models`입니다. 기존에 `~/cobot2_ws/src/work_project/work_models` 또는 `~/Downloads/work_models`를 쓴 경우, 아래 명령에서 확인된 절대 경로를 써도 됩니다.
 
 ```text
-assembly_monitor:=true assembly_stage_model:=$HOME/work_models/assembly_yolo11n.pt
+~/work_models/
+├── smolvlm2_v2/
+│   ├── adapter_config.json
+│   └── adapter_model.safetensors
+├── assembly_yolo11n.pt
+├── assembly_yolo11n.engine   # YOLO 조립 GPU 실행 시 선택
+├── tool_best.pt             # 공구 세그멘테이션
+├── tool_best.engine         # 공구 GPU 엔진 선택 시
+├── hang_best.pt             # 걸기 세그멘테이션
+└── hang_best.engine         # 걸기 GPU 엔진 선택 시
 ```
 
-SmolVLM2를 선택할 때는 standalone에서 `-p backend:=smolvlm2`로 지정하고
-`model_path`에 `~/work_models/smolvlm2_v2` 디렉터리를 넘깁니다.
-팀 launch에서는 `assembly_stage_backend:=smolvlm2`와
-`assembly_stage_model:=<어댑터 디렉터리 절대 경로>`를 씁니다.
-Transformers, PEFT, Accelerate, Pillow, num2words가 필요합니다. 첫 실행에서
-기본 가중치 `HuggingFaceTB/SmolVLM2-2.2B-Instruct`를 내려받습니다.
-이 브랜치의 v2 어댑터로 실제 RealSense 판정과 CPU·GPU 속도는 현장에서 검증합니다.
+- `work_models.zip`을 확인한 결과 `assembly_yolo11n.pt`와 `smolvlm2_v2/`가 들어 있습니다. 홈 디렉터리에서 풀면 `~/work_models/` 아래에 배치됩니다.
+- `assembly_yolo11n.engine`, `tool_best.*`, `hang_best.*`는 팀에서 받은 파일을 별도로 복사합니다. 필요하지 않은 형식은 생략할 수 있습니다.
+- `assembly_kit_criteria_and_references.zip`에는 단계 설명, 검토용 `criteria.yaml`·`recipe.yaml`, 단계별 RealSense 대표 사진 2장씩 총 10장이 들어 있습니다. 대표 사진은 기존 학습 분할에서 선정됐으므로 독립 검증에는 별도로 촬영한 사진을 사용합니다. ZIP의 설정 전체를 덮어쓰는 작업은 로컬 모델 실행의 필수 단계가 아닙니다.
+- `smolvlm2_v2/`는 PEFT 어댑터 폴더입니다. `adapter_config.json`이 지정하는 베이스 가중치 `HuggingFaceTB/SmolVLM2-2.2B-Instruct`는 첫 실행 시 Hugging Face에서 받습니다. 기본 캐시는 `~/.cache/huggingface/hub`입니다. 최초 한 번은 인터넷과 베이스 모델 및 다운로드 임시 공간을 확보합니다. 집 테스트 로그에서는 약 9GB의 모델 파일이 재구성됐습니다.
 
-`/work/assembly/stage`는 `std_msgs/msg/String`의 JSON입니다.
-`stage`는 기본 연속 3회 같은 단계로 판정되면 1~5, 그 외는 `null`입니다.
-`last_confirmed`는 이전 확정값을 기억하고, 이전보다 낮은 단계가 확정되면
-`regression`이 한 번 참이 됩니다. `status`는 `confirmed`, `uncertain`,
-`no_frame`, `error` 중 하나입니다. `score`와 `margin`은 YOLO에서만 제공됩니다.
+```bash
+unzip -l "$HOME/Downloads/work_models.zip"
+unzip -n "$HOME/Downloads/work_models.zip" -d "$HOME"
+test -s "$HOME/work_models/smolvlm2_v2/adapter_config.json"
+test -s "$HOME/work_models/smolvlm2_v2/adapter_model.safetensors"
+ls -lh "$HOME/work_models"
+df -h "$HOME"
+```
+
+로컬 가중치, 캐시, `.env`, 작업자 사진과 판정 기록은 Git 커밋에서 제외합니다.
+
+## 4. Python 가상환경
+
+ROS의 Python과 동일한 버전으로 `--system-site-packages`를 사용합니다. 일반 `ros2 run` 엔트리포인트는 빌드 시 지정된 Python을 쓸 수 있으므로, 아래 런치에서는 모델 노드의 Python 경로를 명시합니다.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+/usr/bin/python3 --version
+# venv 모듈이 없을 때만 설치합니다.
+# sudo apt install python3-venv
+
+/usr/bin/python3 -m venv --system-site-packages "$HOME/.venvs/work-assembly"
+PY="$HOME/.venvs/work-assembly/bin/python"
+"$PY" -m pip install --upgrade pip
+```
+
+**CPU 또는 CUDA 중 하나**를 같은 가상환경에 설치합니다. 둘을 별도로 유지하려면 가상환경 폴더를 각각 만들고 실행 명령의 `PY`와 런치 인자를 함께 바꿉니다.
+
+### 4.1 CPU · 집 노트북 GTX 1050 Ti에서 확인한 경로
+
+```bash
+PY="$HOME/.venvs/work-assembly/bin/python"
+"$PY" -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+```
+
+집 노트북의 실제 테스트는 `torch 2.15.0+cpu`와 `torchvision 0.29.2+cpu`에서 진행했습니다. GTX 1050 Ti 4GB는 현재 코드가 모델 전체를 FP16으로 올리는 SmolVLM2 경로에 VRAM 여유가 부족하므로 이 문서의 집 노트북 명령은 CPU를 사용합니다.
+
+### 4.2 CUDA · 공용 RTX 4060 8GB, 집 RTX 2060 12GB
+
+먼저 `nvidia-smi`에서 GPU가 표시되어야 합니다. 그다음 [PyTorch 공식 설치 선택기](https://pytorch.org/get-started/locally/)에서 드라이버에 맞는 Linux/Pip/CUDA wheel 명령을 선택하고, 시스템 `pip` 대신 `"$PY" -m pip`로 설치합니다. 아래는 CUDA 12.6 wheel의 예시이며, CPU wheel을 설치한 기존 가상환경에서도 wheel을 교체하도록 작성했습니다.
+
+```bash
+nvidia-smi
+PY="$HOME/.venvs/work-assembly/bin/python"
+"$PY" -m pip install --upgrade --force-reinstall torch torchvision \
+  --index-url https://download.pytorch.org/whl/cu126
+```
+
+4060의 8GB와 2060의 12GB 모두 SmolVLM2 단독 FP16 판정을 시험할 수 있습니다. 통합 런치에서는 공구·걸기 YOLO도 같은 GPU를 사용할 수 있으므로, 먼저 조립 판정을 단독 검증한 뒤 전체 런치의 VRAM과 시간을 확인합니다. 모델 카드의 약 5.2GB 수치는 베이스 모델의 영상 추론 조건이며 이 프로젝트의 메모리 실측값은 아닙니다. [SmolVLM2 모델 카드](https://huggingface.co/HuggingFaceTB/SmolVLM2-2.2B-Instruct)
+
+### 4.3 공통 Python 의존성과 확인
+
+아래 버전은 집 CPU 통합 환경에서 확인한 조합입니다. CUDA wheel은 위 단계에서 GPU와 드라이버에 맞춰 선택합니다. NumPy와 OpenCV도 CPU 검증 환경에 맞춰 지정했습니다.
+
+```bash
+PY="$HOME/.venvs/work-assembly/bin/python"
+"$PY" -m pip install \
+  'numpy==1.26.4' 'opencv-python==4.11.0.86' 'pillow==10.2.0' \
+  'transformers==5.25.1' 'peft==0.22.0' 'accelerate==1.16.0' \
+  'huggingface_hub==2.5.0' 'httpx2==2.16.2' 'num2words==0.5.14' \
+  'jinja2>=3.1.6,<4' 'filelock>=4.3.2,<5' 'brotli>=1.2.0,<2' \
+  'ultralytics==8.4.226'
+
+source "$HOME/cobot2_ws/install/setup.bash"
+"$PY" - <<'PY'
+import sys
+import cv2, jinja2, rclpy, torch, ultralytics
+from work_interfaces.srv import JudgeAssembly
+print(sys.executable)
+print("OpenCV:", cv2.__version__, "Jinja2:", jinja2.__version__)
+print("Torch:", torch.__version__, "CUDA runtime:", torch.version.cuda)
+print("CUDA available:", torch.cuda.is_available())
+if torch.cuda.is_available():
+    print("GPU:", torch.cuda.get_device_name(0))
+PY
+```
+
+GPU에서 마지막 출력이 `False`라면 현재 SmolVLM2 코드는 CPU로 실행합니다. 드라이버와 동일 가상환경의 PyTorch를 확인합니다. 홈 웹캠을 송신하는 시스템 Python에는 `cv2`도 필요합니다. 모듈이 없을 때는 Ubuntu의 `python3-opencv` 패키지를 설치합니다.
+
+베이스 모델 전체를 본 실행 전에 받아 두려면 아래를 실행합니다. 오프라인 실행은 다운로드가 끝난 **같은 사용자와 캐시 경로**에서 `HF_HUB_OFFLINE=1`을 지정합니다.
+
+```bash
+"$HOME/.venvs/work-assembly/bin/python" - <<'PY'
+from huggingface_hub import snapshot_download
+print(snapshot_download("HuggingFaceTB/SmolVLM2-2.2B-Instruct"))
+PY
+```
+
+## 5. 판정 노드 단독 실행과 JPEG 검증
+
+이 절에서는 로봇·카메라·관제 런치 없이, 최신 모델 패키지가 빌드된 상태에서 SmolVLM2 단독 판정기를 확인합니다. 통합 런치를 실행할 때는 이 단독 노드를 먼저 종료해 동일 서비스가 두 번 등록되는 상황을 피합니다.
+
+### 터미널 A · SmolVLM2 판정기
+
+```bash
+source "$HOME/cobot2_ws/install/setup.bash"
+PY="$HOME/.venvs/work-assembly/bin/python"
+"$PY" "$(ros2 pkg prefix work_assembly)/lib/work_assembly/assembly_node" \
+  --ros-args -p mode:=real -p judge_backend:=smolvlm2 \
+  -p judge_model:="$HOME/work_models/smolvlm2_v2"
+```
+
+`assembly judge ready (smolvlm2: …)`가 뜰 때까지 기다립니다. CPU와 GPU의 동일 가중치 경로에서는 실행 환경의 CUDA 사용 여부에 따라 장치가 결정됩니다.
+
+### 터미널 B · 서비스 및 고정 이미지 시험
+
+```bash
+source "$HOME/cobot2_ws/install/setup.bash"
+ros2 service list -t | grep '/work/assembly/'
+ros2 service call /work/assembly/check work_interfaces/srv/SelfCheck '{}'
+```
+
+`success=True`는 모델 시작 점검 결과입니다. 실제 추론은 아래처럼 **JPEG 한 장**을 보내 확인합니다. `JPEG`는 가지고 있는 파일로, `STEP`은 모델이 판정해야 할 관제 ID로 바꿉니다. 예시 `step2`의 기댓값은 모델 단계 3입니다. 180초는 이 독립 테스트 클라이언트의 대기 시간이며, 관제 기본 20초와는 별개입니다.
+
+```bash
+JPEG="$HOME/Downloads/stage3.jpg" STEP=step2 \
+"$HOME/.venvs/work-assembly/bin/python" - <<'PY'
+import os
+from pathlib import Path
+import time
+
+import rclpy
+from work_interfaces.srv import JudgeAssembly
+
+path = Path(os.environ["JPEG"])
+photo = path.read_bytes()
+if not photo.startswith(b"\xff\xd8"):
+    raise SystemExit(f"JPEG 파일이 필요합니다: {path}")
+rclpy.init()
+node = rclpy.create_node("assembly_fixed_photo_check")
+try:
+    client = node.create_client(JudgeAssembly, "/work/assembly/judge")
+    if not client.wait_for_service(timeout_sec=10):
+        raise SystemExit("판정 서비스 없음: /work/assembly/judge")
+    req = JudgeAssembly.Request(product="assembly_kit", step_id=os.environ["STEP"])
+    req.job_id = f"jpeg-{time.time_ns()}"
+    req.image.format = "jpeg"
+    req.image.data = photo
+    started = time.monotonic()
+    future = client.call_async(req)
+    rclpy.spin_until_future_complete(node, future, timeout_sec=180)
+    if not future.done():
+        raise SystemExit("180초 안에 판정이 돌아오지 않았습니다.")
+    res = future.result()
+    print(f"{req.job_id} | {req.step_id} | {time.monotonic() - started:.2f}s")
+    print(f"success={res.success} verdict={res.verdict} origin={res.origin}")
+    print(res.advice or res.reason)
+finally:
+    node.destroy_node()
+    rclpy.try_shutdown()
+PY
+```
+
+GPU는 같은 JPEG를 입력한 상태에서 별도 터미널의 `nvidia-smi`로 Python 프로세스와 메모리 사용량을 확인합니다. CPU·GPU 비교는 같은 JPEG와 단계 ID를 사용하고, 첫 요청과 이후 요청의 시간을 각각 적습니다. 관제에서 실제로 받아들이는지는 통합 런치 로그에서 확인합니다.
+
+## 6. 집 웹캠으로 전체 관제 흐름 확인
+
+이 구성은 물리 로봇 없이 GUI와 세 카메라 토픽, 실제 비전 노드, 실제 판정 노드를 연결합니다. 웹캠의 같은 프레임을 세 뷰로 발행하므로 실제 카메라 배치나 공구 위치·깊이의 검증에는 사용할 수 없습니다. 작업자는 실제 조립 키트를 보여주거나, 연결 테스트용 단계 사진을 웹캠에 보여줄 수 있습니다.
+
+웹캠과 아래 런치를 두 터미널에서 실행합니다. 이전 카메라 송신기, 단독 `assembly_node`, 이전 통합 런치가 있으면 해당 터미널에서 종료합니다. 이미 실행 중인 다른 도메인의 공용 장비와 분리하려면 두 터미널에 같은 테스트용 `ROS_DOMAIN_ID`를 지정합니다.
+
+### 터미널 A · 내장 웹캠을 세 토픽에 발행
+
+```bash
+source "$HOME/cobot2_ws/install/setup.bash"
+
+python3 - <<'PY'
+import cv2
+import rclpy
+from rclpy.executors import ExternalShutdownException
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import Image
+
+cam = cv2.VideoCapture(0)
+if not cam.isOpened():
+    raise SystemExit("웹캠을 열 수 없습니다. 다른 앱을 닫거나 카메라 번호를 확인하세요.")
+
+rclpy.init()
+node = rclpy.create_node("laptop_three_views")
+publishers = {
+    view: node.create_publisher(
+        Image, f"/camera/{view}/image_raw", qos_profile_sensor_data
+    )
+    for view in ("top_view", "robot_view", "side_view")
+}
+
+def publish_frame():
+    ok, frame = cam.read()
+    if not ok:
+        return
+    frame = cv2.resize(frame, (640, 480))
+    msg = Image(
+        height=480, width=640, encoding="bgr8", step=640 * 3, data=frame.tobytes()
+    )
+    msg.header.stamp = node.get_clock().now().to_msg()
+    for view, pub in publishers.items():
+        msg.header.frame_id = view
+        pub.publish(msg)
+
+timer = node.create_timer(0.1, publish_frame)
+print("웹캠 발행 중: top_view, robot_view, side_view", flush=True)
+try:
+    rclpy.spin(node)
+except (KeyboardInterrupt, ExternalShutdownException):
+    pass
+finally:
+    cam.release()
+    node.destroy_node()
+    rclpy.try_shutdown()
+PY
+```
+
+### 터미널 B · 홈 CPU용 임시 설정과 통합 런치
+
+`mode:=fake robot:=false`로 fake 로봇을 사용하고 `vision:=true assembly:=true`로 실제 촬영·판정 서비스를 연결합니다. `camera_mode:=topic topic_format:=raw`는 터미널 A의 ROS 영상을 사용합니다. 전체 시작 점검이 `top_view`와 `side_view`, 공구 모델도 확인하므로 `tool_model`과 `hang_model` 경로를 함께 넣습니다.
+
+집 CPU 실측이 약 50초였으므로 아래 임시 설정에서는 **판정 대기만 180초**로 늘립니다. 원본의 기본값은 20초입니다. `control.yaml`이나 소스 코드를 편집할 필요가 없습니다. 아래 모델 경로는 집 노트북에서 실제 사용한 프로젝트 안의 경로입니다.
+
+```bash
+source "$HOME/cobot2_ws/install/setup.bash"
+REPO="$HOME/cobot2_ws/src/work_project"
+PY="$HOME/.venvs/work-assembly/bin/python"
+MODEL_DIR="$REPO/work_models"
+
+TEST_CONFIG="$(mktemp -d /tmp/work-home-config.XXXXXX)"
+cp -a "$REPO/work_bringup/config/." "$TEST_CONFIG/"
+python3 - "$TEST_CONFIG/control.yaml" <<'PY'
+import sys
+from pathlib import Path
+import yaml
+
+path = Path(sys.argv[1])
+config = yaml.safe_load(path.read_text())
+config["timeouts_s"]["judge"] = 180.0
+path.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
+PY
+
+ros2 launch work_bringup system.launch.py \
+  mode:=fake robot:=false vision:=true assembly:=true gui:=true \
+  camera_mode:=topic topic_format:=raw config_dir:="$TEST_CONFIG" \
+  tool_model:="$MODEL_DIR/tool_best.pt" \
+  hang_model:="$MODEL_DIR/hang_best.pt" \
+  vision_python:="$PY" vision_device:=cpu \
+  assembly_judge_backend:=smolvlm2 \
+  assembly_judge_model:="$HOME/work_models/smolvlm2_v2" \
+  assembly_judge_python:="$PY" assembly_monitor:=false
+```
+
+1. GUI의 세 프리뷰에 영상이 보이고 `vision ready … tool_model=True hang_model=True` 및 `assembly judge ready`가 뜨는지 확인합니다.
+2. 시작 점검이 끝난 뒤 `assembly: OK`와 필수 항목을 확인합니다. 웹캠은 깊이 영상을 보내지 않으므로 손목 깊이를 요구하는 공구 작업은 제한됩니다.
+3. 밑판만 보여준 뒤 **조립 시작**을 누릅니다. `capture_image robot_view`, `assembly/judge OK …s`, `INSPECT start -> PASS`가 같은 작업 ID에 나오면 GUI가 `step1`로 전환됩니다.
+4. 각 단계 사진을 보여주고 **다 했어**를 누릅니다. 앞 요청이 타임아웃돼도 추론이 서버에서 계속되는 경우가 있으므로 연속해서 누르지 않습니다.
+5. 판정기에서 `PASS`가 보이더라도 관제 로그에 같은 작업 ID의 `OK`와 `PASS`가 있는지 확인합니다. 이미 타임아웃된 요청의 늦은 결과로는 다음 단계로 넘어가지 않습니다.
+
+## 7. 공용 RTX 4060 및 집 RTX 2060 실행
+
+먼저 [단독 JPEG 검증](#5-판정-노드-단독-실행과-jpeg-검증)을 CUDA 환경에서 실행합니다. 동일한 사진을 기준으로 첫 요청과 반복 요청의 시간을 확인한 다음 단독 노드를 끕니다.
+
+공용 노트북의 팀 카메라 구성이 준비돼 있으면 아래처럼 **실제 카메라 + fake 로봇**으로 관제를 실행할 수 있습니다. `camera_mode:=real`은 팀의 `cobot_camera` 런치를 포함하므로 해당 패키지가 빌드되어 있어야 합니다. 팀 설정은 [`cobot_camera.yaml`](../work_bringup/config/cobot_camera.yaml), [`cameras.yaml`](../work_bringup/config/cameras.yaml)에 있습니다. 카메라가 이미 별도 런치로 올려져 있으면 `camera_mode:=topic topic_format:=raw`를 사용합니다. 수신 토픽이 압축이면 발행 형식에 맞춰 `topic_format:=compressed`를 선택합니다.
+
+```bash
+source "$HOME/cobot2_ws/install/setup.bash"
+PY="$HOME/.venvs/work-assembly/bin/python"
+MODEL_DIR="$HOME/work_models"
+
+ros2 launch work_bringup system.launch.py \
+  mode:=fake robot:=false vision:=true assembly:=true gui:=true \
+  camera_mode:=real \
+  tool_model:="$MODEL_DIR/tool_best.pt" \
+  hang_model:="$MODEL_DIR/hang_best.pt" \
+  vision_python:="$PY" vision_device:=0 \
+  assembly_judge_backend:=smolvlm2 \
+  assembly_judge_model:="$MODEL_DIR/smolvlm2_v2" \
+  assembly_judge_python:="$PY" assembly_monitor:=false
+```
+
+공용 PC에서 TensorRT 공구 엔진이 따로 검증돼 있으면 위 두 `.pt` 경로를 `tool_best.engine`과 `hang_best.engine`으로 바꿀 수 있습니다. SmolVLM2와 세그멘테이션 모델이 같은 8GB를 쓰는 구성에서 VRAM 부족이 생기면, 두 공구 모델을 `.pt`로 지정하고 `vision_device:=cpu`로 실행해 조립 판정용 GPU 메모리를 확보합니다. `vision_device`는 공구·걸기 모델의 장치이며 SmolVLM2 장치는 `assembly_judge_python` 환경의 CUDA 사용 가능 여부로 결정됩니다.
+
+실물 로봇을 포함하는 시연은 팀의 [로봇 실행 절차](../work_robot/README.md)와 기존 공용 런치 설정을 따릅니다. 이미 현장에서 검증한 실제 운용 런치에 위 모델 경로와 Python 인자를 추가합니다. 특히 물리 `view_assembly` 위치·시야는 공용 손목 카메라 기준으로 확인합니다. 집 웹캠 테스트 결과는 물리 로봇 동작이나 실물 전체 시연 결과로 사용하지 않습니다.
+
+## 8. YOLO 조립 판정 선택
+
+공구·걸기용 `tool_best.*`, `hang_best.*`와 조립 단계용 `assembly_yolo11n.*`는 서로 다른 가중치입니다. YOLO 조립 판정을 선택하려면 사용할 통합 런치에서 **`assembly_judge_backend:=yolo`**와 **`assembly_judge_model:=<조립 가중치 경로>`**를 지정합니다. `assembly_monitor`는 선택 사항입니다.
+
+먼저 YOLO `.pt` CPU 판정기를 로봇 없이 실행하려면 다음을 사용합니다. 같은 고정 JPEG 시험으로 SmolVLM2와 결과·시간을 비교할 수 있습니다.
+
+```bash
+source "$HOME/cobot2_ws/install/setup.bash"
+PY="$HOME/.venvs/work-assembly/bin/python"
+"$PY" "$(ros2 pkg prefix work_assembly)/lib/work_assembly/assembly_node" \
+  --ros-args -p mode:=real -p judge_backend:=yolo \
+  -p judge_model:="$HOME/work_models/assembly_yolo11n.pt"
+```
+
+TensorRT 경로를 검증하려면 노드를 종료한 뒤 위 모델 경로만 `"$HOME/work_models/assembly_yolo11n.engine"`으로 바꿉니다. 통합 런치에서는 다음 세 인자를 한 세트로 사용합니다.
+
+```text
+assembly_judge_backend:=yolo
+assembly_judge_model:=$HOME/work_models/assembly_yolo11n.engine
+assembly_judge_python:=$HOME/.venvs/work-assembly/bin/python
+```
+
+### TensorRT 런타임과 엔진 호환 확인
+
+팀원에게 엔진을 만든 GPU, TensorRT 버전, export 옵션을 확인한 뒤 해당 엔진과 호환되는 런타임을 설치합니다. 다른 GPU나 TensorRT 버전에서 만든 `.engine`은 빌드 옵션에 따라 로딩에 실패할 수 있습니다. 같은 PC에서 원본 `.pt`로 다시 export하는 방법과 필요한 런타임은 공식 문서를 참조합니다. [NVIDIA 호환표](https://docs.nvidia.com/deeplearning/tensorrt/latest/getting-started/support-matrix.html) · [Ultralytics TensorRT](https://docs.ultralytics.com/integrations/tensorrt/)
+
+설치 후 실제 판정에 쓸 가상환경에서 검사합니다.
+
+```bash
+PY="$HOME/.venvs/work-assembly/bin/python"
+nvidia-smi
+"$PY" -c 'import tensorrt, torch; print(tensorrt.__version__, torch.version.cuda, torch.cuda.is_available())'
+```
+
+같은 환경에서 조립 엔진을 직접 한 장 추론해 보려면 다음을 실행합니다.
+
+```bash
+ENGINE="$HOME/work_models/assembly_yolo11n.engine" \
+"$HOME/.venvs/work-assembly/bin/python" - <<'PY'
+import os
+import numpy as np
+from ultralytics import YOLO
+
+model = YOLO(os.environ["ENGINE"], task="classify")
+result = model.predict(np.zeros((320, 320, 3), dtype=np.uint8),
+                       imgsz=320, device=0, verbose=False)[0]
+print("classes:", result.names)
+print("probabilities available:", result.probs is not None)
+PY
+```
+
+이 검사는 엔진 로딩과 분류 출력만 확인합니다. 정확도는 실제 조립 JPEG로 확인합니다. 팀 엔진이 현재 장치와 맞지 않아 새로 내보낼 때는 별도 작업 폴더에서 `YOLO("assembly_yolo11n.pt", task="classify").export(format="engine", imgsz=320, device=0, half=True)`를 실행한 뒤 위 절차로 확인합니다. 이 문서 작성 시 공용 4060의 TensorRT 경로는 아직 실기 검증 전입니다.
+
+## 9. 단계 모니터 선택 실행
+
+관측 로그가 필요한 경우에만 켭니다. 동일 모델을 관제 판정 서비스와 단계 모니터에서 동시에 쓰면 두 프로세스에서 각각 로드하므로 GPU 메모리를 확인합니다.
+
+```bash
+source "$HOME/cobot2_ws/install/setup.bash"
+"$HOME/.venvs/work-assembly/bin/python" -m work_assembly.assembly_stage_node --ros-args \
+  -p backend:=yolo \
+  -p model_path:="$HOME/work_models/assembly_yolo11n.pt" \
+  -p camera_topic:=/camera/robot_view/image_raw -p source:=raw
+```
+
+별도 터미널에서 `ros2 topic echo /work/assembly/stage`로 확인합니다. SmolVLM2 관측을 쓰려면 `backend:=smolvlm2`, `model_path:="$HOME/work_models/smolvlm2_v2"`로 바꿉니다. 통합 런치에서는 `assembly_monitor:=true`와 `assembly_stage_backend`, `assembly_stage_model`, `assembly_stage_python`을 지정합니다. 압축 영상이면 관측 노드의 `source:=compressed`와 압축 토픽을 함께 지정합니다. `roi:='[0.2, 0.15, 0.8, 0.85]'`는 관측 영역을 자르는 선택 설정입니다. 이 ROI는 완료 판정 서비스에는 적용되지 않습니다.
+
+## 10. 로그 해석과 장애 대응
+
+| 증상 | 확인할 항목 |
+| --- | --- |
+| `assembly_judge_backend` 또는 `vision_python`을 모르는 인자라고 함 | 통합 패치가 적용된 워크스페이스를 다시 빌드했는지, 현재 터미널에서 그 설치본을 source했는지 `ros2 pkg prefix`와 `--show-args`로 확인합니다. |
+| `patch does not apply` | 기존 개별 패치가 이미 적용된 상태인지 확인합니다. 전체 런치를 재실행할 때는 패치 적용 명령을 반복하지 않습니다. |
+| `No module named ultralytics` 후 `vision/check NO_SERVER` | 비전 노드가 종료된 상태입니다. 같은 가상환경에서 `import ultralytics`를 확인하고 `vision_python`에 해당 Python을 지정합니다. |
+| `No module named peft` 또는 `transformers` | `assembly_judge_python`이 실제 실행하는 가상환경에서 공통 의존성을 설치합니다. |
+| `apply_chat_template requires jinja2>=3.1.6` | 해당 가상환경에서 Jinja2를 업그레이드한 뒤 판정 노드를 재시작합니다. 모델이 초기화됐더라도 첫 사진 추론에서 이 오류가 날 수 있습니다. |
+| `UnixFileLock`에 `_context`가 없다는 로그 | 시스템의 오래된 `filelock`이 로드되는지 확인하고, 4.3.2 이상을 가상환경에 설치합니다. |
+| 다운로드 중 `process() takes no keyword arguments` | 해당 환경의 `httpx2`가 구버전 Brotli를 쓰는지 확인합니다. Brotli 1.2.0 이상을 가상환경에 설치합니다. |
+| 베이스 `config.json`을 불러오지 못함 | `hf_hub_download`로 `config.json`을 직접 내려받아, 다운로드·압축·접근 오류의 원문을 확인합니다. 캐시·오프라인 변수·남은 디스크 용량도 확인합니다. |
+| `nvidia-smi`가 실패하거나 `torch.cuda.is_available()`이 `False` | 드라이버 인식과 같은 가상환경에서의 CUDA wheel을 각각 확인합니다. `vision_device:=0`은 CPU 전용 Torch로 실행할 수 없습니다. |
+| GPU 메모리 부족 또는 TensorRT 엔진 로딩 실패 | 단독 판정을 먼저 시험합니다. VRAM이 부족하면 공구 `.pt`를 CPU로 옮겨 비교합니다. 로딩 오류는 엔진을 만든 GPU·TensorRT 버전과 현재 런타임을 확인합니다. |
+| GUI에 프리뷰가 뜨는데 `/work/vision/capture_image`가 없음 | 화면 구독과 사진 촬영 서비스는 따로 확인합니다. 런치의 비전 프로세스가 살아 있고 `vision:=true`인지, 서비스를 조회하는 터미널의 ROS 도메인이 같은지 확인합니다. |
+| `assembly: OK`인데 조립 시작이 막힘 | 전체 점검의 `robot`, `board_check`, `table_scan` 필수 항목을 확인합니다. 홈 테스트에서는 세 컬러 토픽과 공구 모델이 시작 점검에 필요합니다. |
+| 20초 타임아웃 이후 모델 결과가 찍힘 | 관제가 이미 해당 작업을 중단한 상태입니다. 동일 작업 ID로 요청·모델 응답·관제 결과를 대조합니다. 홈 CPU에서는 임시 설정으로 기다리고, 공용 GPU에서는 실제 응답 시간을 재서 운영 설정을 결정합니다. |
+| 서비스 `OK`인데 `step2`가 계속 `FAIL/UNSURE` | 기대 단계는 모델 3입니다. 동일 JPEG를 반복해 결과를 비교한 뒤, 단계별로 정답과 한 부품 부족·추가·가림 사진을 따로 테스트합니다. |
+
+설정 파일 다운로드만 확인하는 명령은 다음과 같습니다.
+
+```bash
+"$HOME/.venvs/work-assembly/bin/python" -c \
+ 'from huggingface_hub import hf_hub_download; print(hf_hub_download("HuggingFaceTB/SmolVLM2-2.2B-Instruct", "config.json"))'
+```
+
+기본 판정 기록은 `~/work_data/judge/`의 JPEG와 `judgements.jsonl`에 저장됩니다. `job_id`, `step_id`, `backend`, `verdict`, `photo`를 함께 확인합니다. 기존 `try_judge`는 GPT-4o 템플릿 점검용이므로 로컬 두 백엔드의 비교에는 이 문서의 JPEG 서비스 시험을 사용합니다.
+
+## 11. 확인한 결과와 공용 PC 인수 기준
+
+| 항목 | 확인 상태 |
+| --- | --- |
+| YOLO 조립 `.pt` 로컬 판정 | 팀 예시 사진으로 CPU 서비스 핸들러 확인. 예시 결과는 `PASS` 5장, `FAIL` 3장, `UNSURE` 2장이며 독립 정확도 시험 수치로 사용하지 않습니다. |
+| SmolVLM2 CPU 통합 | 팀 LoRA 로딩, `SelfCheck`, 웹캠 촬영, 실제 서비스 응답, 관제와 GUI의 `start → step1 → step2` 진행 확인. |
+| 집 CPU 응답 시간 | 확인한 판정 서비스 호출은 49.2~51.2초, 사진 촬영은 약 0.2~0.3초. 기존 관제 20초 설정에서는 시간 초과가 발생했습니다. |
+| `step2` 분류 일관성 | 기대 단계 3인 시도에서 모델이 2 또는 4를 반환한 사례가 있었습니다. 실물 손목 JPEG로 반복 검증이 필요합니다. |
+| 공용 RTX 4060 및 집 RTX 2060 | 모형 판단 지연, 전체 동시 실행 시 VRAM, 공용 TensorRT 엔진 로딩·추론, 실물 손목 카메라의 전 단계 정확도는 실측 전입니다. |
+| 코드 테스트 | 기준 커밋에 통합 패치를 적용해 조립·관제·런치 테스트 244개 통과. 기존 `hands` 관련 런치 테스트 6개 실패가 남아 있습니다. |
+
+공용 PC에서는 승인된 카메라 자세에서 단계별로 완성·미완성 JPEG를 확보하고, 같은 JPEG를 두 백엔드에 넣어 결과를 비교합니다. 특히 미완성 사진이 `PASS`로 기록되는지, `step2`가 모델 단계 3으로 일관되게 분류되는지, 통합 런치에서 판정 응답이 운영 제한 안에 오는지 확인합니다. 최종적으로 `start → step1 → step2 → step3 → step4`의 자동 진행과 나머지 작업이 함께 실행되는지도 기록합니다.
+
+```bash
+source "$HOME/cobot2_ws/install/setup.bash"
+cd "$HOME/cobot2_ws/src/work_project"
+PYTHONPATH="$PWD/work_assembly:$PWD/work_control:$PWD/work_common:${PYTHONPATH:-}" \
+  python3 -m pytest -q work_assembly/test work_control/test work_bringup/test/test_launch.py
+```
