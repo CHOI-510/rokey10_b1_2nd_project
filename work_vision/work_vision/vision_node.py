@@ -19,7 +19,7 @@ from work_common.camera_topics import camera_topics
 from work_common.errors import ErrorCode
 from work_common.node_base import WorkNode, run_node
 from work_common.types import Origin
-from work_interfaces.msg import HookState, ViewCheck
+from work_interfaces.msg import GraspTarget, HookState, ViewCheck
 from work_interfaces.srv import CaptureImage, CheckVision, InspectBoard, LocateHang, LocateTools
 
 from .hang_settings import hang_ready
@@ -31,6 +31,9 @@ from .geometry import DepthGeometry, HomographyGeometry, MissingCalibration
 from .geometry_local import to_target
 from .depth_quality import grasp_projector
 from .detection_refinement import refine
+from .rgbd_grasp import inspect_rgbd, is_table_capture
+from .rgbd_overlap import DepthSettings
+from .pick_priority import guard_candidates
 from .pca_grasp import analyze            # <- 팀원 코드로 교체할 곳
 from .hang_settings import hang_ready
 
@@ -218,6 +221,8 @@ class VisionNode(WorkNode):
                    f'좌표 방식: {"RGB-D" if geo.needs_depth else "Homography"}', 'INFO', 'VISION', req.job_id)
         failed, calib = self._find_targets(view, geo, frame, set(req.class_filter), res, job_id=req.job_id)
         if failed and not res.targets:
+            if any(reason.startswith("table_overlap_guard:") for reason in failed):
+                return self._fail(res, ErrorCode.INTERNAL, "; ".join(failed))
             code = ErrorCode.NO_CALIBRATION if calib else ErrorCode.NO_DEPTH if geo.needs_depth else ErrorCode.INTERNAL
             return self._fail(res, code, '; '.join(failed))
         if failed:
@@ -230,6 +235,50 @@ class VisionNode(WorkNode):
         lines.append(f'탐색 완료: 유효 공구 {len(res.targets)}개 / {time.perf_counter()-started:.3f}초')
         self.event('\n' + '\n'.join(lines), 'INFO', 'VISION', req.job_id)
         return self._ok(res)
+
+    def _find_table_overlap(self, geo, frame, dets, want, res, log):
+        """V3 only for downward wrist RGB-D. None = legacy path (e.g. hook view)."""
+        opts = self.cfg.load('cameras').get('table_overlap') or {}
+        mode = opts.get('mode', 'off')
+        if mode == 'off':
+            return None
+        if mode not in ('guard', 'observe'):
+            return ['table_overlap_guard: invalid table_overlap.mode'], False
+        try:
+            if not is_table_capture(frame, geo):
+                return None
+            table_z = float(self.cfg.cameras['top_view']['table_z_mm'])
+            settings = DepthSettings(**(opts.get('settings') or {}))
+            configs = {key: self.cfg.vision_tool(key) for key in self.cfg.tools}
+            candidates, relations = inspect_rgbd(
+                dets, frame, geo, configs, table_z, cfg=settings,
+                log=log if mode == 'guard' else lambda _: None)
+        except (ValueError, TypeError, AttributeError, KeyError, cv2.error) as e:
+            log(f'  TABLE overlap V3 failed: {e}', 'WARN')
+            if mode == 'observe':
+                return None  # diagnostic only, never use observe for real motion
+            return [f'table_overlap_guard: {e}'], False
+        log(f'  TABLE overlap V3 | mode={mode} | {len(candidates)} candidates')
+        ids = {id(c.detection): c.instance_id for c in candidates}
+        for c in candidates:
+            log(f'    #{c.rank} {c.instance_id} {c.state} | blocked_by={",".join(c.blocked_by) or "-"} | '
+                f'grasp_valid={c.grasp_valid} | {c.reason}')
+        for e in relations.evidence:
+            log(f'    pair {ids[e["i"]]} / {ids[e["j"]]} | {e["reason"]} | '
+                f'cover={e["bridge_i_below_j"]}/{e["bridge_j_below_i"]} | '
+                f'delta_z={e["delta_j_i_mm"]}mm | {e["depth_evidence"]} | {e["overlap_source"]}')
+        if mode == 'observe':
+            return None  # old outputs unchanged; stopped-robot bench diagnostics only
+        # Current robot still uses fixed table-plane grasp Z. UPPER is NOT safe to pass.
+        # Analyze all detections first, then restrict by the caller's class_filter.
+        accepted, rejected = guard_candidates(candidates, want)
+        for c in accepted:
+            res.targets.append(GraspTarget(
+                class_id=c.detection.class_id, point_mm=[float(v) for v in c.surface_xyz_mm],
+                yaw_deg=float(c.yaw_deg), heading_known=bool(c.heading_known),
+                confidence=float(c.detection.confidence)))
+        res.tray_occupied = []
+        return [f'table_overlap_guard: {reason}' for reason in rejected], False
 
     def _find_targets(self, view, geo, frame, want, res, *, job_id=""):
         """res.targets 를 채우고, (좌표를 못 구한 이유들, 모두 설정 누락인지) 를 돌려준다.
@@ -249,6 +298,12 @@ class VisionNode(WorkNode):
             log(f'  검출: {_tool_name(d.class_id)} | 신뢰도 {float(d.confidence)*100:.1f}% | '
                 f'마스크 {before[id(d)]} → {int(d.mask.sum())} px | '
                 f'{"유지" if id(d) in kept else "면적 부족으로 제외"}')
+        # Table and hook refinement share robot_view; only a downward capture
+        # enters V3. Analyze raw tool masks before class_filter and grasp refinement.
+        if view == 'robot_view' and geo.needs_depth:
+            overlap = self._find_table_overlap(geo, frame, dets, want, res, log)
+            if overlap is not None:
+                return overlap
         rejected = refine([d for d in dets if d.class_id in self.cfg.tools], frame.color.shape, view)
         for d in dets:
             if d.class_id not in self.cfg.tools:
