@@ -169,8 +169,8 @@ def test_board_pick_and_tray_place():
     m.dr.stopped_at = [*TRAY[:2], TRAY[2] + 1.0, *TRAY[3:]]
     m.place_tray(TRAY, TOOL)
     kinds = [k for k, _ in m.dr.log[-4:]]
-    assert kinds == ['movej', 'movej', 'movel', 'amovel'] and m.stops == [1]   # 옮기기 -> 아래로 -> 5 mm 위 -> 프로브
-    assert m.dr.log[-4][1][2] == 425.0 and m.dr.log[-3][1][2] == pytest.approx(152.67)
+    assert kinds == ['movel', 'movej', 'movel', 'amovel'] and m.stops == [1]   # 빼기 -> 돌리며 놓기 위로 -> 5 mm 위 -> 프로브
+    assert m.dr.log[-3][1][2] == pytest.approx(152.67)                          # 판 방향 그대로 옮기는 carry 없음
     m.release()
     m.retreat()
     assert m.dr.log[-1] == ('movel', [round(v, 2) for v in [*TRAY[:2], TRAY[2] + 100, *TRAY[3:]]]) and m.held is None
@@ -335,6 +335,25 @@ def test_already_at_goal_does_not_plan_or_move():
     m.dr.q = list(home_q)                                             # 이미 대기 자세
     m.move_to(home_x)                                                 # view_assembly = home 좌표
     assert p.calls == [] and m.dr.log == []
+
+
+def test_joint_solutions_beyond_controller_limit_are_not_used():
+    """컨트롤러 3축 범위 +-135 를 넘는 관절해는 쓰지 않는다 (2026-12-03 실물: J3 135.1 거부, 알람 1207)."""
+    m = motion()
+
+    def ikin(pose, sol, ref):                                          # 해 0: J3 135.1 (거부됨), 해 1: J3 120
+        m.dr.qs = getattr(m.dr, 'qs', []) + [list(pose)]
+        return [float(len(m.dr.qs)), 0.0, 135.1 if sol == 0 else 120.0, 0.0, 0.0, 0.0]
+    m.dr.ikin = ikin
+    qs = m._joint_targets([500.0, 0.0, 400.0, 0.0, 90.0, 90.0])
+    assert qs and all(abs(q[2]) <= 134.5 for q in qs)
+
+    def ikin_over(pose, sol, ref):                                     # 모든 해가 J3 140
+        m.dr.qs = getattr(m.dr, 'qs', []) + [list(pose)]
+        return [float(len(m.dr.qs)), 0.0, 140.0, 0.0, 0.0, 0.0]
+    m.dr.ikin = ikin_over
+    with pytest.raises(MotionError):                                   # 범위 안 해가 없으면 움직이지 않고 실패
+        m._joint_targets([500.0, 0.0, 400.0, 0.0, 90.0, 90.0])
 
 
 def test_state_and_safety_from_cache():

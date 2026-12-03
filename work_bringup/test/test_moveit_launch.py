@@ -66,10 +66,10 @@ def test_model_is_m0609_gz_with_gripper_and_camera(params):
 
 
 def test_joint_limits_match_robot_code(params):
-    """dsr_motion.py JOINT_LIMIT_DEG = (360, 360, 150, 360, 360, 360) 와 같아야 계획이 목표를 거절하지 않는다."""
+    """dsr_motion.py JOINT_LIMIT_DEG = (360, 360, 135, 360, 360, 360) 와 같아야 한다 (J3 135 = 실제 컨트롤러 범위, 알람 1207)."""
     import math
     lim = params['robot_description_planning']['joint_limits']
-    for i, deg in enumerate((360, 360, 150, 360, 360, 360), start=1):
+    for i, deg in enumerate((360, 360, 135, 360, 360, 360), start=1):
         j = lim[f'joint_{i}']
         assert j['has_position_limits'] and math.isclose(math.degrees(j['max_position']), deg, abs_tol=0.01)
         assert math.isclose(j['min_position'], -j['max_position'])
