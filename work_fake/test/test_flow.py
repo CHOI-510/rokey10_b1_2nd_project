@@ -101,6 +101,7 @@ def make_control(w):
     n.texts = queue.Queue(maxsize=5)
     n.at_pose, n.checking, n.blocked_by_preflight, n._preflight_request = None, False, False, None
     n.preflight_items, n.preflight_state, n.control_id, n.closing = [], '', 'C1', threading.Event()
+    n.handoff_enabled = False
     n.robot_safety, n.safety_blocked = 'NORMAL', False
     n.said, n.results = [], []
     n.announce = lambda text, job_id='': n.said.append(text)

@@ -1,0 +1,28 @@
+# 관제에서 같은 job_id/tool_id로 다음 순서대로 호출한다.
+uint8 PICK_HOME=1
+uint8 APPROACH=2
+uint8 TRANSFER=3
+uint8 phase
+string job_id
+string tool_id
+# PICK_HOME: 기존 공구 파지 경로로 꺼내고, 공구를 쥔 채 poses.yaml의 home에서 정지.
+string pick_from                 # HOOK / TABLE
+string pick_hook_id
+work_interfaces/GraspTarget target
+# APPROACH: base XY(mm) 위에서 손목 RGB-D로 측정할 자세에 정지. 공구는 계속 파지.
+float64[2] xy_mm
+# TRANSFER: 손목 비전이 검증한 base XYZ(mm)와 촬영 시각.
+# 로봇은 현재 손/경로의 유효성을 확인하고 인수를 확인한 뒤 그리퍼를 열고 복귀한다.
+float64[3] point_mm
+builtin_interfaces/Time stamp
+---
+bool success
+int32 error_code
+string message
+bool motion_started
+float64[6] reached_posx          # APPROACH 도착 자세 (base TCP, mm/deg)
+bool received                    # 로봇이 인수를 확인하고 그리퍼를 열었을 때 true
+---
+string stage
+uint8 progress
+string log_msg

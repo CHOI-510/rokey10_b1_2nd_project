@@ -30,10 +30,11 @@ from work_common.node_base import WorkNode, run_node
 from work_common.qos import EVENT_QOS, HEARTBEAT_QOS, STATUS_QOS
 from work_common.types import (SAFETY_HALT, VERDICT_MANUAL, Command, ControlState, JobKind, JobReply, Level,
                                Outcome, PreflightState, RobotSafety, Verdict)
-from work_interfaces.action import MoveTo, PickPlace
+from work_interfaces.action import HandOff, MoveTo, PickPlace
 from work_interfaces.msg import ControlStatus, HookState, JobInfo, RobotState, TaskResult, ToolState
 from work_interfaces.srv import (CaptureImage, CheckVision, EmergencyStop, InspectBoard, JobCommand,
-                                 JudgeAssembly, LocateHang, LocateTools, ParseCommand, RecoverRobot, SelfCheck)
+                                 JudgeAssembly, LocateHand, LocateHandDepth, LocateHang, LocateTools,
+                                 ParseCommand, RecoverRobot, SelfCheck)
 
 from .clients import CallError, Clients
 from .preflight import Preflight, failed, passed
@@ -95,6 +96,7 @@ class ControlNode(WorkNode):
         if problems:
             raise ValueError('설정 오류:\n- ' + '\n- '.join(problems))
         ctl = self.cfg.control
+        self.handoff_enabled = self.declare_parameter('handoff_enabled', False).value
         self.sched = Scheduler()                # 우선순위는 work_common/types.PRIORITY 한 곳
         self.world = World(self.cfg.tools.keys(), self.cfg.hooks)
         self.session = AssemblySession()
@@ -130,6 +132,10 @@ class ControlNode(WorkNode):
             self.io.add_service(srv, name)
         for act, name in [(MoveTo, names.MOVE_TO), (PickPlace, names.PICK_PLACE)]:
             self.io.add_action(act, name)
+        if self.handoff_enabled:
+            self.io.add_service(LocateHand, names.LOCATE_HAND_XY)
+            self.io.add_service(LocateHandDepth, names.LOCATE_HAND_DEPTH)
+            self.io.add_action(HandOff, names.HANDOFF)
 
         self.create_subscription(RobotState, names.ROBOT_STATE, self._on_robot_state, EVENT_QOS,
                                  callback_group=io_group)
@@ -208,7 +214,7 @@ class ControlNode(WorkNode):
             if not tool:
                 self.announce('어떤 공구인지 모르겠어요.')
                 return self._reply(res, False, JobReply.REJECTED, reason=f'unknown tool {req.item_id}')
-            return self._submit(res, Job(JobKind.FETCH, tool, req.source),
+            return self._submit(res, Job(JobKind.FETCH, tool, req.source, {'handoff': self.handoff_enabled}),
                                 f'{self.cfg.tool_name(tool)} 드릴게요.')
         if cmd == Command.TIDY:
             return self._submit(res, Job(JobKind.TIDY, 'user', req.source, {'round': 0}), '정리할게요.')

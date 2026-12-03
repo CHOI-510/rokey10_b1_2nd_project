@@ -70,14 +70,19 @@
 | `/work/vision/locate_hang` | `LocateHang` | 비전 | 걸기 직전 손목 카메라 → 공구 고리 `ring_mm` · 걸쇠 `pin_mm` (base, 같은 프레임). 관제는 그대로 로봇에 전달 |
 | `/work/vision/inspect_board` | `InspectBoard` | 비전 | 카메라 → `HookState[]` (점유·공구 종류·side_view 좌표 `point_mm`) |
 | `/work/vision/capture_image` | `CaptureImage` | 비전 | 카메라 → 요청 이후에 찍힌 사진 1장 |
+| `/work/hand/locate` | `LocateHand` | 손 | 탑뷰 사진 → 손바닥 중심 픽셀과 base XY(mm) |
+| `/work/vision/locate_hand_depth` | `LocateHandDepth` | 비전 | 탑뷰 XY와 접근 완료 TCP → 새 손목 RGB-D의 base XYZ(mm) 및 촬영 시각 |
 | `/work/assembly/judge` | `JudgeAssembly` | 조립 판단 | 제품·단계 ID·사진 → `PASS` / `FAIL` / `UNSURE` + 할 말 |
 | `/work/robot/move_to` | `MoveTo` | 로봇 | 자세 이름 → `reached_posx`. `'board'` + `point_mm` 이면 그 공구 앞 자세를 로봇이 계산 |
 | `/work/robot/pick_place` | `PickPlace` | 로봇 | 공구를 집어서 놓기 |
+| `/work/robot/handoff` | `HandOff` | 로봇 | 공구를 집고 HOME → 측정 자세 → 전달·인수 확인·복귀 |
 | `/work/vision/check` | `CheckVision` | 비전 | 카메라별 영상·depth·보정값·ROI (점검용, 검출 안 함) |
 | `/work/robot/check` · `/work/assembly/check` | `SelfCheck` | 로봇 · 조립 판단 | 움직이지 않는 자체 점검 → `problems` / `warnings` |
 | `/work/robot/recover` | `RecoverRobot` | 로봇 | `SAFE_OFF`(서보 꺼짐)일 때만 서보를 다시 켠다. 움직이지 않음. 관제가 RESUME 때만 부름 |
 
-관제만 부르는 것: 비전·조립 판단·로봇·`ParseCommand`. 비전 응답에는 모두 `success · error_code · reason · origin · stamp` 가 있다.
+관제만 부르는 것: 비전·손·조립 판단·로봇·`ParseCommand`. 비전 응답에는 모두 `success · error_code · reason · origin · stamp` 가 있다.
+
+손 전달의 호출 순서와 단계별 필드는 [관제 손 전달 통합](../work_control/README.md#손-전달-통합)에 정리되어 있다.
 
 | PickPlace | pick_from | place_to | target / hang |
 |---|---|---|---|
@@ -93,7 +98,7 @@
 걸기 보정(`pin - ring`)과 경로 계획은 로봇이 한다.
 
 트레이에서 바로 집는 동작은 없다. 작업자가 다 쓴 공구를 작업대에 놓으면 정리한다.
-- **놓는 자리:** `control.yaml fetch.trays` 중 `poses.yaml` 자세가 있는 첫 칸에 놓는다. **트레이 칸 점유 규칙은 없앴다** (차 있어도 멈추지 않음, 놓는 자리의 공구도 비전이 다른 공구처럼 찾는다 → 정리 대상). `LocateTools.tray_occupied`·`CheckVision.tray_areas_set` 필드는 호환용으로 남아 있고 쓰지 않는다. 방금 건넨 공구가 놓는 자리에서 `fetch.handed_radius_mm` 안에 있으면 다시 집지 않는다. 나중에 손 위치(MediaPipe)로 건네기로 바뀔 자리.
+- **놓는 자리:** `control.yaml fetch.trays` 중 `poses.yaml` 자세가 있는 첫 칸에 놓는다. **트레이 칸 점유 규칙은 없앴다** (차 있어도 멈추지 않음, 놓는 자리의 공구도 비전이 다른 공구처럼 찾는다 → 정리 대상). `LocateTools.tray_occupied`·`CheckVision.tray_areas_set` 필드는 호환용으로 남아 있고 쓰지 않는다. 방금 건넨 공구가 놓는 자리에서 `fetch.handed_radius_mm` 안에 있으면 다시 집지 않는다. `handoff:=true`인 경우 직접 공구 요청은 손 전달 순서를 따른다.
   다 차 있으면 **집기 전에** 작업자에게 알리고 그 작업만 HOLD 한다 (겹쳐 놓지 않음). 놓는 자세가 비어 있는(null) 칸은 쓰지 않는다.
 - **후크:** 어느 공구든 빈 후크 아무 데나(`board.yaml hooks` 순서로 첫 빈 후크) 건다. side_view 는 어느 후크가 비었는지·무슨 공구가 걸렸는지만 보고, 후크 위치는 `board.yaml` 고정값을 `HookState.point_mm` 으로 준다. 위치가 없는 후크로는 꺼내거나 걸지 않는다.
 - **타공판에서 꺼내기:** 관제가 먼저 `MoveTo('board')`(그 후크 위치의 y, z + x = `robot.yaml board.view_x_mm`, 노드가 계산. 손목 depth 측정 위치)로 보내고, 비전이 손목 RealSense depth 로 잡을 점(3D)을 잰다(`hook_refine`). 그 점을 `PickPlace(HOOK → TRAY).target` 으로 보내면 로봇은 들어가 잡고 빼기만 한다. **카메라는 비전, 로봇은 동작만.**

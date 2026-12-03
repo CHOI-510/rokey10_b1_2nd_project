@@ -7,10 +7,11 @@ from contextlib import contextmanager
 
 from work_common import names
 from work_common.errors import ErrorCode
+from work_common.stamps import to_ns
 from work_common.types import Level, Origin, Outcome, ToolLocation, Verdict
 from work_interfaces.action import MoveTo, PickPlace
 from work_interfaces.msg import GraspTarget
-from work_interfaces.srv import CaptureImage, InspectBoard, JudgeAssembly, LocateHang, LocateTools
+from work_interfaces.srv import CaptureImage, InspectBoard, JudgeAssembly, LocateHand, LocateHandDepth, LocateHang, LocateTools
 
 from ..clients import CallError
 from ..startup import POINT_POSES
@@ -92,6 +93,32 @@ class TaskContext:
     def _need_real(self, origin, what):
         if self.node.mode == 'real' and origin != Origin.REAL.value:
             hold(f'origin_mismatch: mode=real {what}={origin}')
+
+    def locate_hand_xy(self):
+        view = 'top_view'
+        picture = self._call(names.CAPTURE_IMAGE, CaptureImage.Request(job_id=self.job.job_id, view_id=view))
+        self._need_real(picture.origin, '탑뷰 사진')
+        stamp = to_ns(picture.image.header.stamp)
+        if not picture.image.data or stamp <= self.io.settled_at:
+            hold('handoff: HOME 도착 이후의 탑뷰 사진이 필요합니다')
+        reply = self._call(names.LOCATE_HAND_XY, LocateHand.Request(
+            job_id=self.job.job_id, view_id=view, image=picture.image))
+        self._need_real(reply.origin, '손 XY')
+        xy = list(reply.point_mm[:2])
+        if not (reply.found and reply.palm_open and reply.has_point and to_ns(reply.stamp) == stamp
+                and all(math.isfinite(value) for value in xy)):
+            hold(f'handoff: 사용할 손 XY가 없습니다 ({reply.reason})')
+        self.origins.update((picture.origin, reply.origin))
+        return xy
+
+    def locate_hand_depth(self, xy, pose):
+        reply = self._call(names.LOCATE_HAND_DEPTH, LocateHandDepth.Request(
+            job_id=self.job.job_id, view_id='robot_view', xy_mm=xy, capture_posx=pose))
+        self._need_real(reply.origin, '손 XYZ')
+        if to_ns(reply.stamp) <= self.io.settled_at or not all(math.isfinite(v) for v in reply.point_mm):
+            hold('handoff: 촬영 자세 도착 이후의 유효한 손 XYZ가 필요합니다')
+        self.origins.add(reply.origin)
+        return reply
 
     def inspect_board(self, after_motion=False):
         """after_motion: 로봇이 공구를 옮긴 뒤의 확인 -> 확인 자체가 실패해도 큐를 멈춘다."""
@@ -270,6 +297,15 @@ class TaskContext:
             if e.pause:                    # 공구가 그리퍼에 있거나 떨어졌을 수 있음
                 self.world.set_tool(tool, ToolLocation.UNKNOWN)
             raise
+
+    def handoff_action(self, goal, holding=False):
+        self.node.at_pose = None
+        self._wait_robot(holding=holding)
+        origin = self.node.robot.summary()[0]
+        if ((self.node.mode == 'real' and origin != Origin.REAL.value)
+                or (origin != Origin.FAKE.value and self.origins != {Origin.REAL.value})):
+            hold(f'origin_mismatch: robot={origin} vision={sorted(self.origins)}')
+        return self._run(names.HANDOFF, goal, self.t['pick_place'])
 
     def _run(self, name, goal, timeout):
         def feedback(msg):
