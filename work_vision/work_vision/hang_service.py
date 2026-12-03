@@ -1,5 +1,5 @@
 """Existing LocateHang callback adapter. No new ROS interface."""
-from copy import deepcopy
+import time
 import numpy as np
 from work_common import geometry as g
 from work_common.errors import ErrorCode
@@ -7,10 +7,11 @@ from .cameras import FrameError
 from .hang_analyzer import analyze_hang
 from .hang_board_depth import BoardDepthError
 from .hang_geometry import HangCalibrationError, HangMeasurementError, array
-from .hang_settings import CONFIG
+from .hang_settings import hang_config
 
 
 def locate_hang_offset(node, req, res):
+    started = time.perf_counter()
     view = req.view_id
     if req.hook_id not in node.cfg.hooks:
         return node._fail(res, ErrorCode.INVALID_REQUEST, 'unknown hook')
@@ -25,11 +26,12 @@ def locate_hang_offset(node, req, res):
     except HangCalibrationError as e:
         return node._fail(res, ErrorCode.INVALID_REQUEST,str(e))
     try:
-        cfg = deepcopy(CONFIG)
+        cfg = hang_config(node.cfg)
         if not cfg['validated'] or not cfg['rectified_rgb']:
             raise HangCalibrationError('hang settings not validated / RGB geometry not verified')
         frame = node._frame(view,depth=True)
-        result = analyze_hang(node.hang_det.run(frame.color),frame.color.shape,frame.K,
+        detections = list(node.hang_det.run(frame.color))
+        result = analyze_hang(detections,frame.color.shape,frame.K,
                               g.posx_to_matrix(pose),node.geometry[view].T_tcp_cam,
                               req.hook_id,cfg,depth=frame.depth,depth_scale_m=frame.depth_scale_m)
         # Match the intended hook using the existing control tolerance and coordinate.
@@ -50,4 +52,13 @@ def locate_hang_offset(node, req, res):
     except Exception as e:
         return node._fail(res,ErrorCode.INTERNAL,f'hang: {e}')
     res.ring_mm,res.pin_mm,res.confidence = result.ring_mm,result.pin_mm,result.confidence
+    node.event(
+        f'locate_hang {view} {req.hook_id}: '
+        f'detections={len(detections)} '
+        f'ring={np.round(result.ring_mm, 1).tolist()} '
+        f'pin={np.round(result.pin_mm, 1).tolist()} '
+        f'conf={result.confidence:.2f} '
+        f'elapsed={time.perf_counter() - started:.3f}s',
+        'INFO', 'VISION', req.job_id
+    )
     return node._ok(res)

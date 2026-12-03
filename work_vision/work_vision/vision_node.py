@@ -7,6 +7,7 @@
   CheckVision  : 관제 시작 점검. 카메라별 영상·depth·보정값·후크 ROI 와 모델 상태 (로봇은 움직이지 않음)"""
 
 import os
+import time
 
 import cv2
 import numpy as np
@@ -21,6 +22,7 @@ from work_common.types import Origin
 from work_interfaces.msg import HookState, ViewCheck
 from work_interfaces.srv import CaptureImage, CheckVision, InspectBoard, LocateHang, LocateTools
 
+from .hang_settings import hang_ready
 from .board import hook_state
 from .cameras import CameraHub, FrameError
 from .data import LOOP_CLASS, PIN_CLASS, RING_CLASS
@@ -104,6 +106,75 @@ class VisionNode(WorkNode):
         return self.hub.wait(view, after, self.settle_s + self.frame_timeout_s, depth)
 
     def inspect_board(self, req, res):
+        started = time.perf_counter()
+        if req.view_id != 'side_view':
+            return self._inspect_board_original(req, res)
+        from .board import board_options, deduplicate, temporal_state, validate_rois
+        view = req.view_id
+        if view not in self.cfg.cameras:
+            return self._fail(res, ErrorCode.VIEW_NOT_SUPPORTED, view)
+        if not self.tool_det.ready:
+            return self._fail(res, ErrorCode.NOT_IMPLEMENTED, 'tool_model not loaded')
+        rois = self._hook_rois(view)
+        if not rois:
+            return self._fail(res, ErrorCode.NO_CALIBRATION, f'cameras.yaml {view}.hook_rois')
+        opts = self.cfg.cameras[view].get('board_detection') or {}
+        try:
+            count, iou, in_hook, blocked, conf = board_options(opts, float(self.cfg.load('cameras')['min_confidence']))
+            budget = float(opts.get('budget_s', 7.0))
+            if not np.isfinite(budget) or budget <= 0:
+                raise ValueError('board budget_s must be positive')
+        except (ValueError, TypeError) as e:
+            return self._fail(res, ErrorCode.NO_CALIBRATION, str(e))
+        histories = {key: [] for key in rois}
+        deadline = time.monotonic() + budget
+        after = self.get_clock().now().nanoseconds + int(self.settle_s * 1e9)
+        try:
+            for i in range(count):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise FrameError(ErrorCode.STALE_FRAME, 'InspectBoard budget exceeded')
+                frame = self.hub.wait(view, after, min(left, self.frame_timeout_s + (self.settle_s if i == 0 else 0)))
+                stamp = frame.header.stamp.sec * 1000000000 + frame.header.stamp.nanosec
+                if stamp < after:
+                    raise FrameError(ErrorCode.STALE_FRAME, 'InspectBoard stale/duplicate frame')
+                after = stamp + 1
+                validate_rois(rois, frame.color.shape)
+                if view == 'side_view' and frame.color.shape[:2] != (480, 640):
+                    raise ValueError('Side View ROI requires 640x480 image')
+                dets = self._ignore(view, self.tool_det.run(frame.color))
+                dets = deduplicate([d for d in dets if d.confidence >= conf], iou)
+                for key, roi in rois.items():
+                    histories[key].append(hook_state(roi, dets, LOOP_CLASS, in_hook, blocked))
+                if time.monotonic() > deadline:
+                    raise FrameError(ErrorCode.STALE_FRAME, 'InspectBoard inference budget exceeded')
+        except FrameError as e:
+            return self._fail(res, e.code, e.reason)
+        except ValueError as e:
+            return self._fail(res, ErrorCode.NO_CALIBRATION, str(e))
+        for hook_id, history in histories.items():
+            occupied, class_id, conf = temporal_state(history, count)
+            state = HookState(hook_id=hook_id, occupied=occupied, class_id=class_id, confidence=conf)
+            pos = self.cfg.hook_pos(hook_id)
+            if pos and (class_id or not occupied):
+                state.point_mm, state.has_point = pos, True
+            res.hooks.append(state)
+        summary = '; '.join(
+            f'{h.hook_id}:'
+            f'{h.class_id or ("BLOCKED" if h.occupied else "EMPTY")}'
+            f' conf={h.confidence:.2f}'
+            f' point={list(h.point_mm) if h.has_point else None}'
+            for h in res.hooks
+        )
+        self.event(
+            f'inspect_board {req.view_id}: '
+            f'hooks={len(res.hooks)} [{summary}] '
+            f'elapsed={time.perf_counter() - started:.3f}s',
+            'INFO', 'VISION', req.job_id
+        )
+        return self._ok(res)
+
+    def _inspect_board_original(self, req, res):
         if req.view_id not in self.cfg.cameras:
             return self._fail(res, ErrorCode.VIEW_NOT_SUPPORTED, req.view_id)
         if not self.tool_det.ready:
@@ -130,6 +201,7 @@ class VisionNode(WorkNode):
         return {h: rois[h] for h in self.cfg.hooks if rois.get(h)}
 
     def locate(self, req, res):
+        started = time.perf_counter()
         view, tray = req.view_id, self.cfg.tray_areas()
         if view not in self.cfg.cameras:
             return self._fail(res, ErrorCode.VIEW_NOT_SUPPORTED, view)
@@ -153,6 +225,18 @@ class VisionNode(WorkNode):
             return self._fail(res, code, '; '.join(failed))
         if failed:
             self.event(f'좌표 계산 실패: {"; ".join(failed)}', 'WARN', 'VISION', req.job_id)
+        summary = '; '.join(
+            f'{t.class_id} conf={t.confidence:.2f} '
+            f'point={tuple(round(v, 1) for v in t.point_mm)} '
+            f'yaw={t.yaw_deg:.1f}'
+            for t in res.targets
+        )
+        self.event(
+            f'locate {view}: targets={len(res.targets)} '
+            f'[{summary}] tray={list(res.tray_occupied)} '
+            f'elapsed={time.perf_counter() - started:.3f}s',
+            'INFO', 'VISION', req.job_id
+        )
         return self._ok(res)
 
     def _find_targets(self, view, geo, frame, tray, want, res):
@@ -199,6 +283,7 @@ class VisionNode(WorkNode):
         return locate_hang_offset(self, req, res)
 
     def capture_image(self, req, res):
+        started = time.perf_counter()
         if req.view_id not in self.cfg.cameras:
             return self._fail(res, ErrorCode.VIEW_NOT_SUPPORTED, req.view_id)
         try:
@@ -209,13 +294,20 @@ class VisionNode(WorkNode):
         if not ok:
             return self._fail(res, ErrorCode.INTERNAL, 'jpeg 변환 실패')
         res.image = CompressedImage(header=frame.header, format='jpeg', data=jpg.tobytes())
+        self.event(
+            f'capture_image {req.view_id}: '
+            f'size={frame.color.shape[1]}x{frame.color.shape[0]} '
+            f'jpeg_bytes={len(jpg)} '
+            f'elapsed={time.perf_counter() - started:.3f}s',
+            'INFO', 'VISION', req.job_id
+        )
         return self._ok(res)
 
 
     def check(self, req, res):
         """관제 시작 점검. 카메라마다 최근 영상(1초 이내)이 오는지, 손목 카메라는 depth 까지, 보정값·ROI 가 있는지."""
         res.model_ready = self.tool_det.ready
-        res.hang_model_ready = self.hang_det.ready
+        res.hang_model_ready = self.hang_det.ready and hang_ready(self.cfg)
         res.tray_areas_set = bool(self.cfg.tray_areas())     # 놓을 칸이 하나도 없으면(자세가 비어 있음 등) 공구를 건넬 수 없다
         recent = max(1.0, self.settle_s + 0.5)                     # udp 는 받은 시각이라 조금 더 넓게
         for view in list(req.view_ids) or list(self.cfg.cameras):

@@ -12,3 +12,26 @@ CONFIG = dict(
                min_valid_ratio=.30, max_spread_mm=8., min_span_px=20,
                min_plane_ratio=.50),
 )
+
+
+def _merge(base, over):
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _merge(base[k], v)
+        elif v is not None:
+            base[k] = v
+    return base
+
+
+def hang_config(cfg):
+    from copy import deepcopy
+    over = cfg.load('cameras').get('hang') if cfg is not None else None
+    return _merge(deepcopy(CONFIG), over)
+
+
+def hang_ready(cfg):
+    c = hang_config(cfg)
+    return (
+        c.get('validated') is True
+        and c.get('rectified_rgb') is True
+    )
