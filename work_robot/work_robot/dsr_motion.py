@@ -44,7 +44,8 @@ DEFAULTS = {
               'tip_board_clear_mm': 1.5, 'max_standoff_mm': 120.0, 'lift_force_abort_n': 35.0, 'lift_mm': 30.0},
     'place': {'clear_mm': 100.0, 'slow_mm': 5.0, 'slow_vel': [5, 10], 'slow_acc': [20, 20], 'contact': True,
               'probe_mm': 20.0, 'contact_n': 6.0, 'settle_s': 0.3, 'release_delay_s': 0.2},
-    'table': {'approach_mm': 100.0, 'grasp_dz_mm': 24.0, 'lift_mm': 100.0, 'yaw_offset_deg': -90.0},
+    'table': {'approach_mm': 100.0, 'grasp_dz_mm': 24.0, 'lift_mm': 100.0, 'yaw_offset_deg': -90.0,
+              'grip_depth_mm': 20.0, 'max_top_mm': 80.0},
     'moveit': {'enabled': True, 'required': True, 'group': 'manipulator', 'vel_scale': 0.2, 'acc_scale': 0.2,
                'planning_time': 5.0, 'attempts': 3, 'max_points': 12, 'ik_candidates': 3, 'settle_s': 3.0,
                'ompl_execute': False,
@@ -917,13 +918,28 @@ class DsrMotion(Motion):
         """그리퍼 아래, 툴 +X = yaw_deg + yaw_offset_deg(-90) -> 손잡이 -> 머리 방향이 툴 -Y (손목 카메라 반대쪽).
         우리 RG2 는 손가락이 툴 X 로 벌어지고 카메라가 툴 +Y 쪽이라, 이렇게 잡아야 손잡이를 가로질러 쥐고
         걸기 자세(hang_view [0, 90, 90], 툴 +Y = 위)에서 머리가 아래 · 고리가 위가 된다.
-        잡는 높이 = (top_view table_z_mm 있으면 그것, 없으면 point z) + grasp_dz_mm.
-        grasp_dz_mm 25: 닫힌 핑거 끝이 TCP 보다 22 mm 앞 -> 작업대 위 약 3 mm (가정값, 저속 확인)."""
+        잡는 높이 (TCP z) = max(작업대 바닥 기준, 잰 윗면 기준). 단일 · 겹친 공구를 따로 나누지 않는다.
+          바닥 기준 = 작업대 윗면(top_view table_z_mm) + grasp_dz_mm (24: 핑거 끝 약 2 mm 위)
+          윗면 기준 = point z(손목 depth 로 잰 공구 윗면, table_refine) - grip_depth_mm + 핑거 끝 앞 거리(board.finger_tip_ahead_mm)
+                      -> 핑거 끝이 잰 윗면보다 grip_depth_mm 아래. 얇은 공구 하나면 바닥 기준이 이기고,
+                         다른 공구 위에 얹힌 공구는 윗면 기준으로 그 높이에서 잡는다 (아래 공구에 핑거가 닿지 않게)
+          point z 가 작업대보다 max_top_mm 넘게 높으면 depth 오류로 보고 움직이기 전에 거절.
+          table_z_mm 가 없으면 예전처럼 point z + grasp_dz_mm."""
         self._need()
         t = self.p['table']
         table_z = (self.cfg.cameras.get('top_view') or {}).get('table_z_mm')
-        base_z = float(table_z) if table_z is not None else float(target.point_mm[2])
-        grasp = down_pose(target.point_mm, float(target.yaw_deg) + float(t['yaw_offset_deg']), base_z + float(t['grasp_dz_mm']))
+        top = float(target.point_mm[2])
+        if table_z is None:
+            z = top + float(t['grasp_dz_mm'])
+        else:
+            if top - float(table_z) > float(t['max_top_mm']):
+                raise MotionError('CHECK', f'잰 공구 윗면 z {top:.1f} 이 작업대({float(table_z):.1f})보다 '
+                                  f'{float(t["max_top_mm"]):.0f} mm 넘게 높음 - depth 확인', ErrorCode.INVALID_REQUEST)
+            floor = float(table_z) + float(t['grasp_dz_mm'])
+            z = max(floor, top - float(t['grip_depth_mm']) + float(self.p['board']['finger_tip_ahead_mm']))
+            if z > floor:
+                self._info(f'table_grasp: 잰 윗면 z {top:.1f} -> 잡는 TCP z {z:.1f} (바닥 기준 {floor:.1f} 보다 높음)')
+        grasp = down_pose(target.point_mm, float(target.yaw_deg) + float(t['yaw_offset_deg']), z)
         above = shifted(grasp, dz=float(t['approach_mm']))
         self.check_pose('table_grasp', grasp)
         self.check_pose('table_above', above)

@@ -225,6 +225,21 @@ def test_down_pose_points_tool_x_along_yaw():
     assert zyz_matrix(*VIEW[3:])[:, 1] == pytest.approx([0, 0, 1], abs=1e-9)     # 툴 y = 위 (카메라가 그리퍼 위)
 
 
+def test_table_grasp_height_from_measured_top():
+    """잡는 높이 = max(작업대 + 24, 잰 윗면 - grip_depth 20 + 핑거 끝 22). 단일 · 겹친 공구를 나누지 않는다."""
+    table = 27.2
+    for top, want in ((27.2, table + 24), (47.0, table + 24), (60.0, 62.0), (85.0, 87.0)):   # 위 카메라 값 · 얇은 공구 · 두꺼운 · 얹힌 공구
+        m = motion(pose=[400.0, 0.0, 200.0, 0.0, 180.0, 90.0])
+        m.cfg.cameras.setdefault('top_view', {})['table_z_mm'] = table
+        m.approach_table(GraspTarget(point_mm=[400.0, 0.0, top], yaw_deg=0.0, heading_known=True), TOOL)
+        assert m.dr.pose[2] == pytest.approx(want)
+    m = motion(pose=[400.0, 0.0, 200.0, 0.0, 180.0, 90.0])
+    m.cfg.cameras.setdefault('top_view', {})['table_z_mm'] = table
+    with pytest.raises(MotionError) as e:                                 # 작업대보다 80 mm 넘게 높음 -> depth 오류
+        m.approach_table(GraspTarget(point_mm=[400.0, 0.0, table + 81.0], yaw_deg=0.0, heading_known=True), TOOL)
+    assert e.value.stage == 'CHECK' and m.dr.log == []
+
+
 def test_table_grasp_puts_head_away_from_camera():
     """손잡이 -> 머리(yaw) = 툴 -Y (카메라 반대), 손가락(툴 X)은 공구 축에 수직. 걸기 자세에서는 툴 +Y = 위 -> 고리가 위."""
     for yaw in (0.0, 30.0, 135.0, 270.0):
