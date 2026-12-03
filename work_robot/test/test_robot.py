@@ -115,6 +115,8 @@ def target(x=400.0, yaw=0.0):
 def test_full_sequences(node):
     assert node.do_pick_place(pick()).success
     assert node.motion.calls == ['approach_board', 'grip', 'leave_board', 'place_tray', 'release', 'retreat']
+    place = [a for n, a in node.motion.args if n == 'place_tray'][-1]
+    assert place[0] == POSE                                        # 놓는 자리 = TCP 6개 (('posx', ...) 가 아니라)
     node.motion.calls.clear()
     view = node.do_pick_place(pick(place_to='HANG_VIEW', place_id='H01', hook_mm=HOOK, **target()))
     assert view.success and list(view.reached_posx) == POSE
@@ -371,6 +373,12 @@ def test_shutdown_during_motion_tries_to_stop(node):
 
 
 # ---------------- 움직이기 전 실패 · 공구 전달 · 점검
+def test_tray_given_as_joints_is_refused_before_moving(node):
+    node.cfg.poses['tray'] = {'joints': [0, -55, 116, 0, 85, 90]}
+    r = node.do_pick_place(pick())
+    assert not r.success and r.failed_stage == 'CHECK' and node.motion.calls == []
+
+
 def test_joint_pose_in_poses_yaml_goes_by_joints(node):
     """poses.yaml 한 곳: {joints: [...]} 면 move_joints (작업영역 검사 대신 관절값), 리스트면 move_to."""
     node.cfg.poses['home'] = {'joints': [0, -55, 116, 0, 85, 90]}

@@ -305,14 +305,21 @@ def test_held_tool_is_attached_while_holding():
 
 
 def test_hang_view_goes_via_board_facing_tilt():
-    """작업대에서 잡은 뒤 촬영 자세로: 먼저 잡은 자리 위(촬영 높이)에서 [0, 180, 90] 으로 맞추고 -> 촬영 자세 (b 만 꺾기).
-    잡은 yaw 와 상관없이 같은 경유 (2026-12-03 실물: yaw 14 에서 공구가 작업자 구역 쪽으로 휘둘려 계획 실패)."""
-    for yaw_c in (14.0, 203.0):
-        m = motion(pose=[486.0, -4.0, 151.0, 0.0, 180.0, yaw_c])
+    """작업대에서 잡은 뒤 촬영 자세로: poses.yaml hang_via 고정 자세 [450, 0, 325, 0, 180, 90] 을 거쳐 -> 촬영 자세 (b 만 꺾기).
+    잡은 자리와 상관없이 같은 경유 (2026-12-03 실물: 매트 앞쪽은 z 299 위로 못 올라가고, x 550 근처는 J5 143 거부)."""
+    via = [450.0, 0.0, 325.0, 0.0, 180.0, 90.0]
+    for pose in ([486.0, -4.0, 151.0, 0.0, 180.0, 14.0], [723.0, 200.0, 151.0, 0.0, 180.0, 203.0]):
+        m = motion(pose=pose)
+        m.cfg.poses['hang_via'] = via
         m.to_hang_view(TOOL, [700.0, 65.0, 325.0, 0.0, 90.0, 90.0])
-        assert moves(m) == [('movej', [486.0, -4.0, 325.0]), ('movej', [700.0, 65.0, 325.0])]
+        assert moves(m) == [('movej', [450.0, 0.0, 325.0]), ('movej', [700.0, 65.0, 325.0])]
         assert m.dr.log[-2][1][3:] == [0.0, 180.0, 90.0]
     m = motion(pose=[650.0, 65.0, 325.0, 0.0, 95.0, 90.0])               # 이미 판 방향 (판에서 꺼낸 뒤 등) -> 경유 없음
+    m.cfg.poses['hang_via'] = via
+    m.to_hang_view(TOOL, [700.0, 65.0, 325.0, 0.0, 90.0, 90.0])
+    assert moves(m) == [('movej', [700.0, 65.0, 325.0])]
+    m = motion(pose=[486.0, -4.0, 151.0, 0.0, 180.0, 14.0])              # poses.yaml 에 hang_via 가 없으면 바로
+    m.cfg.poses.pop('hang_via', None)
     m.to_hang_view(TOOL, [700.0, 65.0, 325.0, 0.0, 90.0, 90.0])
     assert moves(m) == [('movej', [700.0, 65.0, 325.0])]
 
@@ -355,10 +362,10 @@ def test_joint_solutions_beyond_controller_limit_are_not_used():
 
     def ikin(pose, sol, ref):                                          # 해 0: J3 135.1 (거부됨), 해 1: J3 120
         m.dr.qs = getattr(m.dr, 'qs', []) + [list(pose)]
-        return [float(len(m.dr.qs)), 0.0, 135.1 if sol == 0 else 120.0, 0.0, 0.0, 0.0]
+        return [float(len(m.dr.qs)), 0.0, 135.1 if sol == 0 else 120.0, 0.0, 143.2 if sol == 1 else 100.0, 0.0]   # 해 1: J5 143.2
     m.dr.ikin = ikin
     qs = m._joint_targets([500.0, 0.0, 400.0, 0.0, 90.0, 90.0])
-    assert qs and all(abs(q[2]) <= 134.5 for q in qs)
+    assert qs and all(abs(q[2]) <= 134.5 and abs(q[4]) <= 134.5 for q in qs)
 
     def ikin_over(pose, sol, ref):                                     # 모든 해가 J3 140
         m.dr.qs = getattr(m.dr, 'qs', []) + [list(pose)]

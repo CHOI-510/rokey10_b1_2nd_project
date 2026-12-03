@@ -19,8 +19,8 @@ joint_limits:
     has_acceleration_limits: true
     max_acceleration: 2.618
     has_position_limits: true
-    min_position: -6.2832   # -360 deg
-    max_position: 6.2832
+    min_position: -1.6581   # -95 deg (티치펜던트 관절 범위, 매뉴얼 v3.7.1)
+    max_position: 1.6581
   joint_3:
     has_velocity_limits: true
     max_velocity: 3.14
@@ -43,8 +43,8 @@ joint_limits:
     has_acceleration_limits: true
     max_acceleration: 3.927
     has_position_limits: true
-    min_position: -6.2832   # -360 deg
-    max_position: 6.2832
+    min_position: -2.3562   # -135 deg (티치펜던트 관절 범위, 알람 1207 2026-12-03)
+    max_position: 2.3562
   joint_6:
     has_velocity_limits: true
     max_velocity: 3.927
