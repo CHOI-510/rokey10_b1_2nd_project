@@ -23,6 +23,7 @@ setup(
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
+            'assembly_stage_node = work_assembly.assembly_stage_node:main',
             'assembly_node = work_assembly.assembly_node:main',
             'try_judge = work_assembly.try_judge:main',
         ],

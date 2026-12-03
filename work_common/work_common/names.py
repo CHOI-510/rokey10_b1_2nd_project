@@ -19,6 +19,7 @@ LOCATE_HANG = '/work/vision/locate_hang'      # 걸기 직전 손목 카메라: 
 CAPTURE_IMAGE = '/work/vision/capture_image'
 PARSE_COMMAND = '/work/voice/parse_command'
 JUDGE_ASSEMBLY = '/work/assembly/judge'
+ASSEMBLY_STAGE = '/work/assembly/stage'
 LOCATE_HAND = '/work/hands/locate'           # 작업자 손 찾기 (실험 기능, launch hands:=true)
 # preflight (로봇을 움직이지 않는 점검)
 CHECK_VISION = '/work/vision/check'

@@ -21,6 +21,13 @@ ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설�
     'vision': ('auto', AUTO, '실제 비전'),
     'robot': ('auto', AUTO, '실제 로봇'),
     'assembly': ('auto', AUTO, '실제 조립 판단 (GPT-4o, API 비용 발생)'),
+    'assembly_monitor': ('false', BOOL, '1~5단계 조립 상태 관측'),
+    'assembly_stage_backend': ('yolo', ('yolo', 'smolvlm2'), '조립 상태 모델'),
+    'assembly_stage_model': ('', None, 'YOLO 가중치 또는 SmolVLM2 어댑터 절대 경로'),
+    'assembly_stage_topic': ('/camera/robot_view/image_raw', None, '조립 상태 카메라 토픽'),
+    'assembly_stage_format': ('raw', ('raw', 'compressed'), '조립 상태 카메라 형식'),
+    'assembly_stage_roi': ('[0.0, 0.0, 1.0, 1.0]', None, '조립 상태 ROI [left, top, right, bottom]'),
+    'assembly_stage_python': ('', None, '조립 상태 모델 가상환경 Python 경로 (선택)'),
     'bringup': ('auto', AUTO, '두산 로봇 드라이버 (robot.launch.py, OnRobot 드라이버 없이). auto: 실제 로봇일 때'),
     'robot_mode': ('real', ('real', 'virtual'), 'bringup 대상: real 실제 로봇 / virtual 두산 에뮬레이터'),
     'robot_host': ('default', None, 'bringup 로봇 IP (default: real 192.168.1.100 / virtual 127.0.0.1)'),
@@ -67,6 +74,8 @@ def read_args(given):
         problems.append(f'robot_host:={a["robot_host"]!r} 는 쓸 수 없음')
     if not a['rosbridge_port'].isdigit() or not 1 <= int(a['rosbridge_port']) <= 65535:
         problems.append(f'rosbridge_port:={a["rosbridge_port"]} 는 1~65535 이어야 함')
+    if a['assembly_monitor'] == 'true' and not os.path.exists(os.path.expanduser(a['assembly_stage_model'])):
+        problems.append('assembly_stage_model에 존재하는 모델 경로를 지정해야 함')
     if problems:
         raise ValueError('실행 인자 오류\n- ' + '\n- '.join(problems))
     for name in ('vision', 'robot', 'assembly'):
@@ -194,6 +203,13 @@ def build(a):
         out.append(node('work_vision', 'vision_node', real, camera, {'tool_model': a['tool_model'], 'hang_model': a['hang_model']}))
     if a['robot']:
         out.append(node('work_robot', 'robot_node', real))
+    if a['assembly_monitor']:
+        out.append(Node(package='work_assembly', executable='assembly_stage_node', output='screen',
+                        prefix=a['assembly_stage_python'], parameters=[{
+                            'backend': a['assembly_stage_backend'], 'model_path': a['assembly_stage_model'],
+                            'camera_topic': a['assembly_stage_topic'], 'source': a['assembly_stage_format'],
+                            'roi': ParameterValue(a['assembly_stage_roi'], value_type=list[float]),
+                        }]))
     if a['assembly']:
         out.append(node('work_assembly', 'assembly_node', real))
     if a['mode'] == 'fake' and not (a['vision'] and a['robot'] and a['assembly']):
