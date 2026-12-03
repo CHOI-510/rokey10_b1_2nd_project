@@ -12,7 +12,8 @@ work_interfaces/GraspTarget target
 # APPROACH: base XY(mm) 위에서 손목 RGB-D로 측정할 자세에 정지. 공구는 계속 파지.
 float64[2] xy_mm
 # TRANSFER: 손목 비전이 검증한 base XYZ(mm)와 촬영 시각.
-# 로봇은 현재 손/경로의 유효성을 확인하고 인수를 확인한 뒤 그리퍼를 열고 복귀한다.
+# 로봇은 손 좌표와 자세를 검사하고 손 앞으로 공구를 내민 뒤 그리퍼를 열고 복귀한다.
+# 사람이 공구를 잡았는지는 감지하지 않는다. 관제가 그리퍼를 열기 전에 "잡아 주세요"를 안내한다.
 float64[3] point_mm
 builtin_interfaces/Time stamp
 ---
@@ -21,7 +22,7 @@ int32 error_code
 string message
 bool motion_started
 float64[6] reached_posx          # APPROACH 도착 자세 (base TCP, mm/deg)
-bool received                    # 로봇이 인수를 확인하고 그리퍼를 열었을 때 true
+bool received                    # 그리퍼를 열고 복귀까지 마쳤을 때 true (사람이 잡았는지는 감지하지 않음)
 ---
 string stage
 uint8 progress
