@@ -48,7 +48,7 @@ class WorkHand(Node):
             if not (0.0 <= min_hand <= 1.0 and 0.0 <= min_handedness <= 1.0):
                 raise ValueError('신뢰도 기준은 0과 1 사이여야 합니다')
             self.matrix, self.plane_z_mm = load_top_view(config_dir)
-            reject_multiple = self.declare_parameter('reject_multiple', False).value
+            reject_multiple = self.declare_parameter('reject_multiple', True).value
             self.detector = PalmDetector(model_path, min_hand, min_handedness, reject_multiple)
             self.create_service(LocateHand, names.LOCATE_HAND_XY, self.locate)
         except Exception:

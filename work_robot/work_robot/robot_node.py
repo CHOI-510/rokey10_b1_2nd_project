@@ -10,6 +10,7 @@
 하던 동작을 끝내고(ROBOT_SAFETY_STOP) 새 goal 을 받지 않는다. SAFE_OFF 는 관제가 요청할 때만 서보를 다시 켠다.
 이 노드나 PC 가 꺼지면 소프트웨어로는 멈출 수 없다. 물리 비상정지 장치는 별도로 반드시 둔다."""
 import math
+import os
 import threading
 import time
 
@@ -25,7 +26,8 @@ from work_common.errors import ErrorCode
 from work_common.node_base import WorkNode, run_node
 from work_common.qos import EVENT_QOS, HEARTBEAT_QOS
 from work_common.types import SAFETY_HALT, Origin, RobotGrip, RobotMotion, RobotSafety
-from work_interfaces.action import MoveTo, PickPlace
+from work_interfaces.action import MoveTo, PickPlace, HandOff
+from .handoff import Handoff
 from work_interfaces.msg import RobotState
 from work_interfaces.srv import RecoverRobot, SelfCheck
 
@@ -62,6 +64,12 @@ class RobotNode(WorkNode):
                   cancel_callback=self.on_cancel)
         self._servers = [ActionServer(self, MoveTo, names.MOVE_TO, self.do_move_to, **kw),
                          ActionServer(self, PickPlace, names.PICK_PLACE, self.do_pick_place, **kw)]
+        # Deliberately no real handoff endpoint by default; fake_world provides full simulated flow.
+        self.handoff = None
+        if self.declare_parameter('handoff_commissioning', os.getenv('WORK_HANDOFF_COMMISSIONING', '') == '1').value:
+            self.handoff = Handoff(self)
+            self._servers.append(ActionServer(self, HandOff, names.HANDOFF, self.handoff.execute, **kw))
+            self.event('HandOff commissioning only: dummy target; TRANSFER will not move or release', 'WARN', 'HANDOFF')
         self.create_service(SelfCheck, names.CHECK_ROBOT, self.on_check, callback_group=ReentrantCallbackGroup())
         self.create_service(RecoverRobot, names.RECOVER_ROBOT, self.on_recover, callback_group=ReentrantCallbackGroup())
         # executor 가 막혀도 감시는 돌도록 타이머가 아닌 스레드로 (막히면 신호도 못 받으므로 멈추게 된다)
