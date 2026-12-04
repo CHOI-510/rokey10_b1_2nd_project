@@ -14,7 +14,7 @@ from work_robot.motion import HandoffDescentError, Motion, MotionError
 
 
 HOME = [169., 6., 276., 0., 146., 90.]
-SCAN = [450., -180., 150., 0., 180., 90.]           # robot.yaml handoff.scan_z_mm 150, 카메라 오프셋 없음 (손 xy 위)
+SCAN = [450., -180., 194.47, 0., 180., 90.]        # robot.yaml handoff.scan_z_mm 194.47
 
 
 class FakeMotion(Motion):
@@ -108,7 +108,7 @@ def test_contact_preserves_grip_and_same_job_can_approach_again():
     assert result.error_code == ErrorCode.HANDOFF_RETRY_READY
     assert list(result.reached_posx) == HOME
     assert [call[0] for call in motion.calls] == ['handoff_over', 'handoff_down', 'handoff_recovery_up', 'home']
-    assert motion.calls[2][1] == [455., -170., 150., 0., 180., 90.]
+    assert motion.calls[2][1] == [455., -170., 194.47, 0., 180., 90.]
     assert handoff.session == (('J1', 'hammer'), 'HOME', HOME)
     assert handoff.execute(goal(HandOff.Goal.APPROACH, xy_mm=[455., -170.])).success
 
