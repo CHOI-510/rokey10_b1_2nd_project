@@ -1,0 +1,97 @@
+"""HandOff 손 위 수직 하강: 목표 전에 닿으면 열지 않고 쥔 채 위로 빠져 중단, 닿지 않으면 열고 복귀."""
+import time
+import types
+
+import pytest
+from builtin_interfaces.msg import Time
+from work_common.types import RobotGrip, RobotMotion, RobotSafety
+from work_interfaces.action import HandOff
+
+from work_robot.handoff import Handoff
+from work_robot.motion import MotionError
+
+G = HandOff.Goal
+HOME_X = [169.0, 6.0, 276.0, 0.0, 146.0, 90.0]
+
+
+class FakeMotion:
+    def __init__(self, hit=None):
+        self.pos, self.calls, self.hit = list(HOME_X), [], hit
+
+    def state(self): return RobotMotion.STOPPED, RobotGrip.HOLDING, time.monotonic()
+    def safety(self): return RobotSafety.NORMAL, ''
+    def current_posx(self): return list(self.pos)
+    def check_abort(self): pass
+    def grip_width(self): return 50.0
+
+    def move_to(self, p):
+        self.calls.append(('move_to', p[:3])); self.pos = list(p)
+
+    def move_line(self, stage, name, p, vel=None, acc=None):
+        self.calls.append((name, p[:3])); self.pos = list(p)
+
+    def descend_until_contact(self, stage, name, target, vel, contact_n):
+        self.calls.append((name, target[:3], vel, contact_n)); self.pos = list(target)
+        return self.hit
+
+    def move_joints(self, name, q):
+        self.calls.append(('home', q)); self.pos = list(HOME_X)
+
+    def release(self):
+        self.calls.append(('release',))
+
+
+class Cfg:
+    cameras = {'top_view': {'table_z_mm': 27.2}}
+
+    def load(self, key):
+        return {'table': {'view_cam_in_tool_mm': [33.9, 77.8, -179.4], 'grasp_dz_mm': 24},
+                'handoff': {'vel_mm_s': 30, 'contact_n': 5.0, 'clearance_mm': [0.0, 0.0, 30.0]}}
+
+    def grip(self, tool): return {'open_mm': 50.0}
+
+
+class Node:
+    workspace = {'x': [150, 890], 'y': [-300, 300], 'z': [20, 650]}
+    max_width, grip_tol = 110, 9
+
+    def __init__(self, motion):
+        self.cfg, self.motion, self.events = Cfg(), motion, []
+
+    def declare_parameter(self, name, value): return types.SimpleNamespace(value=value)
+    def _numbers(self, name, value, n): return [float(v) for v in value]
+    def _pose(self, name): return 'joints', [0, -55, 116, 0, 85, 90]
+    def get_clock(self): return types.SimpleNamespace(now=lambda: types.SimpleNamespace(nanoseconds=time.time_ns()))
+    def event(self, msg, **kw): self.events.append(msg)
+
+
+def run(hit):
+    m = FakeMotion(hit)
+    h = Handoff(Node(m))
+    h.session = (('J1', 'hammer'), 'HOME', list(HOME_X))
+    res = types.SimpleNamespace(reached_posx=None, received=False)
+    h.body(G(phase=G.APPROACH, job_id='J1', tool_id='hammer', xy_mm=[450.0, -180.0]), res, lambda *a: None)
+    now = time.time_ns()
+    goal = G(phase=G.TRANSFER, job_id='J1', tool_id='hammer', point_mm=[455.0, -170.0, 177.0],
+             stamp=Time(sec=now // 10**9, nanosec=now % 10**9))
+    return m, h, res, goal
+
+
+def test_handoff_goes_over_hand_down_releases_and_returns():
+    m, h, res, goal = run(hit=None)
+    h.body(goal, res, lambda *a: None)
+    names = [c[0] for c in m.calls]
+    assert names == ['move_to', 'handoff_scan', 'handoff_over', 'handoff_down', 'release', 'handoff_up', 'home']
+    assert m.calls[3] == ('handoff_down', [455.0, -170.0, 177.0 + 24 + 30], 30.0, 5.0)
+    assert m.calls[1][1] == pytest.approx([450.0 - 77.8, -180.0 - 33.9, 320.0])
+    assert res.received is True and h.session is None
+
+
+def test_unexpected_contact_keeps_tool_and_aborts():
+    m, h, res, goal = run(hit=7.0)
+    with pytest.raises(MotionError) as e:
+        h.body(goal, res, lambda *a: None)
+    names = [c[0] for c in m.calls]
+    assert 'release' not in names and names[-1] == 'handoff_abort_up'          # 열지 않고 위로 빠짐
+    assert m.calls[-1][1] == [455.0, -170.0, 320.0] and res.received is False
+    assert 'unexpected contact' in e.value.message

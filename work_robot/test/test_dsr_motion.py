@@ -241,11 +241,12 @@ def test_descend_until_contact_stops_on_force():
 
 
 def test_table_grasp_height_from_measured_top():
-    """잡는 높이 = max(작업대 + 24, 잰 윗면 - grip_depth 20 + 핑거 끝 22). 단일 · 겹친 공구를 나누지 않는다."""
+    """잡는 높이 = max(작업대 + 24, 잰 윗면 - grip_depth 10 + 핑거 끝 22). 단일 · 겹친 공구를 나누지 않는다."""
     table = 27.2
-    for top, want in ((27.2, table + 24), (47.0, table + 24), (60.0, 62.0), (85.0, 87.0)):   # 위 카메라 값 · 얇은 공구 · 두꺼운 · 얹힌 공구
+    for top, want in ((27.2, table + 24), (37.0, table + 24), (60.0, 72.0), (85.0, 97.0)):   # 위 카메라 값 · 얇은 공구 · 두꺼운 · 얹힌 공구
         m = motion(pose=[400.0, 0.0, 200.0, 0.0, 180.0, 90.0])
         m.cfg.cameras.setdefault('top_view', {})['table_z_mm'] = table
+        m.p['table']['grip_depth_mm'] = 10.0                             # robot.yaml (2026-12-04 20 -> 10)
         m.approach_table(GraspTarget(point_mm=[400.0, 0.0, top], yaw_deg=0.0, heading_known=True), TOOL)
         assert m.dr.pose[2] == pytest.approx(want)
     m = motion(pose=[400.0, 0.0, 200.0, 0.0, 180.0, 90.0])

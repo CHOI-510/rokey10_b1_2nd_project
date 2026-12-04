@@ -134,7 +134,15 @@ class Handoff:
                     stage='HANDOFF_PLAN',job_id=goal.job_id)
             stage('HANDOFF_PRESENT',60)
             m.move_line('HANDOFF','handoff_over',over.tolist())          # 같은 높이로 TCP 를 손 위로
-            m.descend_until_contact('HANDOFF','handoff_down',down.tolist(),self.vel,self.contact_n)
+            hit=m.descend_until_contact('HANDOFF','handoff_down',down.tolist(),self.vel,self.contact_n)
+            if hit is not None:
+                # 목표 높이 전에 닿음 = 예상치 못한 접촉 (손이 올라옴 · depth 오류 · 다른 물체).
+                # 그리퍼를 열지 않고 공구를 쥔 채 손 위(측정 높이)로 올라간 뒤 중단한다 (2026-12-04 리뷰)
+                n.event(f'handoff: 예상치 못한 접촉 {hit:.1f} N -> 공구를 쥔 채 위로 빠지고 중단',
+                        level='WARN',stage='HANDOFF',job_id=goal.job_id)
+                m.move_line('HANDOFF','handoff_abort_up',over.tolist())
+                self.fail(f'unexpected contact {hit:.1f} N before handoff height: tool kept, aborted',
+                          ErrorCode.MOTION_FAILED)
             stage('RELEASE',75)
             m.check_abort()
             m.release()
