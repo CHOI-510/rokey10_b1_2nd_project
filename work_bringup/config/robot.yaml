@@ -39,10 +39,10 @@ workspace_mm: {x: [150, 890], y: [-300, 300], z: [20, 650]}
 #   command_mm: 잡을 때 보내는 폭. 공구보다 좁게 보내야 force_n 으로 조인다 (= width_mm - 10, 조정 가능)
 #   force_n   : 잡는 힘
 grip:
-  screwdriver: {width_mm: 24.0, open_mm: 54.0, command_mm: 14.0, force_n: 30}
-  hammer:      {width_mm: 20.0, open_mm: 50.0, command_mm: 10.0,  force_n: 30}
-  wrench:      {width_mm: 26.0, open_mm: 56.0, command_mm: 16.0, force_n: 30}
-  cutter:      {width_mm: 37.0, open_mm: 67.0, command_mm: 27.0, force_n: 30}
+  screwdriver: {width_mm: 24.0, open_mm: 54.0, command_mm: 14.0, force_n: 40}   # 2026-12-04 30 -> 40 N (RG2 최대 40)
+  hammer:      {width_mm: 20.0, open_mm: 50.0, command_mm: 10.0,  force_n: 40}   # 2026-12-04 30 -> 40 N (RG2 최대 40)
+  wrench:      {width_mm: 26.0, open_mm: 56.0, command_mm: 16.0, force_n: 40}   # 2026-12-04 30 -> 40 N (RG2 최대 40)
+  cutter:      {width_mm: 37.0, open_mm: 67.0, command_mm: 27.0, force_n: 40}   # 2026-12-04 30 -> 40 N (RG2 최대 40)
 # 타공판에서 꺼내기 (HOOK -> TRAY)
 #   1) MoveTo('board'): 그 후크 위치(board.yaml)의 y, z, x = view_x_mm, 방향 abc_deg -> 비전이 손목 depth 로 잡을 점을 잰다
 #   2) PickPlace: 그 점 앞 approach_mm 에서 들어가 잡고 lift_mm 들어 올려 뺀다 (1 의 측정 위치와는 별개)
@@ -64,7 +64,7 @@ board:
 #   위치 = 후크 위치(board.yaml) + offset_mm, 방향 = abc_deg (ZYZ). 후크 4곳 모두 이 한 세트로 계산한다
 #   처음 값은 가정: 판에서 250 mm 앞, 같은 높이, 그리퍼가 판(+x)을 향함. 저속으로 확인하고 고리·걸쇠가 한 화면에 들어오게 조정
 hang_view:
-  offset_mm: [-112.0, 0.0, -150.0]  # Hang capture pose X700 Z350 (2026-12-04 팀 결정 z 325 -> 350)
+  offset_mm: [-112.0, 0.0, -120.0]  # Hang capture pose X700 Z380 (2026-12-04 z 325 -> 350 -> 380)
   abc_deg: [0.0, 90.0, 90.0]   # board.abc_deg 와 같게 (카메라가 그리퍼 위). 저속 확인
 # 매트에 놓기 (DsrMotion 만 읽음, core_project 실물 시험값). 놓기 자세는 poses.yaml tray
 place:
