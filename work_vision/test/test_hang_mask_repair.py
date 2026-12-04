@@ -51,3 +51,19 @@ def test_ring_split_rejected():
 def test_disabled_preserves_strict_geometry():
     m=pin(); m[80,80]=True
     with pytest.raises(HangMeasurementError,match='fragmented'): repair_mask(m,np.zeros_like(m),'pin',PIN_ARGS,enabled=False)
+
+
+@pytest.mark.parametrize('noise_px', [6, 25])
+def test_class_specific_noise_limits(noise_px):
+    # Same small detached island: acceptable for large Ring, not Pin.
+    # Rectangular synthetic masks, not recorded camera frames.
+    ring = np.zeros((480, 640), bool)
+    ring[100:260, 200:362] = True
+    m = ring.copy(); m[350, 100:100+noise_px] = True
+    original = m.copy()
+    out, uv, mode = repair_mask(m, np.zeros_like(m), 'ring', RING_ARGS)
+    assert mode == 'A' and np.array_equal(out, ring) and np.array_equal(m, original)
+    p = np.zeros_like(m); p[20:420, 300:365] = True
+    p[350, 100:100+noise_px] = True
+    with pytest.raises(HangMeasurementError):
+        repair_mask(p, np.zeros_like(p), 'pin', PIN_ARGS)

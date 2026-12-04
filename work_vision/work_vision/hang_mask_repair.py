@@ -7,8 +7,10 @@ from .hang_geometry import HangMeasurementError
 from .hang_masks import ring_center, pin_tip
 
 MIN_DOMINANT = .98
-MAX_NOISE_PX = 4
-MAX_NOISE_RATIO = .02
+MAX_RING_NOISE_PX = 50
+MAX_RING_NOISE_RATIO = .005
+MAX_PIN_NOISE_PX = 4
+MAX_PIN_NOISE_RATIO = .02
 KERNELS = (3, 5)
 MAX_ADDED_RATIO = .05
 MAX_CENTER_SHIFT = 2.
@@ -64,9 +66,17 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None):
         return m, uv, 'NONE'
     total = sum(areas)
     major = labels == ids[0]
-    # A: only tiny islands, never discard a potential upper Pin tip.
-    if (areas[0]/total >= MIN_DOMINANT and max(areas[1:]) <= MAX_NOISE_PX
-            and sum(areas[1:])/total <= MAX_NOISE_RATIO):
+    # A: class-specific tiny islands; never discard a potential upper Pin tip.
+    max_noise_px = MAX_RING_NOISE_PX if name == 'ring' else MAX_PIN_NOISE_PX
+    max_noise_ratio = MAX_RING_NOISE_RATIO if name == 'ring' else MAX_PIN_NOISE_RATIO
+    noise_px = max(areas[1:])
+    noise_ratio = sum(areas[1:])/total
+    eligible = (areas[0]/total >= MIN_DOMINANT and noise_px <= max_noise_px
+                and noise_ratio <= max_noise_ratio)
+    log(f'{name} Case A | 최대 분리 성분 {noise_px}/{max_noise_px}px | '
+        f'전체 노이즈 {noise_ratio:.4%}/{max_noise_ratio:.4%} | '
+        f'면적 조건 {"통과" if eligible else "실패"}')
+    if eligible:
         uv = reference(major)
         removed = m & ~major
         if name == 'pin':
@@ -77,6 +87,7 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None):
             # Only discard small islands outside the main silhouette.
             yy,xx=np.nonzero(major); ry,rx=np.nonzero(removed)
             if np.any((ry>=yy.min())&(ry<=yy.max())&(rx>=xx.min())&(rx<=xx.max())):
+                log(f'{name} Case A | 분리 성분이 주 마스크 Bounding Box 내부에 위치')
                 reject('noise candidate inside ring bounds')
         log(f'{name} mode=A removed={sum(areas[1:])} uv={uv.tolist()}')
         return major, uv, 'A'
