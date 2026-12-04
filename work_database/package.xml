@@ -9,6 +9,9 @@
   <exec_depend>rclpy</exec_depend>
   <exec_depend>work_interfaces</exec_depend>
   <exec_depend>work_common</exec_depend>
+  <exec_depend>python3-pymongo</exec_depend>
+  <exec_depend>python3-dotenv</exec_depend>
+  <exec_depend>python3-dnspython</exec_depend>
   <test_depend>python3-pytest</test_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

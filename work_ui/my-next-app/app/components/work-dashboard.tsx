@@ -61,7 +61,7 @@ export default function WorkDashboard() {
           {!control.online ? "연결 끊김" : control.status?.state}<span className="hidden xl:inline"> · {control.status?.mode ?? "UNKNOWN"}</span>
         </span>
         <div className="order-last grid w-full grid-cols-2 gap-2.5 lg:order-none lg:ml-auto lg:flex lg:w-auto lg:gap-3">
-          <button type="button" onClick={() => void chat.send("DONE")} disabled={!control.online || !control.status?.allowed_commands?.includes("DONE")} className="min-h-14 rounded-xl bg-blue-600 px-6 text-lg font-bold text-white transition-colors hover:bg-blue-700 disabled:bg-gray-500 lg:min-w-28">작업 완료</button>
+          <button type="button" onClick={() => void chat.send("DONE")} disabled={!control.online || !control.status?.allowed_commands?.includes("DONE")} className="min-h-14 rounded-xl bg-blue-600 px-6 text-lg font-bold text-white transition-colors hover:bg-blue-700 disabled:bg-gray-500 lg:min-w-28">조립 작업 확인</button>
           <button type="button" onClick={() => setAdminRequested(!adminRequested)} disabled={!control.online} aria-pressed={adminRequested} className="min-h-14 rounded-xl border-2 border-gray-300 bg-white px-4 text-lg font-bold text-gray-900 transition-colors hover:bg-gray-100 lg:min-w-36">{adminRequested ? "호출 취소" : "관리자 호출"}</button>
         </div>
         <div className="ml-auto flex shrink-0 items-center lg:ml-0">

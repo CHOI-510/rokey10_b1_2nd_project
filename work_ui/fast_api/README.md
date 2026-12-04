@@ -103,12 +103,11 @@ ROS 터미널에서는 먼저 ROS 환경과 현재 워크스페이스 `install/s
 
 FastAPI는 셸 환경변수 또는 uvicorn `--env-file <파일>`로 설정한다.
 
-### 한글 관제 로그 저장
+### 전체 관제 로그 저장
 
-FastAPI 실행 중 `/work/event_log`를 구독하여 **본문(`msg`) 또는 단계 이름(`stage`)에 한글이 있는 로그만**
-MongoDB `event_logs` 컬렉션에 저장한다. 두 필드 모두 한글이 없으면 저장하지 않는다.
-한영 혼합 문장과 한글 자모도 저장하며, `node`에만 한글이 있는 경우는 제외한다.
-관제에서 발행한 다른 노드의 이벤트도 같은 기준을 적용한다.
+FastAPI 실행 중 `/work/event_log`를 구독하여 **수신한 모든 로그**를
+MongoDB `event_logs` 컬렉션에 저장한다. 한글·영문·숫자·빈 본문을 포함하며 언어·등급 필터는 적용하지 않는다.
+관제·로봇·비전 등 이 토픽에 발행된 모든 노드의 이벤트를 같은 기준으로 저장한다.
 
 DB 설정은 셸의 `MONGODB_URI`, `MONGODB_DB_NAME`을 우선 사용하고, 지정하지 않은 값은
 `work_ui/my-next-app/.env.local`에서 읽어 채팅과 같은 DB를 사용한다.
@@ -121,7 +120,10 @@ DB 쓰기는 별도 작업에서 수행하고 실패 시 2초 후 같은 문서 
 메모리 대기열은 최대 10,000건이며 초과분은 오류를 기록하고 제외한다.
 종료 시 최대 5초 동안 저장을 기다리며, 프로세스 강제 종료나 장기 DB 장애 중에는 미저장 로그가
 유실될 수 있다. 구독 시작 전의 과거 로그는 수집하지 않는다.
-ROS `work_database`의 기존 JSONL 저장에는 이 필터가 적용되지 않는다.
+ROS `work_database`는 전체 수신 기록의 JSONL 백업도 유지한다.
+`db_node`도 MongoDB 저장을 지원한다. `db:=true`로 실행하면 작업 결과는 `task_results`, 전체 이벤트는
+`event_logs`에 저장하며 전체 수신 내용의 JSONL 백업도 유지한다. FastAPI 수집기와 `db_node`는 같은
+이벤트 ID를 사용하므로 새 이벤트를 중복 수집해도 한 문서로 저장한다. 설치·실행은 `work_database/README.md` 참고.
 Next.js는 `.env.local`의 `FASTAPI_URL`로 FastAPI 서버 주소를 설정한다. 변경 후 Next.js를 재시작한다.
 
 | 변수 | 기본값 | 의미 |
