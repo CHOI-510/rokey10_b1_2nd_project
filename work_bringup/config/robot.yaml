@@ -122,6 +122,8 @@ moveit:
 # 손으로 공구 전달 (HandOff, robot_node 가 읽음). 전부 실측 전 초기값 - 실기에서 손 전달을 켜기 전에 확인할 것
 #   사람 손 쪽으로 움직이는 동작이다. 속도 제한은 아직 따로 없음 (실기 전 확인 항목)
 handoff:
+  via_xy_mm: [365.0, 6.0]  # BASE TCP waypoint XY
+  scan_z_mm: 300.0          # shared waypoint and wrist scan TCP Z
   reference_xyz_mm: [400.0, 0.0, 300.0]   # 손목으로 손을 볼 때 TCP 위치. 방향만 손 쪽으로 돌린다   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]
   scan_tilt_deg: 15.0                     # 손을 내려다보는 기울기   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]
   pitch_deg: 75.0                         # 공구를 내밀 때 손잡이를 세우는 각도 (부호는 실물로 확인)   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]
