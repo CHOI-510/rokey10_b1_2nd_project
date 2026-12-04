@@ -1,6 +1,7 @@
 """HandOff 단계 (PICK_HOME -> APPROACH -> TRANSFER).
 received 는 그리퍼를 열고 복귀까지 마쳤다는 뜻이다. 사람이 잡았는지는 감지하지 않는다."""
 from work_common.errors import ErrorCode
+from work_common.geometry import posx_to_matrix
 from work_common.stamps import to_ns
 from work_common.types import RobotGrip, RobotMotion, RobotSafety
 from work_interfaces.action import HandOff
@@ -9,6 +10,15 @@ from .handoff_math import scan_pose, transfer_poses
 import math
 import time
 import numpy as np
+
+
+def pose_gap(a, b):
+    """두 posx 사이 (위치 mm, 방향 deg). 오일러 숫자를 직접 비교하지 않는다:
+    손 위 자세 abc [0, 180, 90] 처럼 B=180 근처는 ZYZ 특이점이라 같은 방향이어도 A·C 가 크게 달라진다."""
+    Ta, Tb = posx_to_matrix(a), posx_to_matrix(b)
+    dist = float(np.linalg.norm(Ta[:3, 3] - Tb[:3, 3]))
+    cos = (np.trace(Ta[:3, :3].T @ Tb[:3, :3]) - 1) / 2
+    return dist, math.degrees(math.acos(max(-1., min(1., cos))))
 
 
 class Handoff:
@@ -136,7 +146,10 @@ class Handoff:
         if self.session is None or self.session[0]!=key: self.fail('손 전달 순서가 맞지 않음 (PICK_HOME -> APPROACH -> TRANSFER)')
         self.state(RobotGrip.HOLDING)
         actual=n._numbers('current actual',m.current_posx(),6)
-        if not np.allclose(actual,self.session[2],atol=2,rtol=0): self.fail('손 전달 단계 사이에 로봇 자세가 바뀜')
+        dist,ang=pose_gap(actual,self.session[2])
+        if dist>2. or ang>2.:
+            self.fail(f'손 전달 단계 사이에 로봇 자세가 바뀜 ({dist:.1f} mm / {ang:.1f}°, 기록 {[round(v,1) for v in self.session[2]]} '
+                      f'-> 지금 {[round(v,1) for v in actual]})')
         if goal.phase==G.APPROACH and self.session[1]=='HOME':
             try:
                 pose,_=scan_pose(goal.xy_mm,self.scan_z,self.abc,self.cam,n.workspace)

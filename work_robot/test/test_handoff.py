@@ -121,3 +121,28 @@ def test_other_descent_failure_aborts_without_retry():
     names = [c[0] for c in m.calls]
     assert 'release' not in names and names[-1] == 'handoff_abort_up'
     assert e.value.code == ErrorCode.MOTION_FAILED and '공구를 쥔 채 중단' in e.value.message
+
+
+def test_same_orientation_with_different_euler_numbers_is_not_a_pose_change():
+    """B=180 (그리퍼 아래) 는 ZYZ 특이점: [0,180,90] 과 [90,180,180] 은 같은 방향. 실물 2026-12-04 TRANSFER 거절."""
+    from work_robot.handoff import pose_gap
+    assert pose_gap([372., -214., 320., 0., 180., 90.], [372.5, -214., 320., 90., 180., 180.]) == pytest.approx((0.5, 0.), abs=1e-6)
+    assert pose_gap([372., -214., 320., 0., 180., 90.], [372., -214., 320., -179.9, 179.98, -89.9])[1] < 1.
+    dist, ang = pose_gap([372., -214., 320., 0., 180., 90.], [372., -214., 325., 0., 180., 90.])
+    assert dist == pytest.approx(5.) and ang == pytest.approx(0., abs=1e-6)
+
+
+def test_transfer_accepts_scan_pose_reported_with_other_euler_numbers():
+    m, h, res, goal = run(hit=None)
+    x, y, z, a, b, c = h.session[2]
+    m.pos = [x, y, z, a + 90., b, c + 90.]                     # 컨트롤러가 같은 방향을 다른 숫자로 줌
+    h.body(goal, res, lambda *a: None)
+    assert res.received is True
+
+
+def test_transfer_rejects_real_pose_change():
+    m, h, res, goal = run(hit=None)
+    m.pos = [*h.session[2][:2], h.session[2][2] + 10., *h.session[2][3:]]
+    with pytest.raises(MotionError) as e:
+        h.body(goal, res, lambda *a: None)
+    assert '자세가 바뀜' in e.value.message and '10.0 mm' in e.value.message

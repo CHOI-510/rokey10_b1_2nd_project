@@ -131,11 +131,12 @@ def test_wrong_arguments_are_reported(launch_file, given):
 
 def test_rosbridge_opens_only_web_names(launch_file):
     from work_common import names
-    assert launch_file.WEB_TOPICS == [names.CONTROL_STATUS, names.ANNOUNCE, names.EVENT_LOG]
+    assert launch_file.WEB_TOPICS == [names.CONTROL_STATUS, names.ANNOUNCE, names.EVENT_LOG, names.TEXT_RESULT]
     assert launch_file.WEB_SERVICES == [names.JOB_COMMAND, names.EMERGENCY_STOP]
     g = launch_file.rosbridge_globs()
     assert all(isinstance(v, str) and v.startswith('[') for v in g.values())    # 문자열이어야 rosbridge 가 받는다
     assert "'/work/job_command'" in g['services_glob'] and '/work/robot' not in g['services_glob'] + g['topics_glob']
+    assert "'/work/text_result'" in g['topics_glob']                                      # 채팅 해석 결과 (UI 일반 대화 전환)
     assert launch_file.WEB_CAMERA_TOPICS == ['/camera/*/image_raw/compressed']               # 웹 카메라: 압축 컬러만
     assert "'/camera/*/image_raw/compressed'" in g['topics_glob'] and 'Depth' not in g['topics_glob']
     assert g['params_glob'] not in ('', '[]')                                    # 비우면 전부 허용
