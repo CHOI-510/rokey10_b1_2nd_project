@@ -107,7 +107,11 @@ class HandDepth:
         table = robot['table']
         handoff = robot.get('handoff') or {}
         table_z = float(node.cfg.cameras['top_view']['table_z_mm'])
-        self.min_z = table_z + max(30., float(table['max_top_mm']))
+        # Use the same hand-specific height limit as work_robot, not the tool height limit.
+        min_hand = float(handoff.get('min_hand_above_table_mm', 10.))
+        if not math.isfinite(min_hand) or min_hand <= 0:
+            raise ValueError('invalid minimum hand height above table')
+        self.min_z = table_z + min_hand
         self.tool_gap = float(handoff.get('tool_below_mm', table['grasp_dz_mm'])) + float(handoff.get('min_gap_mm', 60.))
         if not math.isfinite(self.min_z) or not math.isfinite(self.tool_gap) or self.tool_gap <= 0:
             raise ValueError('invalid hand depth height limits')
