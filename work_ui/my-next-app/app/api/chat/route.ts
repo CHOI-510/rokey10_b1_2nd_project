@@ -3,6 +3,8 @@ import { dispatchCommand } from "../../lib/control/client";
 import { randomUUID } from "node:crypto";
 import { beginChatRecord, ChatStorageError } from "../../lib/chat/chat-store";
 import { MAX_REQUEST_BYTES, parseChatRequest } from "../../lib/chat/protocol";
+import { createControlFallback } from "../../lib/chat/control-fallback";
+import { ChatServiceError } from "../../lib/chat/openai";
 
 function error(message: string, status: number) {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
@@ -62,15 +64,17 @@ export async function POST(request: Request) {
     record = await beginChatRecord(requestId, ids.sessionId as string ?? randomUUID(), input);
     if (record.text) return Response.json({ text: record.text, saved: true }, { headers: { "Cache-Control": "no-store" } });
     const result = await record.dispatch(command, () => dispatchCommand(requestId, command));
-    const text = describeControlReply(result, command);
-    await record.complete(text);
+    const fallback = await createControlFallback(input, command, result, request.signal);
+    const text = fallback ?? describeControlReply(result, command);
+    await record.complete(text, fallback ? "gpt-4o" : "control");
     return Response.json({ text, saved: true, control: result }, { headers: { "Cache-Control": "no-store" } });
   } catch (cause) {
-    if (record && !(cause instanceof ChatStorageError)) await record.fail(502);
+    if (record && !(cause instanceof ChatStorageError)) await record.fail(cause instanceof ChatServiceError ? cause.status : 502);
     if (cause instanceof ChatStorageError) {
       console.error("[chat:storage] " + JSON.stringify({ status: cause.status }));
       return error(cause.message, cause.status);
     }
+    if (cause instanceof ChatServiceError) return error(cause.message, cause.status);
     return error("관제 요청을 처리하지 못했어요. 연결 상태를 확인해 주세요.", 502);
   }
 }
