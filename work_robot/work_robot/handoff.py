@@ -4,7 +4,7 @@ from work_common.errors import ErrorCode
 from work_common.stamps import to_ns
 from work_common.types import RobotGrip, RobotMotion, RobotSafety
 from work_interfaces.action import HandOff
-from .motion import MotionError
+from .motion import HandoffDescentError, MotionError
 from .handoff_math import scan_pose, transfer_poses
 import math
 import time
@@ -39,23 +39,59 @@ class Handoff:
         raise MotionError('HANDOFF',msg,code)
 
     def execute(self, handle):
-        def body(goal,res,stage):
-            try:
-                self.body(goal,res,stage)
-            except Exception:
-                self.session = None
-                raise
-        result = self.n._execute(handle,HandOff,body)
-        if not result.success:
+        try:
+            result = self.n._execute(handle, HandOff, self.body)
+        except Exception:
+            self.session = None
+            raise
+        if not result.success and result.error_code != ErrorCode.HANDOFF_RETRY_READY:
             self.session = None
         return result
 
-    def state(self, required):
-        n=self.n
-        motion,grip,measured=n.motion.state()
-        safety,_=n.motion.safety()
-        if not 0 <= time.monotonic()-measured <= .5 or motion != RobotMotion.STOPPED or grip != required or safety != RobotSafety.NORMAL:
-            self.fail('로봇이 멈춤 · 예상 그리퍼 상태 · 안전 NORMAL 이 아님 (움직이지 않음)',ErrorCode.ROBOT_SAFETY_STOP)
+    def state(self, required, after=None):
+        """멈춤 · 예상 그리퍼 · 안전 NORMAL 확인. after 를 주면 그 뒤에 잰 상태가 올 때까지 최대 1초 기다린다."""
+        motion_driver = self.n.motion
+        deadline = time.monotonic() + 1.
+        while True:
+            motion_driver.check_abort()
+            motion, grip, measured = motion_driver.state()
+            safety, _ = motion_driver.safety()
+            now = time.monotonic()
+            if safety != RobotSafety.NORMAL:
+                break
+            if 0 <= now - measured <= .5 and (after is None or measured >= after):
+                if grip != required:
+                    break
+                if motion == RobotMotion.STOPPED:
+                    return
+            if after is None or now >= deadline:
+                break
+            time.sleep(.03)
+        self.fail('로봇이 멈춤 · 예상 그리퍼 상태 · 안전 NORMAL 이 아님 (움직이지 않음)', ErrorCode.ROBOT_SAFETY_STOP)
+
+    def recover_descent(self, key, why, kind, home, res, stage):
+        """하강 실패 (예상치 못한 접촉 · 외력 못 읽음 · 목표 전 정지): 그리퍼를 열지 않고 공구를 쥔 채
+        scan_z 까지 직선으로 올라간 뒤 home. 쥔 상태를 다시 확인하고 HANDOFF_RETRY_READY 로 끝낸다
+        -> 관제가 같은 job 으로 APPROACH 부터 다시 요청할 수 있다. 복구 이동이 실패하면 그 실패 코드로 끝남 (재시도 없음)."""
+        n, m = self.n, self.n.motion
+        self.state(RobotGrip.HOLDING, after=time.monotonic())
+        n.event(f'handoff: {why} -> 공구를 쥔 채 위로 빠진 뒤 HOME 복귀',
+                level='WARN', stage='HANDOFF_RECOVERY', job_id=key[0])
+        stage('HANDOFF_RECOVERY', 70)
+        actual = n._numbers('handoff stop pose', m.current_posx(), 6)
+        if actual[2] < self.scan_z:
+            up = [*actual[:2], self.scan_z, *actual[3:]]
+            m.move_line('HANDOFF', 'handoff_recovery_up', up,
+                        vel=[self.vel, 30.], acc=[2 * self.vel, 60.])
+        stage('HOME', 95)
+        if kind == 'joints':
+            m.move_joints('home', home)
+        else:
+            m.move_to(home)
+        self.state(RobotGrip.HOLDING, after=time.monotonic())
+        res.reached_posx = n._numbers('home actual', m.current_posx(), 6)
+        self.session = (key, 'HOME', list(res.reached_posx))
+        self.fail(f'{why}: 공구를 쥔 채 HOME 복귀 (재시도 가능)', ErrorCode.HANDOFF_RETRY_READY)
 
     def body(self,goal,res,stage):
         n=self.n; m=n.motion; G=HandOff.Goal
@@ -136,9 +172,11 @@ class Handoff:
             m.move_line('HANDOFF','handoff_over',over.tolist())          # 같은 높이로 TCP 를 손 위로
             try:
                 hit=m.descend_until_contact('HANDOFF','handoff_down',down.tolist(),self.vel,self.contact_n)
+            except HandoffDescentError as e:
+                # 외력값을 못 읽음 · 목표 전에 멈춤: 열지 않고 공구를 쥔 채 HOME 복귀 -> 관제가 재시도
+                self.recover_descent(key, e.message, kind, home, res, stage)
             except MotionError as e:
-                # 외력값을 못 읽음 · 목표 전에 멈춤 · 중단: 열지 않고 공구를 쥔 채 위로 빠진 뒤 중단
-                # (외력값이 유효하고 목표 자세에 도착한 경우에만 연다, 2026-12-04 리뷰)
+                # 그 밖의 실패 (정지 요청 · 이동 명령 실패): 열지 않고 공구를 쥔 채 위로 빠진 뒤 중단 (재시도 없음)
                 n.event(f'handoff: {e.message} -> 공구를 쥔 채 위로 빠지고 중단',level='WARN',stage='HANDOFF',job_id=goal.job_id)
                 if e.code != ErrorCode.CANCELLED:
                     try:
@@ -148,12 +186,8 @@ class Handoff:
                 self.fail(f'{e.message}: 공구를 쥔 채 중단',e.code if e.code else ErrorCode.MOTION_FAILED)
             if hit is not None:
                 # 목표 높이 전에 닿음 = 예상치 못한 접촉 (손이 올라옴 · depth 오류 · 다른 물체).
-                # 그리퍼를 열지 않고 공구를 쥔 채 손 위(측정 높이)로 올라간 뒤 중단한다 (2026-12-04 리뷰)
-                n.event(f'handoff: 예상치 못한 접촉 {hit:.1f} N -> 공구를 쥔 채 위로 빠지고 중단',
-                        level='WARN',stage='HANDOFF',job_id=goal.job_id)
-                m.move_line('HANDOFF','handoff_abort_up',over.tolist())
-                self.fail(f'예상치 못한 접촉 {hit:.1f} N (전달 높이 전): 공구를 쥔 채 중단',
-                          ErrorCode.MOTION_FAILED)
+                # 그리퍼를 열지 않고 공구를 쥔 채 위로 빠져 HOME 복귀 -> 관제가 손을 다시 재고 재시도 (2026-12-04)
+                self.recover_descent(key, f'예상치 못한 접촉 {hit:.1f} N (전달 높이 전)', kind, home, res, stage)
             stage('RELEASE',75)
             m.check_abort()
             m.release()

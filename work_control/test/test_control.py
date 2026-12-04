@@ -14,7 +14,7 @@ from work_common.types import JobKind, Outcome, ToolLocation  # noqa: E402
 from work_control import control_node as cn  # noqa: E402
 from work_control.clients import CallError  # noqa: E402
 from work_control.scheduler import Job, Scheduler  # noqa: E402
-from work_control.tasks import assembly, fetch, tidy  # noqa: E402
+from work_control.tasks import assembly, fetch, handoff, tidy  # noqa: E402
 from work_control.tasks.base import TaskContext, TaskEnd, hold  # noqa: E402
 from work_control.world import World  # noqa: E402
 from work_interfaces.msg import GraspTarget, HookState  # noqa: E402
@@ -380,6 +380,71 @@ def test_handoff_never_sends_fake_hand_coordinates_to_real_robot(node):
     with pytest.raises(TaskEnd, match='origin_mismatch'):
         ctx.handoff_action(HandOff.Goal(phase=HandOff.Goal.APPROACH), holding=True)
     assert not node.io.sent
+
+
+@pytest.mark.parametrize(('transfer_codes', 'expected_attempts', 'delivered'), [
+    ([ErrorCode.HANDOFF_RETRY_READY, ErrorCode.OK], 2, True),
+    ([ErrorCode.HANDOFF_RETRY_READY] * 3, 3, False),
+    ([ErrorCode.ROBOT_SAFETY_STOP], 1, False),
+])
+def test_handoff_reacquires_top_and_wrist_after_retry_ready(node, transfer_codes, expected_attempts, delivered):
+    from work_interfaces.action import HandOff
+
+    phase = HandOff.Goal
+    order = []
+    transfer = iter(transfer_codes)
+    clock = 1_000_000_000
+    attempt = 0
+
+    def call(name, request, *args):
+        nonlocal clock
+        clock += 250_000_000
+        sec, nanosec = divmod(clock, 10**9)
+        stamp = Time(sec=sec, nanosec=nanosec)
+        if name == names.CAPTURE_IMAGE:
+            assert request.view_id == 'top_view'
+            order.append('top')
+            return NS(success=True, origin='FAKE', image=NS(data=b'img', header=NS(stamp=stamp)))
+        if name == names.LOCATE_HAND_XY:
+            order.append('hand')
+            return NS(success=True, origin='FAKE', stamp=request.image.header.stamp,
+                      found=True, palm_open=True, has_point=True, point_mm=[450. + attempt, -170., 27.2])
+        assert name == names.LOCATE_HAND_DEPTH
+        assert list(request.xy_mm) == [450. + attempt - 1, -170.]
+        assert list(request.capture_posx) == [372., -214., 320., 0., 180., 90.]
+        order.append('depth')
+        return NS(success=True, origin='FAKE', stamp=stamp, point_mm=[450. + attempt, -170., 177.])
+
+    def run(name, goal, *args):
+        nonlocal attempt
+        assert name == names.HANDOFF
+        order.append(goal.phase)
+        node.io.settled_at = clock
+        if goal.phase == phase.APPROACH:
+            assert list(goal.xy_mm) == [450. + attempt, -170.]
+            attempt += 1
+        if goal.phase == phase.TRANSFER:
+            assert list(goal.point_mm) == [450. + attempt, -170., 177.]
+            code = next(transfer)
+            return HandOff.Result(success=code == ErrorCode.OK, error_code=int(code),
+                                  motion_started=True, received=code == ErrorCode.OK,
+                                  reached_posx=[169., 6., 276., 0., 146., 90.], message='test transfer')
+        return HandOff.Result(success=True, motion_started=True,
+                              reached_posx=[372., -214., 320., 0., 180., 90.])
+
+    node.io.call, node.io.run = call, run
+    ctx = TaskContext(node, Job(JobKind.FETCH, 'hammer'))
+    if delivered:
+        handoff.deliver(ctx, 'hammer', 'TABLE', _hammer(), '')
+        assert node.world.tools['hammer'].location == ToolLocation.HANDED
+    else:
+        with pytest.raises(TaskEnd) as exc:
+            handoff.deliver(ctx, 'hammer', 'TABLE', _hammer(), '')
+        assert exc.value.pause and exc.value.outcome == Outcome.HOLD
+        assert node.world.tools['hammer'].location == ToolLocation.UNKNOWN
+        if expected_attempts == 3:
+            assert '3회 실패' in exc.value.reason
+    assert order == [phase.PICK_HOME] + (['top', 'hand'] * 3 + [phase.APPROACH, 'depth', phase.TRANSFER]) * expected_attempts
 
 
 def test_fetch_from_table_measures_depth_with_vision(node):

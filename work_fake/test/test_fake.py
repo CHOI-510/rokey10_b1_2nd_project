@@ -133,3 +133,50 @@ def test_pendant_param_and_servo_recovery(world):
     world._release_estop()
     r = ask(world.recover_robot, RecoverRobot)
     assert r.success and r.safety == 'NORMAL'
+
+
+# ---------------- 손 전달 재시도 시나리오 (하강 실패 -> 공구를 쥔 채 HOME)
+class _Handle:
+    def __init__(self, goal):
+        self.request, self.is_cancel_requested, self.done = goal, False, ''
+
+    def publish_feedback(self, _fb):
+        pass
+
+    def succeed(self):
+        self.done = 'succeed'
+
+    def canceled(self):
+        self.done = 'canceled'
+
+
+def _handoff_world(world, scenario):
+    from types import SimpleNamespace as NS
+    world.scenario = scenario
+    world.handoff_contact_once = scenario == 'handoff_retry'
+    world.speed, world.held, world.handoff_job, world.free_at = 0.0, '', '', 0.0
+    world.motion, world.grasp_fail_once = None, False
+    world.watch, world.publish_state = NS(problem=lambda: ''), (lambda: None)
+    return world
+
+
+@pytest.mark.parametrize('scenario, delivered_on', [('handoff_retry', 2), ('handoff_retry_fail', None)])
+def test_handoff_retry_scenarios_keep_tool_and_return_home(world, scenario, delivered_on):
+    from work_common.errors import ErrorCode
+    from work_interfaces.action import HandOff
+    G = HandOff.Goal
+    w = _handoff_world(world, scenario)
+    assert w.handoff(_Handle(G(phase=G.PICK_HOME, job_id='J1', tool_id='hammer',
+                               pick_from='HOOK', pick_hook_id='H01'))).success
+    for attempt in range(1, 4):
+        assert w.handoff(_Handle(G(phase=G.APPROACH, job_id='J1', tool_id='hammer', xy_mm=[450., -250.]))).success
+        res = w.handoff(_Handle(G(phase=G.TRANSFER, job_id='J1', tool_id='hammer',
+                                  point_mm=[450., -250., 55.], stamp=Time(sec=1))))
+        if attempt == delivered_on:
+            assert res.success and res.received and w.held == ''
+            return
+        assert not res.success and not res.received and res.motion_started
+        assert res.error_code == ErrorCode.HANDOFF_RETRY_READY
+        assert list(res.reached_posx) == w.FAKE_HOME_POSX
+        assert w.held == 'hammer' and w.pose == 'home' and w.free_at == float('inf')
+    assert delivered_on is None

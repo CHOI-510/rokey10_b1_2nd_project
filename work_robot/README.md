@@ -131,3 +131,14 @@ PYTHONPATH=work_common:work_robot:$PYTHONPATH python3 -m pytest -q work_robot/te
 - **TCP · 툴 무게는 goal 마다 확인한다** (`ensure_tool`, 1차 `box_comm/robot.py` 와 같은 순서): robot_node 가 움직이기 전에 부른다. 컨트롤러의 TCP · 툴 이름이 `robot.yaml` 값과 같으면 그냥 지나가고(서비스 2번), 다르면 수동 모드에서 등록(`add_tool` 무게 · 무게중심, `add_tcp`) · 적용 후 자동 모드로 돌아와 다시 확인한다. 그래도 다르면 그 goal 은 **움직이지 않고** `ROBOT_SETUP_FAILED`. SAFE_OFF 복구 뒤에도 확인하고, 시작 점검은 다르면 알린다. 펜던트에서 바꿨거나 컨트롤러가 다시 켜져 풀린 TCP 로 움직이지 않게 하려는 것 (TCP 가 풀리면 208 mm 아래로 박고, 비전 손목 좌표도 TCP 기준이라 같이 틀어진다).
 - DsrMotion 만 읽는 키: `robot.tcp_name·tcp_z_mm·tool_weight_name·tool_weight_kg·tool_cog_mm·tool_inertia·vel_fast·acc_fast·vel_slow·acc_slow`, `gripper.width_offset_mm·empty_raw_mm·empty_margin_mm`, `board.front_x_mm·max_standoff_mm·retract_mm·grasp_depth_mm·finger_tip_ahead_mm·tip_board_clear_mm·lift_force_abort_n`, `place.*`, `table.*`, `hang.*`, `moveit.*`.
 - 시험: `work_robot/test/test_dsr_motion.py` (가짜 두산 API·가짜 RG2 로 순서와 실패 처리만).
+
+## 손 전달 하강 실패 복구 (`handoff.py`, 2026-12-04)
+
+- `descend_until_contact`는 외력을 계속 읽으며 목표 자세에 도착했을 때만 `None`을 돌려준다 (이때만 그리퍼를 연다).
+  - 목표 전에 외력 변화가 `handoff.contact_n`(5 N)을 넘음 → 그 자리에서 멈추고 변화량(N)을 돌려줌
+  - 내려가기 전 외력을 못 읽음, 또는 내려가는 중 3번 잇달아 못 읽음 → `HandoffDescentError` (한두 번 끊겼다 다시 읽히면 계속 감)
+  - 접촉 없이 목표 자세 전에 멈춤 (`robot.reach_tol_mm` / `reach_tol_deg` 기준) → `HandoffDescentError`
+- `Handoff.recover_descent` (위 세 경우 모두): 그리퍼를 열지 않고 공구를 쥔 채 현재 x·y에서 z `scan_z_mm`까지 직선으로 올라간 뒤 home. 쥔 상태·정지·NORMAL을 다시 확인하고 `HANDOFF_RETRY_READY`(28)로 끝낸다. `reached_posx`는 실제 HOME 자세이며 세션은 `HOME`으로 남아 같은 job_id/tool_id로 APPROACH를 다시 받을 수 있다.
+- 정지 요청·이동 명령 실패 같은 다른 하강 실패는 예전처럼 위로 빠진 뒤(`handoff_abort_up`) 중단하고 재시도하지 않는다.
+- 복구 이동(위로 빠지기·home)이 실패하면 `HANDOFF_RETRY_READY`가 아니라 원래 실패 코드로 끝나고 세션을 지운다 → 관제는 재시도하지 않고 HOLD.
+- 재시도 횟수(3회)는 관제(`work_control/tasks/handoff.py`의 `MAX_TRANSFER_ATTEMPTS`)가 센다.

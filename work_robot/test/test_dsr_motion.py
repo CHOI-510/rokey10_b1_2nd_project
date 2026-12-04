@@ -9,7 +9,7 @@ from work_common.errors import ErrorCode  # noqa: E402
 from work_common.types import RobotGrip, RobotMotion, RobotSafety  # noqa: E402
 from work_interfaces.msg import GraspTarget  # noqa: E402
 from work_robot.dsr_motion import DsrMotion, board_grasp, down_pose, zyz_matrix  # noqa: E402
-from work_robot.motion import MotionError  # noqa: E402
+from work_robot.motion import HandoffDescentError, MotionError  # noqa: E402
 
 VIEW = [450.0, -50.0, 395.0, 0.0, 90.0, 90.0]      # MoveTo('board') 측정 자세 (x 450 고정)
 TRAY = [487.06, 7.69, 52.67, -90.965, 180.0, 0.0]
@@ -225,19 +225,48 @@ def test_down_pose_points_tool_x_along_yaw():
     assert zyz_matrix(*VIEW[3:])[:, 1] == pytest.approx([0, 0, 1], abs=1e-9)     # 툴 y = 위 (카메라가 그리퍼 위)
 
 
-def test_descend_until_contact_stops_on_force():
-    """손 건네기: 목표까지 직선으로 내려가다 외력 변화가 contact_n 을 넘으면 멈춘다."""
-    m = motion(pose=[455.0, -170.0, 320.0, 0.0, 180.0, 90.0])
-    calls = {'n': 0}
+SCAN = [455., -170., 320., 0., 180., 90.]
+DOWN = [455., -170., 241., 0., 180., 90.]
 
-    def force():
-        calls['n'] += 1
-        return [0.0, 0.0, 10.0 if calls['n'] > 3 else 0.0]
-    m.dr.force = force
-    hit = m.descend_until_contact('HANDOFF', 'handoff_down', [455.0, -170.0, 241.0, 0.0, 180.0, 90.0], 30.0, 6.0)
-    assert hit == pytest.approx(10.0) and m.stops == [1] and m.dr.log[-1] == ('amovel', [455.0, -170.0, 241.0, 0.0, 180.0, 90.0])
-    m = motion(pose=[455.0, -170.0, 320.0, 0.0, 180.0, 90.0])
-    assert m.descend_until_contact('HANDOFF', 'handoff_down', [455.0, -170.0, 241.0, 0.0, 180.0, 90.0], 30.0, 6.0) is None
+
+def test_handoff_descent_contact_returns_force_change():
+    """목표 전 접촉은 반환값(N). 정지 후 handoff.py 가 공구를 쥔 채 HOME 복귀 -> 재시도."""
+    m = motion(pose=SCAN)
+    samples = iter([0., 7.])
+    m.dr.force = lambda: [0., 0., next(samples, 7.)]
+    assert m.descend_until_contact('HANDOFF', 'handoff_down', DOWN, 30., 5.) == pytest.approx(7.)
+    assert m.dr.log == [('amovel', DOWN)] and m.stops == [1]
+
+
+@pytest.mark.parametrize('force,reason,moves,stops', [
+    ([None], '외력값을 읽을 수 없어', False, []),
+    ([0., None, None, None], '3 번 잇달아', True, [1]),
+])
+def test_handoff_descent_missing_force_is_retryable(force, reason, moves, stops):
+    """외력 못 읽음은 HandoffDescentError (= 재시도 대상, MotionError 의 하위 클래스)."""
+    m = motion(pose=SCAN)
+    samples = iter(force)
+    m.dr.force = lambda: None if (value := next(samples, 0.)) is None else [0., 0., value]
+    with pytest.raises(HandoffDescentError, match=reason):
+        m.descend_until_contact('HANDOFF', 'handoff_down', DOWN, 30., 5.)
+    assert m.dr.log == ([('amovel', DOWN)] if moves else [])
+    assert m.stops == stops
+
+
+def test_handoff_descent_early_stop_is_retryable():
+    m = motion(pose=SCAN)
+    m.dr.stopped_at = [*SCAN[:2], 275., *SCAN[3:]]
+    with pytest.raises(HandoffDescentError, match='목표 전에 멈춤'):
+        m.descend_until_contact('HANDOFF', 'handoff_down', DOWN, 30., 5.)
+
+
+def test_handoff_descent_brief_sensor_dropout_can_recover():
+    """한두 번 못 읽었다가 다시 읽히면 계속 내려간다."""
+    m = motion(pose=SCAN)
+    samples = iter([0., None, None, 0., None, None, 0.])
+    m.dr.force = lambda: None if (value := next(samples, 0.)) is None else [0., 0., value]
+    assert m.descend_until_contact('HANDOFF', 'handoff_down', DOWN, 30., 5.) is None
+    assert m.current_posx() == DOWN and not m.stops
 
 
 def test_descend_refuses_without_valid_force_or_arrival():

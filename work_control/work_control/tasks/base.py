@@ -333,9 +333,10 @@ class TaskContext:
         if ((self.node.mode == 'real' and origin != Origin.REAL.value)
                 or (origin != Origin.FAKE.value and self.origins != {Origin.REAL.value})):
             hold(f'origin_mismatch: robot={origin} vision={sorted(self.origins)}')
-        return self._run(names.HANDOFF, goal, self.t['pick_place'])
+        retry_code = ErrorCode.HANDOFF_RETRY_READY if goal.phase == goal.TRANSFER else None
+        return self._run(names.HANDOFF, goal, self.t['pick_place'], return_failure=retry_code)
 
-    def _run(self, name, goal, timeout):
+    def _run(self, name, goal, timeout, *, return_failure=None):
         def feedback(msg):
             fb = msg.feedback
             if getattr(fb, 'log_msg', ''):
@@ -344,7 +345,7 @@ class TaskContext:
             res = self.io.run(name, goal, timeout, feedback, self.aborted)
         except CallError as e:
             hold(f'{name}: {e}', e.motion)
-        if not res.success:
+        if not res.success and (return_failure is None or res.error_code != return_failure):
             stage = getattr(res, 'failed_stage', '')
             # 움직이기 전(설정·좌표 검사)에 실패했으면 공구·로봇은 그대로다 -> 멈추지 않고 이 작업만 끝낸다
             hold(f'{name}: {_code(res.error_code)} at {stage} {res.message}', pause=res.motion_started)
