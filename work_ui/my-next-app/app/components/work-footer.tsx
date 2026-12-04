@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { useAssistantChat } from "../lib/chat/use-assistant-chat";
 import { MAX_MESSAGE_LENGTH } from "../lib/chat/protocol";
 import VoiceCommand from "./voice-command";
+import ChatHistoryDialog from "./chat-history-dialog";
 import type { VoiceSessionState } from "../lib/voice/use-voice-session";
 import { appendVoiceDraft } from "../lib/voice/voice-draft";
 import type { useResponseSpeech } from "../lib/voice/use-response-speech";
@@ -66,6 +67,7 @@ export default function WorkFooter({ instruction, chat, adminRequested, voice, s
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 className="text-sm font-bold text-gray-600">로키와 대화</h2>
           <div className="flex flex-wrap items-center gap-2">
+            <ChatHistoryDialog />
             <button type="button" onClick={chat.clear} disabled={chat.busy || chat.messages.length === 0} className="min-h-9 rounded-lg px-2 text-sm text-gray-500 hover:bg-gray-100 disabled:opacity-40">대화 지우기</button>
           </div>
         </div>
