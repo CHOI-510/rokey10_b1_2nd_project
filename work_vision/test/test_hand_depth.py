@@ -93,3 +93,32 @@ def test_depth_service_does_not_return_a_point_for_moving_hand():
 
     assert not result.success and result.error_code == ErrorCode.NO_DEPTH
     assert result.stamp.sec == result.stamp.nanosec == 0
+
+# Near-depth handoff regression tests.
+def test_near_depth_ignores_cutoff_pixels_outside_obstacle_radius():
+    sample = frame([(np.s_[65:135, 65:135], 320),
+                    (np.s_[90:110, 10:35], 250)])
+    np.testing.assert_allclose(
+        palm_xyz(sample, POSE[:2], TRANSFORM, TABLE + 80, 236),
+        [450., -180., 180.])
+
+
+def test_near_depth_prefers_supported_closer_surface():
+    sample = frame([(np.s_[55:145, 45:155], 340),
+                    (np.s_[60:140, 48:96], 300)])
+    point = palm_xyz(sample, POSE[:2], TRANSFORM, TABLE + 80, 236)
+    assert point[2] == pytest.approx(200.)
+
+
+def test_near_depth_cutoff_is_not_an_obstacle_bypass():
+    sample = frame([(np.s_[65:135, 65:135], 320),
+                    (np.s_[95:105, 95:105], 250)])
+    with pytest.raises(ValueError, match='obscured'):
+        palm_xyz(sample, POSE[:2], TRANSFORM, TABLE + 80, 236)
+
+
+def test_near_depth_rejects_cutoff_even_with_permissive_height_band():
+    sample = frame([(np.s_[65:135, 65:135], 250)])
+    with pytest.raises(ValueError, match='no palm-sized'):
+        palm_xyz(sample, POSE[:2], TRANSFORM, TABLE + 80, 260)
+
