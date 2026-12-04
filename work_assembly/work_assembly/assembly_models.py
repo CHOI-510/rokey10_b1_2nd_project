@@ -15,11 +15,13 @@ class YoloStageClassifier:
     score_label = "confidence"
 
     def __init__(self, weights):
+        import torch
         from ultralytics import YOLO
 
         self.model = YOLO(str(weights), task="classify")
-        self.device = 0 if Path(weights).suffix.lower() == ".engine" else "cpu"
-        if self.device == 0:
+        is_engine = Path(weights).suffix.lower() == ".engine"
+        self.device = 0 if is_engine or torch.cuda.is_available() else "cpu"
+        if is_engine:
             # Initialize TensorRT on CUDA before reading class names.
             result = self.infer(np.zeros((320, 320, 3), dtype=np.uint8))
             names = result.names
