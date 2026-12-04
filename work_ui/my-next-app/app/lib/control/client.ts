@@ -1,11 +1,11 @@
-import { UNKNOWN_REPLY, type ControlReply, type ToolRequest } from "./commands";
+import { UNKNOWN_REPLY, type ControlReply, type ControlRequest } from "./commands";
 
 export function controlUrl(path: string) {
   return `${(process.env.FASTAPI_URL || "http://127.0.0.1:8000").replace(/\/$/, "")}${path}`;
 }
 
 // 실제 동작 명령은 타임아웃이나 연결 오류가 나도 자동 재전송하지 않는다.
-export async function dispatchTool(requestId: string, command: ToolRequest): Promise<ControlReply> {
+export async function dispatchCommand(requestId: string, command: ControlRequest): Promise<ControlReply> {
   try {
     const response = await fetch(controlUrl("/api/command"), {
       method: "POST", headers: { "Content-Type": "application/json" },

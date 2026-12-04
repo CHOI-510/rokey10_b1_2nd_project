@@ -3,7 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 
 type Job = { job_id: string; kind: string; item_id: string; state: string };
-export type ControlStatus = { state: string; mode: string; last_announce: string; hold_reason: string; robot_safety: string; current_job: Job; has_current_job: boolean; queue: Job[] };
+export type ControlStatus = {
+  state: string; mode: string; last_announce: string; hold_reason: string; robot_safety: string;
+  current_job: Job; has_current_job: boolean; queue: Job[];
+  session: string; step: number; total_steps: number; step_id: string;
+  last_verdict: string; attempts: number; confirm_question: string; allowed_commands: string[];
+};
 
 export function useControlStatus() {
   const [status, setStatus] = useState<ControlStatus | null>(null);

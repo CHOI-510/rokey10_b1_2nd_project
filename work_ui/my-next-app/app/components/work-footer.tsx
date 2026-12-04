@@ -1,43 +1,45 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useAssistantChat } from "../lib/chat/use-assistant-chat";
-import { MAX_MESSAGE_LENGTH, type WorkContext } from "../lib/chat/protocol";
+import type { useAssistantChat } from "../lib/chat/use-assistant-chat";
+import { MAX_MESSAGE_LENGTH } from "../lib/chat/protocol";
 import VoiceCommand from "./voice-command";
 import type { VoiceSessionState } from "../lib/voice/use-voice-session";
 import { appendVoiceDraft } from "../lib/voice/voice-draft";
 
 type WorkFooterProps = {
   instruction: string;
-  context: WorkContext;
+  chat: ReturnType<typeof useAssistantChat>;
   adminRequested: boolean;
   voice: VoiceSessionState;
+  confirmQuestion?: string;
+  canAnswer?: boolean;
 };
 
-export default function WorkFooter({ instruction, context, adminRequested, voice }: WorkFooterProps) {
+export default function WorkFooter({ instruction, chat, adminRequested, voice, confirmQuestion, canAnswer }: WorkFooterProps) {
   const [draft, setDraft] = useState("");
-  const chat = useAssistantChat(context);
   const history = useRef<HTMLDivElement>(null);
   const lastVoiceUpdate = useRef(0);
+  const { inputUpdates, acknowledgeInput } = voice;
 
   useEffect(() => {
     if (history.current) history.current.scrollTop = history.current.scrollHeight;
   }, [chat.messages, chat.pendingText]);
 
   useEffect(() => {
-    const additions = voice.inputUpdates.filter((update) => update.id > lastVoiceUpdate.current);
+    const additions = inputUpdates.filter((update) => update.id > lastVoiceUpdate.current);
     if (additions.length) {
       lastVoiceUpdate.current = additions[additions.length - 1].id;
       setDraft((current) => additions.reduce((text, update) => appendVoiceDraft(text, update.text, MAX_MESSAGE_LENGTH), current));
     }
-    if (voice.inputUpdates.length) voice.acknowledgeInput(voice.inputUpdates.map((update) => update.id));
-  }, [voice.inputUpdates, voice.acknowledgeInput]);
+    if (inputUpdates.length) acknowledgeInput(inputUpdates.map((update) => update.id));
+  }, [inputUpdates, acknowledgeInput]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const submitted = draft;
     if (await chat.send(submitted)) {
-      // Keep speech that arrived while the previous message was being sent.
+      // 전송 중 새로 도착한 음성은 입력창에 남겨 둔다.
       setDraft((current) => current === submitted ? "" : current.startsWith(submitted) ? current.slice(submitted.length).trimStart() : current);
     }
   }
@@ -59,7 +61,7 @@ export default function WorkFooter({ instruction, context, adminRequested, voice
           <button type="button" onClick={chat.clear} disabled={chat.busy || chat.messages.length === 0} className="min-h-9 rounded-lg px-2 text-sm text-gray-500 hover:bg-gray-100 disabled:opacity-40">대화 지우기</button>
         </div>
         <div ref={history} role="log" aria-label="대화 내역" aria-live="polite" className="max-h-64 space-y-3 overflow-y-auto rounded-xl bg-slate-50 p-3">
-          {chat.messages.length === 0 && !chat.busy && <p className="text-sm text-gray-500">작업 방법이나 화면 사용법을 물어보세요.</p>}
+          {chat.messages.length === 0 && !chat.busy && <p className="text-sm text-gray-500">“조립 시작”, “드라이버 가져다줘”, “공구 정리해줘”처럼 관제에 요청해 보세요.</p>}
           {chat.messages.map((message, index) => <div key={index} className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}>
             <div className={`max-w-[90%] whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-sm leading-relaxed sm:max-w-[80%] ${message.role === "user" ? "bg-blue-600 text-white" : "border border-gray-200 bg-white text-gray-800"}`}>
               <span className="mb-1 block text-xs font-bold opacity-75">{message.role === "user" ? "나" : "로키"}</span>
@@ -68,11 +70,17 @@ export default function WorkFooter({ instruction, context, adminRequested, voice
           </div>)}
           {chat.busy && <>
             <div className="flex justify-end"><p className="max-w-[90%] whitespace-pre-wrap break-words rounded-xl bg-blue-600 px-3 py-2 text-sm text-white">{chat.pendingText}</p></div>
-            <p role="status" className="text-sm text-gray-500">로키가 답변하고 있어요…</p>
+            <p role="status" className="text-sm text-gray-500">관제에 요청을 전달하고 있어요…</p>
           </>}
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
+            <p className="font-bold text-amber-900">관제 안내</p>
+            <p className="mt-1 whitespace-pre-wrap">{confirmQuestion || instruction}</p>
+            {confirmQuestion && <div className="mt-2 flex gap-2">
+              {['네', '아니요'].map((answer) => <button key={answer} type="button" disabled={chat.busy || !canAnswer} onClick={() => void chat.send(answer)} className="rounded-lg bg-white px-4 py-2 font-bold disabled:opacity-40">{answer}</button>)}
+            </div>}
+          </div>
         </div>
-        {/* {chat.saved && !chat.busy && <p role="status" className="mt-2 text-sm text-emerald-700">✓ 채팅이 DB에 저장되었습니다.</p>}
-        {chat.error && <p role="alert" className="mt-2 text-sm text-red-700">{chat.error} 입력한 내용은 유지됩니다.</p>} */}
+        {chat.error && <p role="alert" className="mt-2 text-sm text-red-700">{chat.error} 입력한 내용은 유지됩니다.</p>}
         <form onSubmit={submit} className="mt-3">
           <label htmlFor="assistant-message" className="sr-only">로키에게 보낼 메시지</label>
           <div className="flex items-end gap-2">

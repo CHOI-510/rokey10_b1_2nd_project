@@ -3,6 +3,13 @@ import time
 from websockets.exceptions import ConnectionClosed
 from fast_api.integrations.rosbridge import RosbridgeClient
 
+# 점검·문장 해석·응답·복구는 관제가 안전 상태를 판단한다. 움직임 명령만 앞에서 차단한다.
+MOTION_COMMANDS = {"REQUEST_TOOL", "TIDY", "START_ASSEMBLY", "END_ASSEMBLY", "DONE"}
+
+
+def rejected(reason):
+    return {"accepted": False, "reply": "rejected", "job_id": "", "reason": reason}
+
 
 class ControlService:
     def __init__(self, bridge: RosbridgeClient):
@@ -28,13 +35,17 @@ class ControlService:
                 "announce": self.announce}
 
     async def command(self, command, item_id, text):
+        if command == "STOP":
+            return await self.stop()
+        if command == "CONFIRM_STEP":
+            return rejected("admin_only")
         state = self.snapshot()
         if not state["connected"]:
-            return {"accepted": False, "reply": "rejected", "job_id": "", "reason": "disconnected"}
+            return rejected("disconnected")
         if command not in (state["status"].get("allowed_commands") or []):
-            return {"accepted": False, "reply": "rejected", "job_id": "", "reason": "command_not_allowed"}
-        if state["status"].get("robot_safety") != "NORMAL":
-            return {"accepted": False, "reply": "rejected", "job_id": "", "reason": "robot_not_safe"}
+            return rejected("command_not_allowed")
+        if command in MOTION_COMMANDS and state["status"].get("robot_safety") != "NORMAL":
+            return rejected("robot_not_safe")
         return await self._call("/work/job_command", {"command": command, "item_id": item_id, "text": text, "source": "ui"})
 
     async def stop(self):
