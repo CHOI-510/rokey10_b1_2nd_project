@@ -81,6 +81,22 @@ def run(hit):
     return m, h, res, goal
 
 
+def test_scan_offset_without_camera_over_hand():
+    """camera_over_hand false + scan_offset_xy_mm [-70, 0]: 측정 TCP = 상단 카메라 손 xy + (-70, 0), z 150. 건넬 때는 잰 손 위."""
+    m = FakeMotion(None)
+    node = Node(m)
+    node.cfg.handoff = {'scan_z_mm': 150, 'camera_over_hand': False, 'scan_offset_xy_mm': [-70.0, 0.0], 'via_xy_mm': [365.0, 6.0]}
+    h = Handoff(node)
+    h.session = (('J1', 'hammer'), 'HOME', list(HOME_X))
+    res = types.SimpleNamespace(reached_posx=None, received=False)
+    h.body(G(phase=G.APPROACH, job_id='J1', tool_id='hammer', xy_mm=[450.0, -180.0]), res, lambda *a: None)
+    assert m.calls[0] == ('move_to', [365.0, 6.0, 150.0]) and m.calls[1][1] == pytest.approx([380.0, -180.0, 150.0])
+    now = time.time_ns()
+    h.body(G(phase=G.TRANSFER, job_id='J1', tool_id='hammer', point_mm=[455.0, -170.0, 57.0],
+             stamp=Time(sec=now // 10**9, nanosec=now % 10**9)), res, lambda *a: None)
+    assert ('handoff_over', [455.0, -170.0, 150.0]) in m.calls and res.received is True
+
+
 def test_handoff_goes_over_hand_down_releases_and_returns():
     m, h, res, goal = run(hit=None)
     h.body(goal, res, lambda *a: None)

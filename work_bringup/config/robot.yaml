@@ -64,7 +64,7 @@ board:
 #   위치 = 후크 위치(board.yaml) + offset_mm, 방향 = abc_deg (ZYZ). 후크 4곳 모두 이 한 세트로 계산한다
 #   처음 값은 가정: 판에서 250 mm 앞, 같은 높이, 그리퍼가 판(+x)을 향함. 저속으로 확인하고 고리·걸쇠가 한 화면에 들어오게 조정
 hang_view:
-  offset_mm: [-112.0, 0.0, -175.0]  # Hang capture pose X700 Z325
+  offset_mm: [-112.0, 0.0, -150.0]  # Hang capture pose X700 Z350 (2026-12-04 팀 결정 z 325 -> 350)
   abc_deg: [0.0, 90.0, 90.0]   # board.abc_deg 와 같게 (카메라가 그리퍼 위). 저속 확인
 # 매트에 놓기 (DsrMotion 만 읽음, core_project 실물 시험값). 놓기 자세는 poses.yaml tray
 place:
@@ -125,7 +125,8 @@ handoff:
   via_xy_mm: [365.0, 6.0]  # BASE TCP waypoint XY
   scan_z_mm: 150.0          # shared waypoint and wrist scan TCP Z. 2026-12-04 300 -> 150: 손을 매트 위에 올려 두므로 예전 손 높이(매트 위 약 150)만큼 낮춤
                             # 카메라 z = 150 + 179.4 = 329.4 -> 매트 위 손바닥(약 z 57)까지 약 272 mm (D435 최소 약 280 근처, depth 안 나오면 160 ~ 170)
-  camera_over_hand: false   # true: 측정 때 손목 카메라를 손 위로 (TCP = 손 xy - 카메라 오프셋). false: TCP 를 손 xy 위로 (오프셋 없음, 2026-12-04)
+  camera_over_hand: false   # true: 측정 때 손목 카메라를 손 위로 (TCP = 손 xy - 카메라 오프셋). false: TCP = 손 xy + scan_offset_xy_mm (2026-12-04)
+  scan_offset_xy_mm: [-77.0, 0.0]   # camera_over_hand false 일 때 측정 자세 TCP = 상단 카메라 손 xy + 이 값 (base, mm). 2026-12-04 x 만 -77 (카메라 x 오프셋 77.8 근처, y 는 0)
   min_hand_above_table_mm: 10   # 잰 손 z 가 작업대(top_view table_z_mm)보다 이만큼 안 높으면 매트를 잰 것으로 보고 거절 (손을 매트에 올려 두므로 30 -> 10)
   reference_xyz_mm: [400.0, 0.0, 300.0]   # 손목으로 손을 볼 때 TCP 위치. 방향만 손 쪽으로 돌린다   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]
   scan_tilt_deg: 15.0                     # 손을 내려다보는 기울기   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]

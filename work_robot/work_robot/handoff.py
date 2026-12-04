@@ -6,7 +6,7 @@ from work_common.stamps import to_ns
 from work_common.types import RobotGrip, RobotMotion, RobotSafety
 from work_interfaces.action import HandOff
 from .motion import HandoffDescentError, MotionError
-from .handoff_math import scan_pose, transfer_poses
+from .handoff_math import rotation, scan_pose, transfer_poses, workspace_check
 import math
 import time
 import numpy as np
@@ -35,6 +35,7 @@ class Handoff:
             return node.declare_parameter(name, hc.get(key, default)).value
         self.scan_z = float(param('handoff_scan_z_mm', 'scan_z_mm', 150.))      # 손 뎁스 측정 TCP z (손을 매트 위에 둠, 2026-12-04)
         self.camera_over_hand = bool(param('handoff_camera_over_hand', 'camera_over_hand', False))   # 측정 때 카메라 오프셋 (기본 없음)
+        self.scan_offset = [float(v) for v in param('handoff_scan_offset_xy_mm', 'scan_offset_xy_mm', [0., 0.])]  # TCP = 손 xy + 이 값
         self.min_hand = float(param('handoff_min_hand_above_table_mm', 'min_hand_above_table_mm', 10.))  # 손 z - 작업대 최소
         self.abc = [float(v) for v in param('handoff_abc_deg', 'abc_deg', [0., 180., 90.])]   # 그리퍼 아래, 카메라(툴 +Y) = base +x
         self.via_xy = [float(v) for v in param('handoff_via_xy_mm', 'via_xy_mm', [450., 0.])]  # home 에서 먼저 가는 자리 (scan_z, 같은 방향)
@@ -47,9 +48,12 @@ class Handoff:
         self.xy_tol = float(param('handoff_xy_tol_mm', 'xy_tol_mm', 100.))    # 잰 손 xy ~ 카메라 중심
         self.contact_n = float(param('handoff_contact_n', 'contact_n', 5.))    # 내려가다 이만큼 외력 변화면 멈춤
 
-    def _scan_cam(self):
-        """측정 자세에서 TCP 를 옮길 카메라 오프셋 (툴 좌표). camera_over_hand 가 아니면 0 -> TCP 가 손 xy 바로 위."""
-        return self.cam if self.camera_over_hand else [0., 0., 0.]
+    def _scan_shift(self):
+        """측정 자세 TCP = 손 xy - 이 값 (base, mm). 손목 depth 로 잰 손은 TCP xy + 이 값 근처여야 한다 (xy_tol_mm).
+        camera_over_hand: 손목 카메라 오프셋 (카메라가 손 바로 위), 아니면 -scan_offset_xy_mm (기본 0 -> TCP 가 손 xy 바로 위)."""
+        if self.camera_over_hand:
+            return rotation(self.abc) @ np.asarray(self.cam, dtype=float)
+        return np.array([-self.scan_offset[0], -self.scan_offset[1], 0.])
 
     def fail(self,msg,code=ErrorCode.INVALID_REQUEST):
         raise MotionError('HANDOFF',msg,code)
@@ -158,7 +162,8 @@ class Handoff:
                       f'-> 지금 {[round(v,1) for v in actual]})')
         if goal.phase==G.APPROACH and self.session[1]=='HOME':
             try:
-                pose,_=scan_pose(goal.xy_mm,self.scan_z,self.abc,self._scan_cam(),n.workspace)
+                s=self._scan_shift(); xy=[float(v) for v in goal.xy_mm]
+                pose=workspace_check([xy[0]-s[0],xy[1]-s[1],self.scan_z,*self.abc],n.workspace)
                 via,_=scan_pose([self.via_xy[0]+0.0,self.via_xy[1]],self.scan_z,self.abc,[0.,0.,0.],n.workspace)
             except ValueError as e: self.fail(str(e))
             # home 에서 손 위로 바로 관절 이동하지 않는다: 먼저 via(scan_z, 그리퍼 아래)에서 방향 · 높이를 맞추고
@@ -174,7 +179,7 @@ class Handoff:
             if stamp<=0 or not 0<=age<=2_000_000_000: self.fail('손 측정값이 오래됨 (2초 넘음)')
             n._numbers('hand point',goal.point_mm,3)
             table_z=float((n.cfg.cameras.get('top_view') or {}).get('table_z_mm') or 0.)
-            _,cam=scan_pose(actual[:2],actual[2],actual[3:],self._scan_cam(),{k:[-1e9,1e9] for k in 'xyz'})
+            cam=self._scan_shift()
             try:
                 over,down=transfer_poses(goal.point_mm,actual,cam,table_z,self.tool_below,self.clearance,
                                          self.min_gap,self.xy_tol,n.workspace,min_hand_above_table_mm=self.min_hand)
