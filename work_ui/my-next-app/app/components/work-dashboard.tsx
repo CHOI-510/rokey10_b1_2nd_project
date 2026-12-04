@@ -61,7 +61,7 @@ export default function WorkDashboard() {
           {!control.online ? "연결 끊김" : control.status?.state}<span className="hidden xl:inline"> · {control.status?.mode ?? "UNKNOWN"}</span>
         </span>
         <div className="order-last grid w-full grid-cols-2 gap-2.5 lg:order-none lg:ml-auto lg:flex lg:w-auto lg:gap-3">
-          <button type="button" onClick={() => void chat.send("DONE")} disabled={!control.online || chat.busy || !control.status?.allowed_commands?.includes("DONE")} className="min-h-14 rounded-xl bg-blue-600 px-6 text-lg font-bold text-white transition-colors hover:bg-blue-700 disabled:bg-gray-500 lg:min-w-28">작업 완료</button>
+          <button type="button" onClick={() => void chat.send("DONE")} disabled={!control.online || !control.status?.allowed_commands?.includes("DONE")} className="min-h-14 rounded-xl bg-blue-600 px-6 text-lg font-bold text-white transition-colors hover:bg-blue-700 disabled:bg-gray-500 lg:min-w-28">작업 완료</button>
           <button type="button" onClick={() => setAdminRequested(!adminRequested)} disabled={!control.online} aria-pressed={adminRequested} className="min-h-14 rounded-xl border-2 border-gray-300 bg-white px-4 text-lg font-bold text-gray-900 transition-colors hover:bg-gray-100 lg:min-w-36">{adminRequested ? "호출 취소" : "관리자 호출"}</button>
         </div>
         <div className="ml-auto flex shrink-0 items-center lg:ml-0">
@@ -74,11 +74,15 @@ export default function WorkDashboard() {
         <div className="lg:col-start-2 lg:row-start-1"><TaskCard title={taskTitle} detail={control.online ? control.status?.hold_reason || control.status?.last_announce || "관제 상태 수신 중" : "관제 연결 끊김 (보이는 상태는 옛날 값)"} /></div>
         <CameraPanel stopped={stopped} />
         <section aria-labelledby="queue-heading" className="hidden rounded-2xl bg-white p-5 lg:col-start-2 lg:row-start-2 lg:block">
-          <div className="mb-2 flex justify-between text-sm font-bold text-gray-600"><h2 id="queue-heading">다음 순서</h2><span>대기 {queue.length}건</span></div>
+          <div className="mb-2 flex justify-between text-sm font-bold text-gray-600"><h2 id="queue-heading">다음 순서</h2><span>대기 {queue.length}건{chat.pendingRequests.length > 0 && ` · 전송 중 ${chat.pendingRequests.length}건`}</span></div>
           <ol className="space-y-2">
             {queue.map((job, index) => <li key={job.job_id} className="flex items-center gap-3 text-base"><span className="text-gray-500">{index + 1}</span>{formatJobLabel(job)}<span className="ml-auto text-xs text-gray-500">대기</span></li>)}
           </ol>
-          {!queue.length && <p className="mt-3 text-sm text-gray-500">대기 중인 작업이 없습니다.</p>}
+          {chat.pendingRequests.length > 0 && <div className="mt-3 border-t border-dashed border-blue-200 pt-3">
+            <p className="mb-2 text-xs font-bold text-blue-700">관제 접수 확인 중</p>
+            <ul className="space-y-2">{chat.pendingRequests.map((item) => <li key={item.id} className="flex items-center gap-3 text-sm text-gray-600"><span className="min-w-0 flex-1 break-words">{item.text}</span><span className="shrink-0 text-xs text-blue-700">전송 중</span></li>)}</ul>
+          </div>}
+          {!queue.length && !chat.pendingRequests.length && <p className="mt-3 text-sm text-gray-500">대기 중인 작업이 없습니다.</p>}
         </section>
         <AssemblyGuide />
       </div>

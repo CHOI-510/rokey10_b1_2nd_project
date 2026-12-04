@@ -40,10 +40,12 @@ export default function WorkFooter({ instruction, chat, adminRequested, voice, s
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const submitted = draft;
-    if (await chat.send(submitted)) {
-      // 전송 중 새로 도착한 음성은 입력창에 남겨 둔다.
-      setDraft((current) => current === submitted ? "" : current.startsWith(submitted) ? current.slice(submitted.length).trimStart() : current);
+    const submitted = draft.trim();
+    if (!submitted) return;
+    // 전송 즉시 입력창을 비워 이전 요청의 접수 대기 중에도 다음 요청을 입력할 수 있게 한다.
+    setDraft("");
+    if (!await chat.send(submitted)) {
+      setDraft((current) => appendVoiceDraft(submitted, current, MAX_MESSAGE_LENGTH));
     }
   }
 
@@ -80,8 +82,8 @@ export default function WorkFooter({ instruction, chat, adminRequested, voice, s
             </div>
           </div>)}
           {chat.busy && <>
-            <div className="flex justify-end"><p className="max-w-[90%] whitespace-pre-wrap break-words rounded-xl bg-blue-600 px-3 py-2 text-sm text-white">{chat.pendingText}</p></div>
-            <p role="status" className="text-sm text-gray-500">관제에 요청을 전달하고 있어요…</p>
+            {chat.pendingRequests.map((item) => <div key={item.id} className="flex justify-end"><p className="max-w-[90%] whitespace-pre-wrap break-words rounded-xl bg-blue-600 px-3 py-2 text-sm text-white">{item.text}</p></div>)}
+            <p role="status" className="text-sm text-gray-500">관제에 요청 {chat.pendingRequests.length}건을 전달하고 있어요…</p>
           </>}
           {/* <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
             <p className="font-bold text-amber-900">관제 안내</p>
@@ -98,10 +100,10 @@ export default function WorkFooter({ instruction, chat, adminRequested, voice, s
             <textarea id="assistant-message" value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                if (!chat.busy && draft.trim()) event.currentTarget.form?.requestSubmit();
+                if (draft.trim()) event.currentTarget.form?.requestSubmit();
               }
-            }} disabled={chat.busy} maxLength={MAX_MESSAGE_LENGTH} rows={2} placeholder="로키에게 메시지를 입력하세요" className="min-w-0 flex-1 resize-y rounded-xl border border-gray-300 px-3 py-2 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-gray-100" />
-            <button type="submit" disabled={chat.busy || !draft.trim()} className="min-h-12 shrink-0 rounded-xl bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:bg-gray-300">{chat.busy ? "답변 중" : "보내기"}</button>
+            }} maxLength={MAX_MESSAGE_LENGTH} rows={2} placeholder="로키에게 메시지를 입력하세요" className="min-w-0 flex-1 resize-y rounded-xl border border-gray-300 px-3 py-2 text-base outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-gray-100" />
+            <button type="submit" disabled={!draft.trim()} className="min-h-12 shrink-0 rounded-xl bg-blue-600 px-4 font-bold text-white hover:bg-blue-700 disabled:bg-gray-300">보내기</button>
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
             <span>Enter로 전송 · Shift+Enter로 줄바꿈</span>

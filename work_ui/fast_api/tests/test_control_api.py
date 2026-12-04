@@ -54,6 +54,28 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reply['accepted'])
         self.assertEqual(bridge.call_service.call_args.args, ('/work/job_command', {'command': 'REQUEST_TOOL', 'item_id': 'screwdriver', 'text': '드라이버 가져와', 'source': 'ui'}))
 
+    async def test_busy_controller_accepts_another_request_before_previous_reply(self):
+        first_reply = asyncio.Event()
+
+        async def respond(service, args, timeout):
+            if args["item_id"] == "screwdriver":
+                await first_reply.wait()
+            return {"accepted": True, "reply": "queued", "job_id": args["item_id"] or "tidy", "reason": ""}
+
+        bridge = SimpleNamespace(connected=True, call_service=AsyncMock(side_effect=respond))
+        service = ControlService(bridge)
+        service.receive({"state": "BUSY", "robot_motion": "MOVING", "robot_safety": "NORMAL",
+                         "allowed_commands": ["REQUEST_TOOL", "TIDY"]})
+        first = asyncio.create_task(service.command("REQUEST_TOOL", "screwdriver", "드라이버 가져와"))
+        await asyncio.sleep(0)
+        second = await service.command("TIDY", "", "공구 정리해줘")
+        self.assertTrue(second["accepted"])
+        self.assertEqual(second["reply"], "queued")
+        self.assertFalse(first.done())
+        first_reply.set()
+        self.assertTrue((await first)["accepted"])
+        self.assertEqual(bridge.call_service.await_count, 2)
+
     async def test_unknown_ack_and_stop_even_when_stale(self):
         bridge = SimpleNamespace(connected=False, call_service=AsyncMock(side_effect=TimeoutError))
         service = ControlService(bridge)
