@@ -78,10 +78,10 @@ export async function beginChatRecord(requestId: string, sessionId: string, inpu
         }
         return result;
       },
-      async complete(text: string) {
+      async complete(text: string, model = "control") {
         try {
           const result = await collection.updateOne({ _id: requestId, attemptId, status: "pending" }, {
-            $set: { status: "completed", updatedAt: new Date(), messages: [input.messages[input.messages.length - 1], { role: "assistant", content: text }] },
+            $set: { status: "completed", model, updatedAt: new Date(), messages: [input.messages[input.messages.length - 1], { role: "assistant", content: text }] },
             $unset: { leaseUntil: "", errorStatus: "" },
           });
           if (result.matchedCount !== 1) throw new Error("Chat attempt changed");
