@@ -67,3 +67,18 @@ def test_class_specific_noise_limits(noise_px):
     p[350, 100:100+noise_px] = True
     with pytest.raises(HangMeasurementError):
         repair_mask(p, np.zeros_like(p), 'pin', PIN_ARGS)
+
+
+def test_ring_noise_inside_bbox_outside_opening():
+    y, x = np.indices((480, 640))
+    major = (x-320)**2 + (y-240)**2 <= 90**2
+    m = major.copy()
+    m[155, 235:238] = True  # 3 detached pixels inside bbox, outside opening
+    original = m.copy()
+    out, uv, mode = repair_mask(m, np.zeros_like(m), 'ring', RING_ARGS)
+    assert mode == 'A' and tuple(uv) == (320, 240)
+    assert np.array_equal(out, major) and np.array_equal(m, original)
+    # A detached pixel within the existing 2px opening guard is still rejected.
+    m = major.copy(); m[240, 412] = True
+    with pytest.raises(HangMeasurementError, match='near estimated ring opening'):
+        repair_mask(m, np.zeros_like(m), 'ring', RING_ARGS)

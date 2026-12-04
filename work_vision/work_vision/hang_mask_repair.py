@@ -84,11 +84,16 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None):
                 reject('noise candidate near observed pin tip')
             pin_visible(uv)
         else:
-            # Only discard small islands outside the main silhouette.
-            yy,xx=np.nonzero(major); ry,rx=np.nonzero(removed)
-            if np.any((ry>=yy.min())&(ry<=yy.max())&(rx>=xx.min())&(rx<=xx.max())):
-                log(f'{name} Case A | 분리 성분이 주 마스크 Bounding Box 내부에 위치')
-                reject('noise candidate inside ring bounds')
+            # Protect the estimated opening, not the entire bounding box.
+            dist = cv2.distanceTransform(np.pad(major.astype(np.uint8), 1),
+                                         cv2.DIST_L2, cv2.DIST_MASK_PRECISE)[1:-1, 1:-1]
+            x, y = map(int, np.rint(uv))
+            radius = float(dist[y, x])
+            ry, rx = np.nonzero(removed)
+            nearest = float(np.min(np.hypot(rx-x, ry-y)))
+            log(f'{name} Case A | 분리 성분 최소 거리 {nearest:.2f}px | 보호 반경 {radius+2:.2f}px')
+            if nearest <= radius + 2:
+                reject('noise candidate near estimated ring opening')
         log(f'{name} mode=A removed={sum(areas[1:])} uv={uv.tolist()}')
         return major, uv, 'A'
     # B/C: a single narrow break between two components only. No long-gap bridge.
