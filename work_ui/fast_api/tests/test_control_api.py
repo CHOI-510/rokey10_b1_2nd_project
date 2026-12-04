@@ -76,6 +76,28 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await first)["accepted"])
         self.assertEqual(bridge.call_service.await_count, 2)
 
+    async def test_busy_queue_requests_ignore_duplicate_ui_safety_gate(self):
+        for safety in ["UNKNOWN", "", "NORMAL"]:
+            bridge = SimpleNamespace(connected=True, call_service=AsyncMock(return_value={
+                "accepted": True, "reply": "queued", "job_id": "queued-job", "reason": ""}))
+            service = ControlService(bridge)
+            service.receive({"state": "BUSY", "robot_motion": "MOVING", "robot_safety": safety,
+                             "allowed_commands": ["REQUEST_TOOL", "TIDY", "START_ASSEMBLY"]})
+            self.assertTrue((await service.command("REQUEST_TOOL", "screwdriver", "드라이버 가져와"))["accepted"])
+            self.assertTrue((await service.command("TIDY", "", "공구 정리해줘"))["accepted"])
+            if safety != "NORMAL":
+                self.assertEqual((await service.command("START_ASSEMBLY", "", "조립 시작"))["reason"], "robot_not_safe")
+            self.assertEqual(bridge.call_service.await_count, 2)
+
+    async def test_stopped_or_unpermitted_queue_request_is_not_sent(self):
+        bridge = SimpleNamespace(connected=True, call_service=AsyncMock())
+        service = ControlService(bridge)
+        for state, allowed in [("STOPPED", ["REQUEST_TOOL"]), ("CHECKING", ["TIDY"]), ("BUSY", ["TEXT"])]:
+            service.receive({"state": state, "robot_safety": "UNKNOWN", "allowed_commands": allowed})
+            self.assertFalse((await service.command("REQUEST_TOOL", "screwdriver", ""))["accepted"])
+            self.assertFalse((await service.command("TIDY", "", ""))["accepted"])
+        bridge.call_service.assert_not_awaited()
+
     async def test_unknown_ack_and_stop_even_when_stale(self):
         bridge = SimpleNamespace(connected=False, call_service=AsyncMock(side_effect=TimeoutError))
         service = ControlService(bridge)
