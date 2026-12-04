@@ -8,6 +8,9 @@ export function useAssistantChat(context: WorkContext) {
   const [pendingText, setPendingText] = useState("");
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
+  const sessionId = useRef<string | null>(null);
+  const retry = useRef<{ payload: string; requestId: string } | null>(null);
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -19,17 +22,23 @@ export function useAssistantChat(context: WorkContext) {
     request.current = controller;
     setPendingText(text);
     setError("");
+    setSaved(false);
+    sessionId.current ??= crypto.randomUUID();
+    const payload = JSON.stringify({ messages: buildChatHistory(messages, text), context });
+    if (retry.current?.payload !== payload) retry.current = { payload, requestId: crypto.randomUUID() };
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: buildChatHistory(messages, text), context }),
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(40_000)]),
+        body: JSON.stringify({ ...JSON.parse(payload), sessionId: sessionId.current, requestId: retry.current.requestId }),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(typeof result.error === "string" ? result.error : "AI와 대화하지 못했어요. 다시 시도해 주세요.");
       if (typeof result.text !== "string" || !result.text.trim()) throw new Error("AI 응답이 비어 있어요. 다시 시도해 주세요.");
       if (controller.signal.aborted) return false;
+      setSaved(result.saved === true);
+      retry.current = null;
       setMessages([...messages, { role: "user", content: text }, { role: "assistant", content: result.text }]);
       return true;
     } catch (cause) {
@@ -43,9 +52,12 @@ export function useAssistantChat(context: WorkContext) {
 
   function clear() {
     if (request.current) return;
+    sessionId.current = null;
+    retry.current = null;
+    setSaved(false);
     setMessages([]);
     setError("");
   }
 
-  return { messages, pendingText, busy: Boolean(pendingText), error, send, clear };
+  return { messages, pendingText, saved, busy: Boolean(pendingText), error, send, clear };
 }

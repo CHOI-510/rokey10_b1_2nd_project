@@ -87,3 +87,41 @@ npx tsc --noEmit
 
 직접 유선 영상은 마지막 프레임 ID 이후의 새 JPEG를 기다려 도착 즉시 표시하며 15FPS로 제한하지 않습니다.
 토픽 영상만 최대 15FPS로 조회합니다. 새 영상 대기 API의 204 응답에서는 현재 영상을 유지합니다.
+
+## MongoDB 채팅 기록
+
+Atlas **프로젝트 이름은 데이터베이스 이름이나 연결 문자열과 다릅니다.**
+사용할 클러스터의 Connect → Drivers에서 연결 문자열을 확인하고 프로젝트 루트의
+`.env.local`에 설정합니다. 이 파일은 Git에서 제외되어 있습니다.
+
+```dotenv
+MONGODB_URI=mongodb+srv://<db-user>:<url-encoded-password>@<cluster-host>/?retryWrites=true&w=majority
+MONGODB_DB_NAME=rokey10-cobot2
+```
+
+`MONGODB_DB_NAME`은 실제 사용할 DB 이름입니다. 위 이름은 예시이며 기존 DB가 있으면 그 이름을 사용하세요.
+Atlas Database Access에서 해당 DB에 읽기/쓰기 권한이 있는 사용자를 준비하고,
+Network Access에는 Next.js 서버가 실행되는 PC/서버의 공인 IP를 허용합니다.
+환경변수 변경 후 `npm run dev`를 재시작합니다. 연결 문자열이나 비밀번호를 브라우저 코드에 넣지 마세요.
+
+채팅의 **보내기/Enter**로 확정한 질문을 먼저 `chat` 컬렉션에 기록하고,
+LLM 답변이 오면 같은 문서에 답변을 추가합니다. 첫 저장 시 DB와 컬렉션이 없으면 생성됩니다.
+한 문서는 질문/답변 한 쌍입니다. 이전 대화 전체를 매번 중복 저장하지 않습니다.
+
+저장 필드:
+- `_id`: 전송 요청 UUID (같은 질문 재시도 시 재사용하여 중복 방지)
+- `sessionId`: 화면에서 이어지는 대화 구분 UUID
+- `messages`: 확정한 사용자 메시지와 완료된 assistant 응답
+- `status`: `queued`, `pending`, `completed`, `failed`
+- `context`: 질문 시점의 UI 작업 단계
+- `model`, `createdAt`, `updatedAt`
+- 실패 시 `errorStatus`: 상태 코드. 키와 외부 오류 원문은 기록하지 않음
+
+DB 저장 실패 시 전송 성공으로 표시하지 않고 입력 내용을 유지합니다.
+LLM이 실패하면 질문은 `failed`로 남으며, 동일 요청 재시도는 같은 문서를 사용합니다.
+이미 답변 저장이 완료된 요청은 저장된 답변을 반환하고 LLM을 다시 호출하지 않습니다.
+처리 중 중복 요청은 차단하며, 비정상 종료된 요청은 90초 뒤 다시 처리할 수 있습니다.
+
+마이크 대기·전송 전 음성 초안은 **MongoDB에 저장하지 않습니다.** 기존 음성 대화의 브라우저 임시 저장과
+MongoDB 채팅 저장은 별개입니다. 화면의 **대화 지우기**는 화면 내역만 지우며 MongoDB 기록을 삭제하지 않습니다.
+DB 연결 정보가 없으면 실제 저장 검증은 진행할 수 없습니다.

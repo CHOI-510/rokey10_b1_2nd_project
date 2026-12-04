@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { beginChatRecord, ChatStorageError } from "../../lib/chat/chat-store";
 import { fetchHandsContext } from "../../lib/chat/hands-context";
 import { ChatServiceError, createChatReply } from "../../lib/chat/openai";
 import { MAX_REQUEST_BYTES, parseChatRequest } from "../../lib/chat/protocol";
@@ -10,6 +12,7 @@ export async function POST(request: Request) {
   const startedAt = Date.now();
   let stage = "request";
   let handsMs = 0;
+  let record: Awaited<ReturnType<typeof beginChatRecord>> | undefined;
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin) return error("허용되지 않은 요청입니다.", 403);
   if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") return error("JSON 형식으로 요청해 주세요.", 415);
@@ -41,15 +44,29 @@ export async function POST(request: Request) {
     const input = parseChatRequest(data);
     if (!input) return error("질문과 대화 기록의 형식 또는 길이를 확인해 주세요.", 400);
     const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) return error("서버에 OPENAI_API_KEY를 설정한 뒤 Next.js 서버를 다시 시작해 주세요.", 503);
+    const ids = data as { requestId?: unknown; sessionId?: unknown };
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if ((ids.requestId !== undefined && (typeof ids.requestId !== "string" || !uuid.test(ids.requestId))) ||
+        (ids.sessionId !== undefined && (typeof ids.sessionId !== "string" || !uuid.test(ids.sessionId)))) return error("대화 요청 번호 형식이 올바르지 않아요.", 400);
+    stage = "mongodb";
+    record = await beginChatRecord(ids.requestId as string ?? randomUUID(), ids.sessionId as string ?? randomUUID(), input);
+    if (record.text) return Response.json({ text: record.text, saved: true }, { headers: { "Cache-Control": "no-store" } });
+    if (!apiKey) throw new ChatServiceError(503, "서버에 OPENAI_API_KEY를 설정한 뒤 Next.js 서버를 다시 시작해 주세요.");
     stage = "hands";
     const handsStartedAt = Date.now();
     const hands = await fetchHandsContext(request.signal);
     handsMs = Date.now() - handsStartedAt;
     stage = "openai";
     const text = await createChatReply(input, apiKey, request.signal, hands);
-    return Response.json({ text }, { headers: { "Cache-Control": "no-store" } });
+    stage = "mongodb";
+    await record.complete(text);
+    return Response.json({ text, saved: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (cause) {
+    if (record && !(cause instanceof ChatStorageError)) await record.fail(cause instanceof ChatServiceError ? cause.status : 502);
+    if (cause instanceof ChatStorageError) {
+      console.error("[chat:storage] " + JSON.stringify({ status: cause.status }));
+      return error(cause.message, cause.status);
+    }
     if (cause instanceof ChatServiceError) {
       // 키, 질문, 외부 오류 원문은 로그에 남기지 않는다.
       console.error("[chat] " + JSON.stringify({ stage, elapsedMs: Date.now() - startedAt, handsMs, status: cause.status, message: cause.message }));
