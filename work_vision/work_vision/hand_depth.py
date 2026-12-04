@@ -1,7 +1,9 @@
 """LocateHandDepth: synchronized wrist RGB-D, no robot commands or inter-node calls."""
 import math
-import time
 import threading
+import time
+
+import cv2
 import numpy as np
 from work_common import geometry as g
 from work_common.errors import ErrorCode
@@ -17,32 +19,71 @@ def finite(value, n):
     return a
 
 
-def palm_xyz(frame, uv, capture_posx, T_tcp_cam, radius=3):
-    """Median of valid center-window samples; reject discontinuities, never fill from background."""
-    u, v = finite(uv, 2)
+def wrist_transform(capture_posx, T_tcp_cam):
+    hand_eye = np.asarray(T_tcp_cam, dtype=float)
+    if (hand_eye.shape != (4, 4) or not np.isfinite(hand_eye).all()
+            or not np.allclose(hand_eye[3], [0, 0, 0, 1])
+            or not np.allclose(hand_eye[:3, :3].T @ hand_eye[:3, :3], np.eye(3), atol=1e-3)
+            or not np.isclose(np.linalg.det(hand_eye[:3, :3]), 1.0, atol=1e-3)):
+        raise ValueError('invalid hand-eye transform')
+    transform = g.posx_to_matrix(finite(capture_posx, 6)) @ hand_eye
+    if transform[2, 2] > -0.95:
+        raise ValueError('wrist camera must face down for hand depth')
+    return transform
+
+
+def palm_xyz(frame, xy, transform, min_z, max_z):
+    """Measure the palm-sized depth surface near the last top-view hand XY."""
     depth = np.asarray(frame.depth, dtype=float)
     if depth.ndim != 2 or depth.shape != frame.color.shape[:2]:
         raise ValueError('aligned depth required')
-    if not (0 <= u < depth.shape[1] and 0 <= v < depth.shape[0]):
-        raise ValueError('pixel outside depth')
-    x, y = int(round(u)), int(round(v))
-    if not (0 <= x < depth.shape[1] and 0 <= y < depth.shape[0]):
-        raise ValueError('rounded pixel outside depth')
-    win = depth[max(0,y-radius):y+radius+1, max(0,x-radius):x+radius+1]
     scale = float(frame.depth_scale_m) * 1000.
     if not math.isfinite(scale) or scale <= 0:
         raise ValueError('invalid depth scale')
-    mm = win * scale
-    valid = mm[np.isfinite(mm) & (mm >= 100) & (mm <= 1500)]
-    if valid.size < max(10, math.ceil(win.size * .6)) or np.ptp(valid) > 35:
-        raise ValueError('insufficient or discontinuous palm depth')
-    K = np.asarray(frame.K, dtype=float).reshape(3,3)
+    K = np.asarray(frame.K, dtype=float).reshape(3, 3)
     if not np.isfinite(K).all() or K[0,0] <= 0 or K[1,1] <= 0:
         raise ValueError('invalid intrinsics')
-    T = np.asarray(T_tcp_cam, dtype=float)
-    if T.shape != (4,4) or not np.isfinite(T).all() or not np.allclose(T[3], [0,0,0,1]) or not np.allclose(T[:3,:3].T @ T[:3,:3], np.eye(3), atol=.01) or np.linalg.det(T[:3,:3]) < .99:
-        raise ValueError('invalid hand-eye transform')
-    return finite(g.transform(g.posx_to_matrix(finite(capture_posx,6)) @ T, g.deproject(u,v,float(np.median(valid)),K)),3)
+    depth_mm = depth * scale
+    valid = np.isfinite(depth_mm) & (depth_mm >= 100) & (depth_mm <= 1500)
+    rows, cols = np.nonzero(valid)
+    z = depth_mm[rows, cols]
+    x = (cols - K[0, 2]) * z / K[0, 0]
+    y = (rows - K[1, 2]) * z / K[1, 1]
+    base_x, base_y, base_z = (
+        rx * x + ry * y + rz * z + offset for rx, ry, rz, offset in transform[:3]
+    )
+    distance = np.hypot(base_x - xy[0], base_y - xy[1])
+    if np.any((distance <= 25.) & (base_z > max_z)):
+        raise ValueError('hand target obscured by closer depth')
+
+    near = (distance <= 65.) & (base_z > min_z) & (base_z <= max_z)
+    if not near.any():
+        raise ValueError('no palm-sized depth surface near top-view XY')
+    mask = np.zeros(depth.shape, dtype=np.uint8)
+    mask[rows[near], cols[near]] = 1
+    # Only use pixels at least 15 mm inside a candidate silhouette, away from
+    # depth edges, fingers and thin tool features. Require one such region.
+    padded = np.pad(mask, 1)
+    interior_px = cv2.distanceTransform(padded, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)[1:-1, 1:-1]
+    radius_mm = interior_px[rows, cols] * z / max(K[0, 0], K[1, 1])
+    supported = near & (radius_mm >= 15.)
+    if not supported.any():
+        raise ValueError('no palm-sized depth surface near top-view XY')
+    _, labels = cv2.connectedComponents(mask, connectivity=8)
+    indices = np.flatnonzero(supported)
+    if np.unique(labels[rows[indices], cols[indices]]).size != 1:
+        raise ValueError('multiple depth candidates near top-view XY')
+    i = indices[np.argmin(distance[indices])]
+    row, col = rows[i], cols[i]
+    label = labels[row, col]
+    window = np.s_[max(0, row - 3):row + 4, max(0, col - 3):col + 4]
+    depths = depth_mm[window][labels[window] == label]
+    if depths.size < 30 or np.ptp(depths) > 35.:
+        raise ValueError('insufficient or discontinuous palm depth')
+    point = g.transform(transform, g.deproject(col, row, float(np.median(depths)), K))
+    if not min_z < point[2] <= max_z:
+        raise ValueError('measured point outside palm height range')
+    return finite(point, 3)
 
 
 def stable_xyz(samples, tolerance=10., duration=.5, minimum=3):
@@ -59,14 +100,17 @@ def stable_xyz(samples, tolerance=10., duration=.5, minimum=3):
 
 
 class HandDepth:
-    def __init__(self, node, model_path):
-        from work_hand.palm import PalmDetector
+    def __init__(self, node):
         self.node = node
-        self.detector = PalmDetector(model_path, .5, .6, reject_multiple=True)
         self.lock = threading.Lock()
-
-    def close(self):
-        self.detector.close()
+        robot = node.cfg.load('robot')
+        table = robot['table']
+        handoff = robot.get('handoff') or {}
+        table_z = float(node.cfg.cameras['top_view']['table_z_mm'])
+        self.min_z = table_z + max(30., float(table['max_top_mm']))
+        self.tool_gap = float(handoff.get('tool_below_mm', table['grasp_dz_mm'])) + float(handoff.get('min_gap_mm', 60.))
+        if not math.isfinite(self.min_z) or not math.isfinite(self.tool_gap) or self.tool_gap <= 0:
+            raise ValueError('invalid hand depth height limits')
 
     def locate(self, req, res):
         n = self.node
@@ -77,10 +121,15 @@ class HandDepth:
         if req.view_id != 'robot_view' or not req.job_id:
             return fail(ErrorCode.INVALID_REQUEST, 'robot_view and job_id required')
         try:
-            xy = finite(req.xy_mm,2); pose = finite(req.capture_posx,6)
+            xy = finite(req.xy_mm, 2)
+            pose = finite(req.capture_posx, 6)
             geo = n.geometry.get(req.view_id)
             if geo is None or not hasattr(geo,'T_tcp_cam'):
                 return fail(ErrorCode.NO_CALIBRATION,'hand-eye calibration required')
+            transform = wrist_transform(pose, geo.T_tcp_cam)
+            max_z = pose[2] - self.tool_gap
+            if max_z <= self.min_z:
+                raise ValueError('capture pose leaves no hand depth height range')
         except ValueError as e:
             return fail(ErrorCode.INVALID_REQUEST,str(e))
         if not self.lock.acquire(blocking=False):
@@ -90,24 +139,21 @@ class HandDepth:
             after = n.get_clock().now().nanoseconds + int(n.settle_s*1e9)
             deadline = time.monotonic() + 5.0
             samples = []
-            last_error = 'hand not detected'
+            last_error = ''
             while time.monotonic() < deadline:
                 try:
                     frame = n.hub.wait(req.view_id, after, min(n.frame_timeout_s, max(.01,deadline-time.monotonic())), True)
                 except FrameError as e:
+                    if last_error and e.code == ErrorCode.STALE_FRAME and time.monotonic() >= deadline:
+                        break
                     return fail(e.code,e.reason)
                 stamp = to_ns(frame.header.stamp)
                 if stamp < after:
                     return fail(ErrorCode.STALE_FRAME,'old RGB-D frame')
                 after = stamp + 1
                 try:
-                    palm = self.detector.detect(frame.color)
-                    if palm is None or not palm.is_open:
-                        raise ValueError('one extended hand required')
-                    p = palm_xyz(frame,(palm.u,palm.v),pose,geo.T_tcp_cam)
-                    if np.linalg.norm(p[:2]-xy) > 120:
-                        raise ValueError('wrist hand not near top-view estimate')
-                except (ValueError, RuntimeError) as e:
+                    p = palm_xyz(frame, xy, transform, self.min_z, max_z)
+                except (ValueError, cv2.error) as e:
                     samples.clear(); last_error = str(e); continue
                 if samples and (stamp-samples[-1][0] > 1_000_000_000 or any(np.linalg.norm(p-q)>10 for _,q in samples)):
                     samples.clear()
@@ -118,6 +164,6 @@ class HandDepth:
                     res.success, res.error_code = True, int(ErrorCode.OK)
                     res.point_mm = result.tolist(); res.stamp = frame.header.stamp
                     return res
-            return fail(ErrorCode.NO_DEPTH, 'no stable palm RGB-D: '+last_error)
+            return fail(ErrorCode.NO_DEPTH, 'no stable palm RGB-D: ' + (last_error or 'insufficient stable frames'))
         finally:
             self.lock.release()
