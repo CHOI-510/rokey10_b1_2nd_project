@@ -1,3 +1,5 @@
+import { parseToolRequest, describeControlReply } from "../../lib/control/commands";
+import { dispatchTool } from "../../lib/control/client";
 import { randomUUID } from "node:crypto";
 import { beginChatRecord, ChatStorageError } from "../../lib/chat/chat-store";
 import { fetchHandsContext } from "../../lib/chat/hands-context";
@@ -49,8 +51,17 @@ export async function POST(request: Request) {
     if ((ids.requestId !== undefined && (typeof ids.requestId !== "string" || !uuid.test(ids.requestId))) ||
         (ids.sessionId !== undefined && (typeof ids.sessionId !== "string" || !uuid.test(ids.sessionId)))) return error("대화 요청 번호 형식이 올바르지 않아요.", 400);
     stage = "mongodb";
-    record = await beginChatRecord(ids.requestId as string ?? randomUUID(), ids.sessionId as string ?? randomUUID(), input);
+    const requestId = ids.requestId as string ?? randomUUID();
+    record = await beginChatRecord(requestId, ids.sessionId as string ?? randomUUID(), input);
     if (record.text) return Response.json({ text: record.text, saved: true }, { headers: { "Cache-Control": "no-store" } });
+    const command = parseToolRequest(input.messages[input.messages.length - 1].content);
+    if (command) {
+      stage = "control";
+      const result = await record.dispatch(command, () => dispatchTool(requestId, command));
+      const text = describeControlReply(result);
+      await record.complete(text);
+      return Response.json({ text, saved: true, control: result }, { headers: { "Cache-Control": "no-store" } });
+    }
     if (!apiKey) throw new ChatServiceError(503, "서버에 OPENAI_API_KEY를 설정한 뒤 Next.js 서버를 다시 시작해 주세요.");
     stage = "hands";
     const handsStartedAt = Date.now();

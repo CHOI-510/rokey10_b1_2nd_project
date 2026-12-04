@@ -5,7 +5,8 @@ from fastapi import FastAPI
 
 from fast_api.integrations.camera_defaults import load_camera_defaults
 from fast_api.integrations.rosbridge import RosbridgeClient, RosbridgeSettings
-from fast_api.routers import cameras, hands, health, root
+from fast_api.routers import cameras, hands, health, root, control
+from fast_api.services.control_service import ControlService
 from fast_api.services.camera_service import CameraService, CameraSettings
 from fast_api.services.hands_service import HandsService
 
@@ -16,9 +17,11 @@ async def lifespan(app: FastAPI):
     rosbridge = RosbridgeClient(RosbridgeSettings.from_env())
     camera_service = CameraService(rosbridge, CameraSettings.from_env())
     app.state.rosbridge = rosbridge
+    app.state.control_service = ControlService(rosbridge)
     app.state.camera_service = camera_service
     app.state.hands_service = HandsService(rosbridge, camera_service=camera_service)
     try:
+        await app.state.control_service.start()
         await rosbridge.start()
         await camera_service.start()
         yield
@@ -36,3 +39,5 @@ app.include_router(cameras.router)
 app.include_router(health.router)
 
 app.include_router(hands.router)
+
+app.include_router(control.router)

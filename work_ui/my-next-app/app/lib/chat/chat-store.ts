@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { getChatDatabase, MongoConfigurationError } from "../db/mongodb";
+import { UNKNOWN_REPLY, type ControlReply, type ToolRequest } from "../control/commands";
 import type { ChatMessage, ChatRequest } from "./protocol";
 
 export class ChatStorageError extends Error {
@@ -25,6 +26,7 @@ export type ChatRecord = {
   leaseUntil?: Date;
   attemptId?: string;
   errorStatus?: number;
+  robotCommand?: { command: ToolRequest; state: "dispatching" | "resolved"; result?: ControlReply };
 };
 
 export async function beginChatRecord(requestId: string, sessionId: string, input: ChatRequest) {
@@ -48,7 +50,7 @@ export async function beginChatRecord(requestId: string, sessionId: string, inpu
     if (!record || record.fingerprint !== fingerprint) throw new ChatStorageError(409, "요청 번호가 다른 대화와 겹쳤어요. 입력 내용을 변경한 뒤 다시 보내 주세요.");
     if (record.status === "completed") {
       const reply = record.messages.find((message) => message.role === "assistant")?.content;
-      if (reply) return { text: reply, complete: async (_text: string) => {}, fail: async (_status: number) => {} };
+      if (reply) return { text: reply, complete: async (_text: string) => {}, fail: async (_status: number) => {}, dispatch: async (_command: ToolRequest, _send: () => Promise<ControlReply>) => UNKNOWN_REPLY };
     }
     const attemptId = randomUUID();
     const acquired = await collection.updateOne({ _id: requestId, $or: [
@@ -57,6 +59,25 @@ export async function beginChatRecord(requestId: string, sessionId: string, inpu
     if (acquired.modifiedCount !== 1) throw new ChatStorageError(409, "같은 질문을 처리 중이에요. 잠시 후 다시 시도해 주세요.");
     return {
       text: undefined,
+      async dispatch(command: ToolRequest, send: () => Promise<ControlReply>): Promise<ControlReply> {
+        // 전송 전에 DB에 기록해 서버 재시작 후에도 같은 요청을 자동 재전송하지 않는다.
+        const claimed = await collection.updateOne({ _id: requestId, attemptId, "robotCommand": { $exists: false } }, {
+          $set: { robotCommand: { command, state: "dispatching" }, updatedAt: new Date(), model: "control" },
+        });
+        if (claimed.modifiedCount !== 1) {
+          const previous = await collection.findOne({ _id: requestId });
+          return previous?.robotCommand?.result ?? UNKNOWN_REPLY;
+        }
+        const result = await send();
+        try {
+          await collection.updateOne({ _id: requestId, attemptId }, {
+            $set: { robotCommand: { command, state: "resolved", result }, updatedAt: new Date() },
+          });
+        } catch {
+          // 접수 여부 미확인 상태를 유지한다. 같은 요청을 다시 실행하지 않는다.
+        }
+        return result;
+      },
       async complete(text: string) {
         try {
           const result = await collection.updateOne({ _id: requestId, attemptId, status: "pending" }, {
