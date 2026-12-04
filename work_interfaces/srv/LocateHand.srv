@@ -1,7 +1,5 @@
-# 작업자 손 찾기 (work_hands 제공, 관제만 호출). 실험 기능: 아직 관제 작업 순서에는 연결하지 않았다
-# 사진은 관제가 CaptureImage 로 받아 넘긴다 (work_hands 는 카메라를 열지 않는다. JudgeAssembly 와 같은 방식)
-# 좌표는 고정 카메라(cameras.yaml homography + table_z_mm)일 때만 계산한다.
-# 손은 작업대 위에 펴서 올려 둔다고 가정 -> z = 작업대 윗면. 로봇은 그 위 정해진 높이에서 멈춘다 (손까지 내려가지 않음)
+# 손 검출: top_view는 BASE XY 추정, robot_view는 원본 RGB 픽셀 UV만 반환.
+# robot_view 응답 has_point=false; work_vision이 동일 RGB-D 프레임으로 XYZ 계산.
 string job_id
 string view_id                     # 사진을 찍은 카메라 (cameras.yaml). 그 카메라 보정값으로 좌표를 계산한다
 sensor_msgs/CompressedImage image  # CaptureImage 결과 그대로 (jpeg)

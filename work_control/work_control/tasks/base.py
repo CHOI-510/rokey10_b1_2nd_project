@@ -116,7 +116,7 @@ class TaskContext:
                 job_id=self.job.job_id, view_id=view, image=picture.image), timeout=max(.01,deadline-time.monotonic()))
             self._need_real(reply.origin, '손 XY')
             xy = list(reply.point_mm[:2])
-            if not (reply.found and reply.palm_open and reply.has_point and to_ns(reply.stamp) == stamp
+            if not (reply.success and reply.found and reply.palm_open and reply.has_point and to_ns(reply.stamp) == stamp
                     and all(math.isfinite(value) for value in xy)):
                 samples.clear()
                 continue
@@ -134,7 +134,8 @@ class TaskContext:
         reply = self._call(names.LOCATE_HAND_DEPTH, LocateHandDepth.Request(
             job_id=self.job.job_id, view_id='robot_view', xy_mm=xy, capture_posx=pose))
         self._need_real(reply.origin, '손 XYZ')
-        if to_ns(reply.stamp) <= self.io.settled_at or not all(math.isfinite(v) for v in reply.point_mm):
+        if (not reply.success or to_ns(reply.stamp) <= self.io.settled_at
+                or not all(math.isfinite(v) for v in reply.point_mm)):
             hold('handoff: 촬영 자세 도착 이후의 유효한 손 XYZ가 필요합니다')
         self.origins.add(reply.origin)
         return reply

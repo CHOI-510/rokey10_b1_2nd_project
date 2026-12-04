@@ -1,4 +1,4 @@
-"""Locate a palm in the top-view JPEG supplied by work_control."""
+"""Detect a palm in top-view or wrist RGB; only top-view has a planar BASE estimate."""
 import os
 from pathlib import Path
 
@@ -59,9 +59,9 @@ class WorkHand(Node):
     def locate(self, request, response):
         response.origin = Origin.REAL.value
         response.stamp = request.image.header.stamp
-        if request.view_id != 'top_view' or not request.image.data:
+        if request.view_id not in ('top_view', 'robot_view') or not request.image.data:
             response.error_code = int(ErrorCode.INVALID_REQUEST)
-            response.reason = 'view_id=top_view 및 압축 영상이 필요합니다'
+            response.reason = 'view_id=top_view 또는 robot_view 및 압축 영상이 필요합니다'
             return response
 
         stamp = request.image.header.stamp
@@ -77,7 +77,7 @@ class WorkHand(Node):
             )
         except cv2.error:
             image = None
-        if image is None or image.shape[:2] != (self.image_height, self.image_width):
+        if image is None or (request.view_id == 'top_view' and image.shape[:2] != (self.image_height, self.image_width)):
             response.error_code = int(ErrorCode.INVALID_REQUEST)
             response.reason = f'보정 해상도와 같은 압축 영상이 필요합니다 ({self.image_width}×{self.image_height})'
             return response
@@ -95,7 +95,7 @@ class WorkHand(Node):
 
         response.success = True
         if palm is None:
-            response.reason = '탑뷰에서 손을 검출하지 못했습니다'
+            response.reason = '영상에서 손을 검출하지 못했습니다'
             return response
 
         response.found = True
@@ -104,6 +104,11 @@ class WorkHand(Node):
         response.pixel_uv = [palm.u, palm.v]
         if not palm.is_open:
             response.reason = '손가락이 충분히 펴지지 않았습니다'
+            return response
+
+        if request.view_id == 'robot_view':
+            # Native wrist RGB pixel coordinates; no top-view homography.
+            response.has_point = False
             return response
 
         with np.errstate(divide='ignore', invalid='ignore', over='ignore'):

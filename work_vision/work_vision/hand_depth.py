@@ -1,8 +1,13 @@
-"""LocateHandDepth: synchronized wrist RGB-D, no robot commands or inter-node calls."""
+"""LocateHandDepth: synchronized wrist RGB-D; work_hand performs RGB detection."""
 import math
 import time
 import threading
+import cv2
 import numpy as np
+from rclpy.callback_groups import ReentrantCallbackGroup
+from sensor_msgs.msg import CompressedImage
+from work_interfaces.srv import LocateHand
+from work_common import names
 from work_common import geometry as g
 from work_common.errors import ErrorCode
 from work_common.types import Origin
@@ -59,14 +64,42 @@ def stable_xyz(samples, tolerance=10., duration=.5, minimum=3):
 
 
 class HandDepth:
-    def __init__(self, node, model_path):
-        from work_hand.palm import PalmDetector
+    def __init__(self, node):
         self.node = node
-        self.detector = PalmDetector(model_path, .5, .6, reject_multiple=True)
+        self.client_group = ReentrantCallbackGroup()
+        self.client = node.create_client(
+            LocateHand, names.LOCATE_HAND_XY, callback_group=self.client_group)
         self.lock = threading.Lock()
 
     def close(self):
-        self.detector.close()
+        self.node.destroy_client(self.client)
+
+    def detect(self, frame, job_id, deadline):
+        # Keep the exact RGB-D frame locally until the matching RGB result returns.
+        if not self.client.service_is_ready():
+            raise RuntimeError('work_hand service unavailable')
+        ok, encoded = cv2.imencode('.png', frame.color)
+        if not ok:
+            raise ValueError('wrist RGB encoding failed')
+        image = CompressedImage(header=frame.header, format='png', data=encoded.tobytes())
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError('hand depth deadline exceeded')
+        future = self.client.call_async(LocateHand.Request(
+            job_id=job_id, view_id='robot_view', image=image))
+        done = threading.Event()
+        future.add_done_callback(lambda _: done.set())
+        # VisionNode uses a four-thread executor. Never spin the same node here.
+        if not done.wait(min(remaining, 2.0)):
+            self.client.remove_pending_request(future)
+            future.cancel()
+            raise RuntimeError('work_hand response timeout')
+        reply = future.result()
+        if (reply is None or not reply.success or reply.origin != Origin.REAL.value
+                or to_ns(reply.stamp) != to_ns(frame.header.stamp)
+                or not reply.found or not reply.palm_open):
+            raise ValueError('valid wrist palm with matching frame required')
+        return finite(reply.pixel_uv, 2)
 
     def locate(self, req, res):
         n = self.node
@@ -83,6 +116,8 @@ class HandDepth:
                 return fail(ErrorCode.NO_CALIBRATION,'hand-eye calibration required')
         except ValueError as e:
             return fail(ErrorCode.INVALID_REQUEST,str(e))
+        if not self.client.service_is_ready():
+            return fail(ErrorCode.INVALID_REQUEST, 'work_hand service unavailable')
         if not self.lock.acquire(blocking=False):
             return fail(ErrorCode.INVALID_REQUEST,'hand depth request already active')
         try:
@@ -101,10 +136,8 @@ class HandDepth:
                     return fail(ErrorCode.STALE_FRAME,'old RGB-D frame')
                 after = stamp + 1
                 try:
-                    palm = self.detector.detect(frame.color)
-                    if palm is None or not palm.is_open:
-                        raise ValueError('one extended hand required')
-                    p = palm_xyz(frame,(palm.u,palm.v),pose,geo.T_tcp_cam)
+                    uv = self.detect(frame, req.job_id, deadline)
+                    p = palm_xyz(frame, uv, pose, geo.T_tcp_cam)
                     if np.linalg.norm(p[:2]-xy) > 120:
                         raise ValueError('wrist hand not near top-view estimate')
                 except (ValueError, RuntimeError) as e:

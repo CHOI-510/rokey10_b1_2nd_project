@@ -66,16 +66,16 @@ class VisionNode(WorkNode):
         self.create_service(CaptureImage, names.CAPTURE_IMAGE, self.capture_image, callback_group=g)
         self.create_service(CheckVision, names.CHECK_VISION, self.check, callback_group=g)
         self._hand_depth = None
-        depth_model = self.declare_parameter('handoff_depth_model', os.getenv('WORK_HAND_DEPTH_MODEL') or os.getenv('WORK_HAND_MODEL', '')).value
-        if (depth_model and mode != 'udp'
+        # RGB detection runs in work_hand; no local MediaPipe/model dependency.
+        if (mode != 'udp'
                 and isinstance(self.geometry.get('robot_view'), DepthGeometry)
                 and self.hub.cfg.get('robot_view', {}).get('depth')):
             try:
-                self._hand_depth = HandDepth(self, depth_model)
+                self._hand_depth = HandDepth(self)
                 self.create_service(LocateHandDepth, names.LOCATE_HAND_DEPTH, self._hand_depth.locate, callback_group=g)
             except (ImportError, ValueError, RuntimeError, OSError) as error:
                 self.event(f'hand depth unavailable: {error}', 'WARN', 'VISION')
-        elif depth_model:
+        else:
             self.event('hand depth unavailable: RGB-D or hand-eye missing', 'WARN', 'VISION')
         self.event(f'vision ready camera={mode} tool_model={self.tool_det.ready} '
                    f'hang_model={self.hang_det.ready} geometry={list(self.geometry)}')
