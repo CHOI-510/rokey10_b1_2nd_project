@@ -5,7 +5,7 @@ from work_common.stamps import to_ns
 from work_common.types import RobotGrip, RobotMotion, RobotSafety
 from work_interfaces.action import HandOff
 from .motion import MotionError
-from .handoff_math import scan_candidate, presentation_candidate
+from .handoff_math import scan_pose, transfer_poses
 import math
 import time
 import numpy as np
@@ -16,14 +16,24 @@ class Handoff:
         self.n = node
         self.session = None
         # robot.yaml handoff: 의 값이 기본. 아직 실측 전 초기값이라 실기에서 켜기 전에 확인한다.
-        hc = node.cfg.load('robot').get('handoff') or {}
+        # 순서: home -> 경유(via, 그리퍼 아래 · scan_z, MoveIt) -> 같은 높이로 직선 이동해 카메라가 손 위 (뎁스 측정)
+        #       -> 직선으로 TCP 가 손 위 -> 수직으로 vel_mm_s 로 내려가며 외력 감시 -> 열기 -> 직선으로 올라감 -> home
+        rc = node.cfg.load('robot')
+        hc = rc.get('handoff') or {}
+        table = rc.get('table') or {}
         def param(name, key, default):
             return node.declare_parameter(name, hc.get(key, default)).value
-        self.reference = param('handoff_reference_xyz', 'reference_xyz_mm', [400., 0., 300.])
-        self.tilt = param('handoff_scan_tilt_deg', 'scan_tilt_deg', 15.)
-        self.pitch = param('handoff_pitch_deg', 'pitch_deg', 75.)
-        self.offset = param('handoff_handle_offset_mm', 'handle_offset_mm', [0., 50., 0.])
-        self.clearance = param('handoff_clearance_base_mm', 'clearance_mm', [0., 0., 30.])
+        self.scan_z = float(param('handoff_scan_z_mm', 'scan_z_mm', 320.))      # 손 뎁스 측정 TCP z (손이 매트 위 약 150 mm 기준)
+        self.abc = [float(v) for v in param('handoff_abc_deg', 'abc_deg', [0., 180., 90.])]   # 그리퍼 아래, 카메라(툴 +Y) = base +x
+        self.via_xy = [float(v) for v in param('handoff_via_xy_mm', 'via_xy_mm', [450., 0.])]  # home 에서 먼저 가는 자리 (scan_z, 같은 방향)
+        self.cam = [float(v) for v in table.get('view_cam_in_tool_mm') or [33.9, 77.8, -179.4]]   # 손목 카메라 (툴 좌표)
+        self.vel = float(param('handoff_vel_mm_s', 'vel_mm_s', 30.))           # 손 위에서 내려가는 속도
+        clear = param('handoff_clearance_mm', 'clearance_mm', 40.)
+        self.clearance = float(clear[2] if isinstance(clear, (list, tuple)) else clear)   # 공구 바닥 ~ 손바닥
+        self.tool_below = float(param('handoff_tool_below_mm', 'tool_below_mm', table.get('grasp_dz_mm', 24.)))  # TCP ~ 쥔 공구 바닥
+        self.min_gap = float(param('handoff_min_gap_mm', 'min_gap_mm', 60.))   # 측정 때 공구 바닥 ~ 손 최소 간격
+        self.xy_tol = float(param('handoff_xy_tol_mm', 'xy_tol_mm', 100.))    # 잰 손 xy ~ 카메라 중심
+        self.contact_n = float(param('handoff_contact_n', 'contact_n', 5.))    # 내려가다 이만큼 외력 변화면 멈춤
 
     def fail(self,msg,code=ErrorCode.INVALID_REQUEST):
         raise MotionError('HANDOFF',msg,code)
@@ -92,10 +102,14 @@ class Handoff:
         actual=n._numbers('current actual',m.current_posx(),6)
         if not np.allclose(actual,self.session[2],atol=2,rtol=0): self.fail('robot pose changed between handoff phases')
         if goal.phase==G.APPROACH and self.session[1]=='HOME':
-            try: pose=scan_candidate(goal.xy_mm,self.reference,self.tilt,n.workspace).tolist()
+            try:
+                pose,_=scan_pose(goal.xy_mm,self.scan_z,self.abc,self.cam,n.workspace)
+                via,_=scan_pose([self.via_xy[0]+0.0,self.via_xy[1]],self.scan_z,self.abc,[0.,0.,0.],n.workspace)
             except ValueError as e: self.fail(str(e))
-            # MoveIt retains the held-tool attachment. Existing heartbeat/cancel/watch remain in _execute.
-            stage('HANDOFF_SCAN',50); m.move_to(pose)
+            # home 에서 손 위로 바로 관절 이동하지 않는다: 먼저 via(scan_z, 그리퍼 아래)에서 방향 · 높이를 맞추고
+            # 같은 높이로 직선 이동 -> 손 위를 지나는 동안 쥔 공구 바닥이 손보다 약 120 mm 위
+            stage('HANDOFF_SCAN',45); m.move_to(via.tolist())
+            stage('HANDOFF_SCAN',50); m.move_line('HANDOFF','handoff_scan',pose.tolist())
             actual=n._numbers('scan actual',m.current_posx(),6)
             res.reached_posx=actual
             self.session=(key,'SCAN',actual)
@@ -104,21 +118,23 @@ class Handoff:
             stamp=to_ns(goal.stamp); age=n.get_clock().now().nanoseconds-stamp
             if stamp<=0 or not 0<=age<=2_000_000_000: self.fail('stale hand measurement')
             n._numbers('hand point',goal.point_mm,3)
+            table_z=float((n.cfg.cameras.get('top_view') or {}).get('table_z_mm') or 0.)
+            _,cam=scan_pose(actual[:2],actual[2],actual[3:],self.cam,{k:[-1e9,1e9] for k in 'xyz'})
             try:
-                candidate=presentation_candidate(goal.point_mm,actual,self.pitch,self.offset,self.clearance,n.workspace).tolist()
+                over,down=transfer_poses(goal.point_mm,actual,cam,table_z,self.tool_below,self.clearance,
+                                         self.min_gap,self.xy_tol,n.workspace)
             except ValueError as e: self.fail(str(e))
             kind,home=n._pose('home')
             grip=n.cfg.grip(goal.tool_id)
             opened=float(grip['open_mm'])
             if not math.isfinite(opened) or not 0 < opened <= n.max_width:
                 self.fail('invalid open width')
-            n.event(f'Pitch presentation target: {candidate}',stage='HANDOFF_PLAN',job_id=goal.job_id)
+            n.event(f'handoff: 손 {[round(v,1) for v in goal.point_mm]} -> 손 위 {[round(v,1) for v in over[:3]]} '
+                    f'-> 내려가기 z {down[2]:.1f} ({self.vel:.0f} mm/s, 접촉 {self.contact_n:.0f} N)',
+                    stage='HANDOFF_PLAN',job_id=goal.job_id)
             stage('HANDOFF_PRESENT',60)
-            m.move_to(candidate)
-            # Existing motion checks arrival and MoveIt path; explicitly recheck actual TCP.
-            ok,dist,ang=m._reached(candidate)
-            if not ok:
-                self.fail(f'presentation arrival error: {dist:.1f} mm / {ang:.1f} deg',ErrorCode.MOTION_FAILED)
+            m.move_line('HANDOFF','handoff_over',over.tolist())          # 같은 높이로 TCP 를 손 위로
+            m.descend_until_contact('HANDOFF','handoff_down',down.tolist(),self.vel,self.contact_n)
             stage('RELEASE',75)
             m.check_abort()
             m.release()
@@ -126,7 +142,7 @@ class Handoff:
             if not math.isfinite(width) or abs(width-opened)>n.grip_tol:
                 self.fail('gripper opening not confirmed',ErrorCode.MOTION_FAILED)
             stage('RETREAT',85)
-            m.move_to(actual)
+            m.move_line('HANDOFF','handoff_up',over.tolist())            # 수직으로 올라간 뒤 home
             stage('HOME',95)
             if kind=='joints': m.move_joints('home',home)
             else: m.move_to(home)

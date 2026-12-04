@@ -71,24 +71,31 @@ def workspace_check(pose, bounds):
         if not lo <= v <= hi: raise ValueError('TCP outside workspace: '+k)
     return p
 
-def scan_candidate(xy, reference_xyz, tilt_deg, bounds):
-    """Keep taught reference XYZ, vary view azimuth towards detected hand.
-    Reference is a candidate, not a verified robot pose. TOOL +Y stays above.
-    """
-    xy=vec(xy,2); xyz=vec(reference_xyz,3); d=xy-xyz[:2]
-    if np.linalg.norm(d)<1e-6: raise ValueError('undefined view azimuth')
-    a=math.degrees(math.atan2(d[1],d[0]))
-    return workspace_check([*xyz,a,90+float(tilt_deg),90],bounds)
+def scan_pose(hand_xy, z, abc, cam_in_tool, bounds):
+    """손 뎁스 측정 자세: 손목 카메라가 손(위 카메라 xy) 바로 위에 오도록 TCP 를 옮긴다 (작업대 _table_view 와 같은 계산).
+    z = TCP 높이 (robot.yaml handoff.scan_z_mm, 320: 손이 매트 위 약 150 mm 일 때 카메라~손 약 320 mm,
+    쥔 공구 바닥~손 약 120 mm). abc = 그리퍼 아래 방향."""
+    xy = vec(hand_xy, 2); cam = rotation(abc) @ vec(cam_in_tool, 3)
+    return workspace_check([xy[0] - cam[0], xy[1] - cam[1], float(z), *vec(abc, 3)], bounds), cam
 
-def presentation_candidate(hand, scan_posx, pitch_deg, handle_offset, clearance, bounds):
-    """Local X rotation (physical pitch for TOOL +Y handle / +Z forward).
-    Positive angle rotates +Y towards +Z. Validate sign against operator direction.
-    No path, contact, gripper, or safety authority is implied.
-    """
-    hand=vec(hand,3); scan=vec(scan_posx,6); offset=vec(handle_offset,3); clear=vec(clearance,3)
-    if offset[1]<=0 or np.linalg.norm(clear)<=0: raise ValueError('measured handle offset and nonzero clearance required')
-    R=rotation(scan[3:])@rx(float(pitch_deg))
-    direction=hand-scan[:3]
-    if np.dot(R[:,1],direction)<=0: raise ValueError('handle does not face target')
-    tcp=hand+clear-R@offset
-    return workspace_check([*tcp,*zyz(R)],bounds)
+
+def transfer_poses(hand, scan_posx, cam_offset, table_z, tool_below_mm, clearance_mm, min_gap_mm,
+                   xy_tol_mm, bounds):
+    """손 위에서 수직으로 내려 건네기 위한 (손 위 자세, 내려갈 끝 자세). 움직이기 전에 거절할 조건은 ValueError.
+    - 손 xy 가 측정 때 카메라 중심(xy)에서 xy_tol_mm 넘게 떨어짐: 다른 것을 잰 것으로 본다
+    - 손 z 가 작업대보다 30 mm 안 높음: 작업대 · 매트를 잰 것
+    - 측정 자세의 공구 바닥(TCP - tool_below_mm)과 손 사이가 min_gap_mm 안: 손이 이미 공구 가까이 올라옴
+    끝 자세 TCP z = 손 z + tool_below_mm + clearance_mm (공구 바닥이 손바닥 위 clearance_mm). 방향은 측정 자세 그대로."""
+    hand = vec(hand, 3); scan = vec(scan_posx, 6); cam = vec(cam_offset, 3)
+    cam_xy = scan[:2] + cam[:2]
+    if np.linalg.norm(hand[:2] - cam_xy) > float(xy_tol_mm):
+        raise ValueError(f'hand xy {hand[:2].round(1).tolist()} is {np.linalg.norm(hand[:2] - cam_xy):.0f} mm from camera center')
+    if hand[2] < float(table_z) + 30.0:
+        raise ValueError(f'hand z {hand[2]:.1f} too close to table {float(table_z):.1f} (depth error?)')
+    gap = scan[2] - float(tool_below_mm) - hand[2]
+    if gap < float(min_gap_mm):
+        raise ValueError(f'hand only {gap:.0f} mm below the held tool (min {float(min_gap_mm):.0f})')
+    z = hand[2] + float(tool_below_mm) + float(clearance_mm)
+    over = workspace_check([hand[0], hand[1], scan[2], *scan[3:]], bounds)
+    down = workspace_check([hand[0], hand[1], z, *scan[3:]], bounds)
+    return over, down
