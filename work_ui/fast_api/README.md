@@ -307,6 +307,22 @@ UI와 work_hands는 직접 영상에 대해 마지막 ID 이후 새 프레임이
 
 ## 채팅 명령 → 관제
 
+### 문장 해석 결과와 일반 대화 전환
+
+FastAPI는 `/work/text_result` (`work_interfaces/msg/TextResult`)도 구독합니다.
+`TEXT` 접수 응답의 `job_id`를 `text_id`로 사용하고, ID·원문·`source: ui`가 일치하는 결과를 최대 12초 기다립니다.
+결과는 최대 256건·2분 보관하므로 결과가 접수 응답보다 먼저 도착해도 처리합니다. 대기 중 다른 HTTP 요청이나 STOP 처리를 막지 않습니다.
+
+- `UNRECOGNIZED`: `accepted: false`, `reason: unrecognized_command`, `text_result: UNRECOGNIZED`를 반환하고 Next.js가 기존 GPT-4o로 일반 답변합니다.
+- `EXECUTED`·`CONFIRM`: 관제 처리·확인 질문을 표시합니다.
+- `REJECTED`·`PARSE_ERROR`·`IGNORED`, 접수/결과 미확인: 관제 결과를 표시하고 일반 LLM으로 전환하지 않습니다.
+- ROS 서비스 접수 제한은 기존 1.5초이며, 문장 결과 대기는 별도입니다. Next.js의 TEXT 전송 제한은 16초입니다.
+
+**관제 담당자 반영 항목:** `work_bringup/launch/system.launch.py`의 `WEB_TOPICS`에 `/work/text_result`를 추가해야 실제 WebSocket에서 수신할 수 있습니다.
+새 `TextResult` 메시지를 포함해 `work_interfaces`를 빌드·source한 뒤 rosbridge와 관제를 재시작합니다. UI 작업에서는 관제·launch 코드를 수정하지 않습니다.
+
+### 명령 API
+
 Next.js가 `POST /api/command`로 요청을 보내면, FastAPI는 기존 공유 rosbridge 연결에서
 `/work/job_command` 서비스를 `source: ui`로 호출합니다. 새 WebSocket 연결이나 별도 launch는 만들지 않습니다.
 

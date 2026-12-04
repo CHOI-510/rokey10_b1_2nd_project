@@ -18,7 +18,7 @@ globalThis.__chatControlTest = {
     return controlResult ?? { accepted: true, reply: 'queued', job_id: 'tidy-test', reason: '' };
   },
   createControlFallback: async (input, command, result) => {
-    if (command.command !== 'TEXT' || result.reason !== 'unrecognized_command') return null;
+    if (command.command !== 'TEXT' || result.text_result !== 'UNRECOGNIZED' || result.reason !== 'unrecognized_command') return null;
     fallbackCalls++;
     return '일반 대화 답변';
   },
@@ -61,7 +61,7 @@ try {
     assert.equal(response.status, 200);
     assert.deepEqual(sent, { command: 'TEXT', item_id: '', text });
   }
-  controlResult = { accepted: false, reply: 'rejected', job_id: 'text-unrecognized', reason: 'unrecognized_command' };
+  controlResult = { accepted: false, reply: 'rejected', job_id: '', text_id: 'text-unrecognized', text_result: 'UNRECOGNIZED', reason: 'unrecognized_command' };
   const fallbackResponse = await POST(new Request('http://localhost/api/chat', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages: [{ role: 'user', content: '안녕' }], context: { step: 1, title: '조립', stopped: false, completed: false } }),

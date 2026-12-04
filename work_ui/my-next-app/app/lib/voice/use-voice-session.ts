@@ -18,6 +18,11 @@ export function useVoiceSession() {
   const status = useRef(snapshot.status);
   const mounted = useRef(false);
   const inputBuffer = useRef(createVoiceInputBuffer());
+  const outputPlaying = useRef(false);
+  const setOutputPlaying = useCallback((playing: boolean) => {
+    outputPlaying.current = playing;
+    session.current?.setOutputPlaying(playing);
+  }, []);
   const [inputUpdates, setInputUpdates] = useState<VoiceInputUpdate[]>([]);
   const acknowledgeInput = useCallback((ids: number[]) => {
     const consumed = new Set(ids);
@@ -26,12 +31,14 @@ export function useVoiceSession() {
 
   useEffect(() => {
     mounted.current = true;
-    try {
-      const record = getConversations()[0];
-      if (record) { setLastRecord(record); setSaveStatus("saved"); }
-    } catch { setError("브라우저 기록을 읽지 못했어요. 저장 공간과 브라우저 설정을 확인해 주세요."); }
     // React Strict Mode의 정리 함수가 첫 자동 실행을 취소할 수 있도록 다음 실행 시점으로 미룬다.
-    const automaticStart = setTimeout(() => start(), 0);
+    const automaticStart = setTimeout(() => {
+      try {
+        const record = getConversations()[0];
+        if (record) { setLastRecord(record); setSaveStatus("saved"); }
+      } catch { setError("브라우저 기록을 읽지 못했어요. 저장 공간과 브라우저 설정을 확인해 주세요."); }
+      start();
+    }, 0);
     return () => {
       clearTimeout(automaticStart);
       mounted.current = false;
@@ -76,6 +83,7 @@ export function useVoiceSession() {
       },
     }, { autoRestart: true });
     session.current = next;
+    next.setOutputPlaying(outputPlaying.current);
     status.current = "starting";
     void next.start();
   }
@@ -84,6 +92,7 @@ export function useVoiceSession() {
     ...snapshot,
     inputUpdates,
     acknowledgeInput,
+    setOutputPlaying,
     error,
     saveStatus,
     lastRecord,

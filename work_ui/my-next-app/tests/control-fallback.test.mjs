@@ -25,10 +25,12 @@ try {
   assert.equal(await createControlFallback(input, command, { accepted: true, reason: 'unrecognized_command' }, signal), null);
   assert.equal(await createControlFallback(input, { ...command, command: 'TIDY' }, { accepted: false, reason: 'unrecognized_command' }, signal), null);
   assert.equal(calls, 0);
-  assert.equal(await createControlFallback(input, command, { accepted: false, reason: 'unrecognized_command' }, signal), '일반 질문에 대한 답변');
+  assert.equal(await createControlFallback(input, command, { accepted: false, reason: 'unrecognized_command' }, signal), null);
+  assert.equal(await createControlFallback(input, command, { accepted: false, text_result: 'REJECTED', reason: 'unrecognized_command' }, signal), null);
+  assert.equal(await createControlFallback(input, command, { accepted: false, text_result: 'UNRECOGNIZED', reason: 'unrecognized_command' }, signal), '일반 질문에 대한 답변');
   assert.equal(calls, 1);
   delete process.env.OPENAI_API_KEY;
-  await assert.rejects(createControlFallback(input, command, { accepted: false, reason: 'unrecognized_command' }, signal), (error) => error.status === 503);
+  await assert.rejects(createControlFallback(input, command, { accepted: false, text_result: 'UNRECOGNIZED', reason: 'unrecognized_command' }, signal), (error) => error.status === 503);
   console.log('PASS: 명령 미인식만 LLM 전환, 거절·오류·접수 미확인은 전환하지 않음');
 } finally {
   if (previousKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = previousKey;

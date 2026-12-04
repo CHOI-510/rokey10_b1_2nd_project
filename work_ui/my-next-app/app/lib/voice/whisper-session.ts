@@ -36,6 +36,18 @@ export class WhisperSession {
   private conversation?: { id: string; startedAt: string; wakeWord: string; parts: string[] };
   private status: VoiceStatus = "off";
   private lastSnapshot = "";
+  private outputPlaying = false;
+  private outputEpoch = 0;
+
+  setOutputPlaying(playing: boolean) {
+    if (this.outputPlaying === playing) return;
+    this.outputPlaying = playing;
+    this.outputEpoch++;
+    this.segmentHasSpeech = false;
+    this.wakePrefix = "";
+    // 재생 시작·종료 경계를 포함한 녹음은 버려서 로키의 목소리가 입력되지 않게 한다.
+    if (this.recorder?.state === "recording") this.recorder.stop();
+  }
 
   constructor(callbacks: Callbacks, options: { autoRestart?: boolean } = {}) {
     this.callbacks = callbacks;
@@ -79,6 +91,7 @@ export class WhisperSession {
         this.analyser.getFloatTimeDomainData(samples);
         const rms = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length);
         const now = Date.now();
+        if (this.outputPlaying) { this.speechAt = now; return; }
         // 음량 기반 음성 감지: 실제 마이크와 작업장 소음에 맞춰 임계값을 조정한다.
         if (rms > 0.02) {
           if (!this.segmentHasSpeech) this.segmentSpeechAt = now;
@@ -110,13 +123,14 @@ export class WhisperSession {
     this.segmentHasSpeech = false;
     this.segmentSpeechAt = 0;
     const chunks: Blob[] = [];
+    const outputEpoch = this.outputEpoch;
     recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
     recorder.onerror = () => { this.callbacks.onError("마이크 녹음 중 오류가 발생했어요."); void this.stop("error"); };
     let segmentResolved: () => void = () => {};
     this.segmentDone = new Promise<void>((resolve) => { segmentResolved = resolve; });
     recorder.onstop = () => {
       const hasSpeech = this.segmentHasSpeech;
-      if (hasSpeech && !this.cancelled) this.enqueue(new Blob(chunks, { type: this.mimeType }), Date.now());
+      if (hasSpeech && !this.cancelled && !this.outputPlaying && outputEpoch === this.outputEpoch) this.enqueue(new Blob(chunks, { type: this.mimeType }), Date.now());
       segmentResolved();
       if (this.running) this.recordSegment();
     };
