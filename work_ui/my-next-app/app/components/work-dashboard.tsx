@@ -5,12 +5,7 @@ import CameraPanel from "./camera-panel";
 import WorkFooter from "./work-footer";
 import { useControlStatus } from "../lib/control/use-control-status";
 import { useVoiceSession } from "../lib/voice/use-voice-session";
-
-const steps = [
-  { title: "부품 배치", tool: "스패너" },
-  { title: "볼트 체결", tool: "드라이버" },
-  { title: "조립 확인", tool: "없음" },
-];
+import { useAssistantChat } from "../lib/chat/use-assistant-chat";
 
 function Clock() {
   const [now, setNow] = useState<Date | null>(null);
@@ -40,33 +35,30 @@ function TaskCard({ title, detail }: { title: string; detail: string }) {
 
 export default function WorkDashboard() {
   const voice = useVoiceSession();
-  const [step, setStep] = useState(2);
   const control = useControlStatus();
+  const step = Math.max(1, control.status?.step ?? 1);
+  const totalSteps = control.status?.total_steps ?? 0;
+  const stepTitle = control.status?.step_id || "조립 대기";
   const stopped = control.status?.state === "STOPPED";
+  const chat = useAssistantChat({ step, title: stepTitle, stopped, completed: false });
   const toolNames: Record<string, string> = { screwdriver: "드라이버", hammer: "망치", wrench: "스패너", cutter: "커터" };
   const currentJob = control.status?.has_current_job ? control.status.current_job : null;
   const taskTitle = !control.online ? "관제 연결 끊김" : stopped ? "작업 중지" : currentJob ? `${toolNames[currentJob.item_id] ?? currentJob.item_id} · ${currentJob.kind}` : "요청 대기 중";
   const queue = control.online && Array.isArray(control.status?.queue) ? control.status.queue : [];
-  const [completed, setCompleted] = useState(false);
   const [adminRequested, setAdminRequested] = useState(false);
   const instruction = !control.online ? "관제 연결 끊김 (보이는 상태는 옛날 값)" : control.status?.last_announce || "공구 요청을 입력하고 보내기를 눌러 주세요.";
-
-  function advanceStep() {
-    if (step < 3) setStep(step + 1);
-    else setCompleted(true);
-  }
 
   return (
     <main className="mx-auto flex min-h-svh w-full max-w-[1920px] flex-col gap-3 p-3 sm:gap-4 sm:p-5 lg:gap-4 lg:p-6">
       <h1 className="sr-only">협동로봇 작업 대시보드</h1>
       <header className="flex flex-wrap min-h-[78px] items-center gap-3 rounded-2xl bg-[#111827] px-4 py-3 text-white sm:gap-4 lg:min-h-[82px] lg:px-6">
         <Clock />
-        <span className={`flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-bold lg:px-4 lg:text-base ${stopped ? "bg-red-100 text-red-800" : completed ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"}`}>
-          <span className={`size-2.5 rounded-full ${stopped ? "bg-red-600" : completed ? "bg-emerald-600" : "bg-amber-700"}`} />
+        <span className={`flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-bold lg:px-4 lg:text-base ${stopped ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-900"}`}>
+          <span className={`size-2.5 rounded-full ${stopped ? "bg-red-600" : "bg-amber-700"}`} />
           {!control.online ? "연결 끊김" : control.status?.state}<span className="hidden xl:inline"> · {control.status?.mode ?? "UNKNOWN"}</span>
         </span>
         <div className="order-last grid w-full grid-cols-2 gap-2.5 lg:order-none lg:ml-auto lg:flex lg:w-auto lg:gap-3">
-          <button type="button" onClick={advanceStep} disabled={!control.online || stopped || completed} className="min-h-14 rounded-xl bg-blue-600 px-6 text-lg font-bold text-white transition-colors hover:bg-blue-700 disabled:bg-gray-500 lg:min-w-28">{completed ? "완료했어요" : "작업 완료"}</button>
+          <button type="button" onClick={() => void chat.send("DONE")} disabled={!control.online || chat.busy || !control.status?.allowed_commands?.includes("DONE")} className="min-h-14 rounded-xl bg-blue-600 px-6 text-lg font-bold text-white transition-colors hover:bg-blue-700 disabled:bg-gray-500 lg:min-w-28">작업 완료</button>
           <button type="button" onClick={() => setAdminRequested(!adminRequested)} disabled={!control.online} aria-pressed={adminRequested} className="min-h-14 rounded-xl border-2 border-gray-300 bg-white px-4 text-lg font-bold text-gray-900 transition-colors hover:bg-gray-100 lg:min-w-36">{adminRequested ? "호출 취소" : "관리자 호출"}</button>
         </div>
         <div className="ml-auto flex shrink-0 items-center lg:ml-0">
@@ -88,18 +80,18 @@ export default function WorkDashboard() {
         <section aria-labelledby="assembly-heading" className="flex min-w-0 flex-col rounded-2xl bg-white p-4 lg:col-start-2 lg:row-start-3 lg:p-5">
           <div className="flex items-center justify-between gap-3">
             <h2 id="assembly-heading" className="text-sm font-bold tracking-wider text-gray-600">조립 안내</h2>
-            <div role="group" aria-label="조립 단계 선택" className="flex gap-1.5">
-              {steps.map((item, index) => <button key={item.title} aria-label={`${index + 1}단계 ${item.title}`} aria-pressed={step === index + 1} onClick={() => { setStep(index + 1); setCompleted(false); }} className={`min-h-7 min-w-7 rounded-lg px-2 text-sm font-bold ${index + 1 < step || completed ? "bg-emerald-500 text-white" : index + 1 === step ? "bg-blue-600 text-white" : "bg-gray-200 text-gray-500"}`}>{index + 1}{(index + 1 < step || completed) && "✓"}</button>)}
-            </div>
+            <span className="text-sm text-gray-500">{control.online && control.status?.session === "ASSEMBLY" ? `${step} / ${totalSteps} 단계` : "조립 대기"}</span>
           </div>
-          <h3 className="mb-4 mt-4 text-[23px] font-extrabold lg:text-[26px]">{step}단계 · {steps[step - 1].title}</h3>
-          <div className="flex min-h-[170px] flex-1 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-6 text-sm text-slate-500 sm:min-h-[240px] lg:min-h-[240px]">[{step}단계 조립 그림]</div>
-          <p className="mt-3 text-base font-bold text-blue-800 lg:text-sm">필요 공구: {steps[step - 1].tool}</p>
+          <h3 className="mb-4 mt-4 text-[23px] font-extrabold lg:text-[26px]">{control.online ? stepTitle : "관제 연결 끊김"}</h3>
+          <div className="flex min-h-[170px] flex-1 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-6 text-sm text-slate-500 sm:min-h-[240px] lg:min-h-[240px]">{instruction}</div>
+          {control.online && control.status?.last_verdict && <p className="mt-3 text-base font-bold text-blue-800 lg:text-sm">검사 결과: {control.status.last_verdict} · 재시도 {control.status.attempts}회</p>}
         </section>
       </div>
       <WorkFooter
         instruction={instruction}
-        context={{ step, title: steps[step - 1].title, stopped, completed }}
+        chat={chat}
+        confirmQuestion={control.online ? control.status?.confirm_question : ""}
+        canAnswer={control.online && control.status?.allowed_commands?.includes("YES") && control.status?.allowed_commands?.includes("NO")}
         adminRequested={adminRequested}
         voice={voice}
       />
