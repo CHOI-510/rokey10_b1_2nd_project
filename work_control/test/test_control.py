@@ -427,6 +427,27 @@ def test_table_refine_uses_wrist_point_and_yaw_only(node):
     node.io.responses = [_above(yaw=200.0)]
     t = TaskContext(node, Job(JobKind.FETCH, 'hammer')).refine_on_table('hammer', _hammer())
     assert list(t.point_mm) == [403.0, -2.0, 40.0] and t.yaw_deg == 200.0 and t.heading_known
+    assert list(node.io.requests[-1].class_filter) == ['hammer']
+
+
+def test_ranked_stow_remeasures_full_scene_without_switching_class(node):
+    other = _above(tool='wrench').targets[0]
+    selected = _above(yaw=200.0).targets[0]
+    node.io.responses = [_targets(other, selected)]
+    ctx = TaskContext(node, Job(JobKind.STOW, 'hammer'))
+    t = ctx.refine_on_table('hammer', _hammer(), ranked=True)
+    assert t.class_id == 'hammer' and t.yaw_deg == 200.0
+    assert list(node.io.requests[-1].class_filter) == []
+
+
+def test_ranked_stow_missing_selected_holds_without_pick(node):
+    node.io.responses = [_above(tool='wrench')]
+    ctx = TaskContext(node, Job(JobKind.STOW, 'hammer'))
+    with pytest.raises(TaskEnd) as e:
+        ctx.refine_on_table('hammer', _hammer(), ranked=True)
+    assert e.value.reason == 'not_found_near_table:hammer' and not e.value.pause
+    assert node.io.picks == []
+    assert list(node.io.requests[-1].class_filter) == []
 
 
 def test_fetch_from_board_not_found_near_holds_before_pick(node):
@@ -1028,9 +1049,12 @@ def test_tidy_picks_up_tool_at_drop_spot(node):
     """정리: 놓는 자리(예전 트레이)의 공구도 작업대 공구로 보고 STOW 를 등록한다"""
     tray = node.cfg.poses['tray']
     node.world.set_tool('hammer', ToolLocation.HANDED, 'tray')
-    node.io.responses = [_locate_with(_hammer(x=tray[0]))]
+    node.io.responses = [
+        _locate_with(_hammer(x=tray[0])),
+        _above(x=tray[0]),
+    ]
     out = tidy.run_tidy(TaskContext(node, Job(JobKind.TIDY, 'user', 'admin', {'round': 0})))
-    assert out == (Outcome.PASS, 'stow_queued:1')
+    assert out == (Outcome.PASS, 'stow_queued:hammer')
     assert node.sched.pending_items(JobKind.STOW) == ['hammer']
 
 

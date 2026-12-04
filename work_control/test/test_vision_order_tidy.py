@@ -29,7 +29,7 @@ class VisionOrderTests(unittest.TestCase):
         self.assertEqual(c.jobs[0].item,'wrench')
         self.assertEqual(c.jobs[0].kind,JobKind.STOW)
         self.assertEqual(c.calls[-1][1],());self.assertTrue(c.calls[-1][3])
-        self.assertEqual(c.jobs[0].payload,{})
+        self.assertEqual(c.jobs[0].payload,{'vision_order_selected':True})
         self.assertEqual(c.jobs[1].kind,JobKind.TIDY)
         self.assertEqual(c.jobs[1].payload,{'vision_order_attempts':{'wrench':1}})
     def test_reserved_fetch_not_selected(self):

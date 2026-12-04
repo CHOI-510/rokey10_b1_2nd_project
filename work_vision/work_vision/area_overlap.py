@@ -271,8 +271,9 @@ def analyze_area(detections, cfg=AreaSettings()):
             stats[i]['upper_area_relaxed']=stats[i]['area_state']!='NORMAL'
         elif stats[i]['area_state']!='NORMAL': states[i]=State.UNKNOWN
         else: states[i]=State.CLEAR
-    # UNKNOWN is not split into states: only normal-area, contact-only cases
-    # are eligible for the explicitly enabled experimental return policy.
+    # Keep the strict V5.4 contact-only policy for class-filtered requests.
+    # A separate V5.5 eligibility flag is used for ranked TIDY requests only.
+    # It does not change inferred states and cannot certify physical clearance.
     for i in ids:
         incident=[e for e in pairs if i in (e['i'],e['j'])]
         stats[i]['contact_only_unknown'] = bool(
@@ -280,6 +281,22 @@ def analyze_area(detections, cfg=AreaSettings()):
             and uncertain[i] and all(stats[j]['area_state']=='NORMAL' for j in near[i])
             and all(e['shared_fraction']==0.0 for e in incident)
             and all(e['touching'] for e in incident if (e['j'] if e['i']==i else e['i']) in uncertain[i]))
+        # A normal mask can be ambiguous because nearby lower masks have
+        # multiple potential blockers or because two masks share a few pixels.
+        # Also permit a plausible enlarged upper mask only beside a touching
+        # DEFICIT, within the existing V5.4 upper limit. Never permit a deficit,
+        # clipped/duplicate/uncalibrated mask or excessive shared pixels.
+        touching_deficit = any(
+            e['touching'] and stats[e['j'] if e['i']==i else e['i']]['area_state']=='DEFICIT'
+            for e in incident)
+        valid_neighbors = all(
+            stats[j]['area_state'] in ('NORMAL','DEFICIT') or upper_eligible(j)
+            for j in near[i])
+        stats[i]['unknown_fallback_eligible'] = bool(
+            states[i]==State.UNKNOWN and not blocked[i] and uncertain[i]
+            and upper_eligible(i) and valid_neighbors
+            and (stats[i]['area_state']=='NORMAL' or touching_deficit)
+            and all(e['shared_fraction']<=cfg.max_shared_fraction for e in incident))
     return AreaResult(states,blocked,near,uncertain,pairs,stats)
 
 

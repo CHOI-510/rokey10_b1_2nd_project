@@ -1,3 +1,24 @@
+# V5.5 ranked TIDY fallback (experimental)
+
+- State order remains CLEAR > UPPER > UNKNOWN; BLOCKED never returned.
+- Pre-PCA UNKNOWN order uses calibrated absolute area error and confidence.
+  Final order still uses measured grasp validity and clearance, so all candidates
+  in the current frame are refined before returning the ordered valid list.
+- Unfiltered wrist requests may return a normal-area ambiguous UNKNOWN, or a
+  plausible enlarged upper UNKNOWN beside a touching DEFICIT, within the V5.4
+  area cap. Excessive shared pixels, invalid nearby masks, known lower tools,
+  deficits, isolated oversized masks and missing references remain excluded.
+- Existing PCA, heading, local Depth, finite pose and SEG margin checks apply.
+- Class-filtered requests retain V5.4 rules (including FETCH). Ranked TIDY
+  queues one STOW with a marker; that STOW remeasures the whole current frame,
+  validates only its queued class, and never uses a stale grasp. If no longer
+  eligible, the pending TIDY rescan can choose another candidate. No robot fault
+  recovery or interface changes. No global order across multiple camera views.
+- V5.4 calibration and all physical robot settings are unchanged. This is a
+  diagnostic/bench test policy, not collision certification or a guarantee that
+  an ambiguous tool is uppermost. Validate gripper swept volume and stacking
+  before real motion; review with the control team before merging.
+
 # V5.4 experimental update (supersedes V5.3 interference policy)
 
 Apply incremental patch to V5.3. Keep V5.3 measured references and cleaning.

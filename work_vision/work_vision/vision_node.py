@@ -247,7 +247,7 @@ class VisionNode(WorkNode):
         return self._ok(res)
 
     def _find_table_overlap(self, geo, frame, dets, want, res, log):
-        """V5.2 area-first for downward wrist RGB-D. None = legacy path (e.g. hook view)."""
+        """V5.5 area-first for downward wrist RGB-D. None = legacy path (e.g. hook view)."""
         opts = self.cfg.load('cameras').get('table_overlap') or {}
         mode = opts.get('mode', 'off')
         if mode == 'off':
@@ -264,13 +264,14 @@ class VisionNode(WorkNode):
                 require_references(settings, configs)
             candidates, relations = inspect_rgbd(
                 dets, frame, geo, configs, table_z, cfg=settings,
-                log=log if mode == 'guard' else lambda _: None)
+                log=log if mode == 'guard' else lambda _: None,
+                allow_unknown_fallback=not want)
         except (ValueError, TypeError, AttributeError, KeyError, cv2.error) as e:
-            log(f'  TABLE overlap V5.2 failed: {e}', 'WARN')
+            log(f'  TABLE overlap V5.5 failed: {e}', 'WARN')
             if mode == 'observe':
                 return None  # diagnostic only, never use observe for real motion
             return [f'table_overlap_guard: {e}'], False
-        log(f'  TABLE overlap V5.2 | mode={mode} | {len(candidates)} candidates')
+        log(f'  TABLE overlap V5.5 | mode={mode} | {len(candidates)} candidates')
         ids = {id(c.detection): c.instance_id for c in candidates}
         for c in candidates:
             a = c.area_stats
@@ -278,7 +279,8 @@ class VisionNode(WorkNode):
             loss_text = '--' if loss is None else f'{loss:.1%}'
             log(f'    #{c.rank} {c.instance_id} {c.state} | area={a["area_px"]}px ref={a["reference_px"]} '
                 f'loss={loss_text} ({a["reason"]}) | blocked_by={",".join(c.blocked_by) or "-"} | '
-                f'grasp_valid={c.grasp_valid} bbox_clear={c.bbox_clear} | '
+                f'grasp_valid={c.grasp_valid} mask_clear={c.bbox_clear} | '
+                f'unknown_fallback={a.get("unknown_fallback_eligible", False)} | '
                 f'return={c.return_allowed} {c.return_reason or c.bbox_reason}')
         for e in relations.evidence:
             log(f'    pair {ids[e["i"]]} / {ids[e["j"]]} | {e["reason"]} | '
@@ -297,7 +299,7 @@ class VisionNode(WorkNode):
         res.tray_occupied = []
         # A successful unfiltered scan with no permitted target is not a
         # sensor/calibration error: TIDY can inspect another coarse aim.
-        # Filtered STOW/FETCH still fail closed if the requested class is rejected.
+        # Filtered requests retain the strict V5.4 return policy.
         if not want and not res.targets:
             if rejected:
                 log('  TABLE no eligible target: ' + '; '.join(rejected), 'WARN')
