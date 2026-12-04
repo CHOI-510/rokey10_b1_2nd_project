@@ -15,10 +15,10 @@ from work_vision.rgbd_grasp import inspect_rgbd
 from work_vision.rgbd_overlap import base_height_map
 from work_vision.area_overlap import AreaSettings
 
-ALGORITHM_VERSION = 'V5.4-area-first'
+ALGORITHM_VERSION = 'V5.5-area-first'
 
 COLORS={'CLEAR':(60,220,60),'UPPER':(255,150,0),'UNKNOWN':(0,220,255),'BLOCKED':(0,0,255)}
-WINDOW='RealSense live V5.4 - diagnostic only'
+WINDOW='RealSense live V5.5 - diagnostic only'
 
 def fit_plane(depth,K,scale,roi):
     x,y,w,h=map(int,roi)

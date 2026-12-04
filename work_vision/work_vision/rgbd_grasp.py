@@ -69,7 +69,8 @@ def is_table_capture(frame, geo):
     return True
 
 
-def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSettings(), log=lambda _:None):
+def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSettings(), log=lambda _:None,
+                 *, allow_unknown_fallback=True):
     """Frame uses aligned rectified images and actual stationary capture_posx.
     Candidate coordinates are measured surfaces, NOT robot TCP targets.
     All detections must be passed before class filtering. No action/service calls.
@@ -136,6 +137,6 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSetti
         except ValueError as e: c.reason=str(e)
     ordered = rank_area_candidates(results)
     for c in ordered:
-        c.return_reason = area_return_reason(c)
+        c.return_reason = area_return_reason(c, allow_unknown_fallback=allow_unknown_fallback)
         c.return_allowed = not c.return_reason
     return ordered,relations

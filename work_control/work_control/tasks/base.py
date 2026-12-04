@@ -203,7 +203,7 @@ class TaskContext:
         self.announce('공구를 놓을 자리가 정해지지 않았어요.')
         hold('no_drop_pose')
 
-    def refine_on_table(self, tool, rough):
+    def refine_on_table(self, tool, rough, *, ranked=False):
         """작업대에서 집기 직전 (FETCH·STOW 공통). rough = table_scan(top_view) 결과.
         top_view 는 마스크 중심 XY 만 준다 (yaw 0, heading_known False) -> 촬영 위치 전용, 잡을 점으로 쓰지 않는다.
         로봇이 그 위(MoveTo 'table', robot.yaml table.view_*)로 가서 손목 RGB-D 로 잡을 점·yaw·방향을 잰다.
@@ -211,7 +211,16 @@ class TaskContext:
         table_refine 이 손목 카메라 + pose table 인지는 시작할 때 startup.config_problems 가 검사한다."""
         name = self.tool_name(tool)
         self.require_ready('table_refine', f'손목 카메라 준비가 안 돼서 {name}를 작업대에서 집을 수 없어요.')
-        near = self.locate('table_refine', [tool], point=rough.point_mm)
+        if ranked:
+            # Revalidate the selected TIDY class in a fresh full-scene response.
+            # Never use the previous frame or silently substitute another class.
+            if (self.cfg.load('cameras').get('table_overlap') or {}).get('mode') != 'guard':
+                hold('vision_order_requires_overlap_guard')
+            scene = self.locate('table_refine', (), point=rough.point_mm, preserve_order=True)
+            near = [t for t in scene if t.class_id == tool]
+        else:
+            # Direct STOW and FETCH keep their original class-filtered policy.
+            near = self.locate('table_refine', [tool], point=rough.point_mm)
         if not near:
             self.announce(f'{name}를 가까이서 찾지 못했어요.')
             hold(f'not_found_near_table:{tool}')
