@@ -110,11 +110,19 @@ cd ~/cobot2_ws/src/work_project && python3 -m pytest -q work_control/test work_f
 
 각 단계는 같은 `job_id`로 연결합니다. 단계별 센서 유효성 및 로봇 작업영역 판단은 해당 노드가 맡습니다. 실기에서 여러 PC를 쓰면 카메라와 ROS 노드의 시각을 동기화하세요. 새 서비스나 Action이 연결되지 않으면 시작 점검의 `handoff`에 표시되고 손 전달 요청은 파지 전에 종료됩니다. HOME 이후 측정이나 전달이 실패하면 관제는 다음 작업을 멈추고 기존 복구 절차를 사용합니다.
 
+TRANSFER 하강 중 아래 세 경우는 로봇이 그리퍼를 열지 않고 공구를 쥔 채 z `scan_z_mm`(320)까지 올라간 뒤 HOME으로 복귀하고 `HANDOFF_RETRY_READY`(28)로 응답합니다.
+
+- 예상치 못한 접촉: 목표 높이 전에 외력 변화가 `contact_n`(5 N)을 넘음
+- 외력값을 읽을 수 없음: 내려가기 전에 못 읽었거나, 내려가는 중 3번 잇달아 못 읽음
+- 목표 전에 멈춤: 접촉 없이 목표 자세에 도착하지 못함
+
+관제는 이 응답을 받으면 탑뷰로 손 XY를 다시 찾고(`locate_hand_xy`) → APPROACH → 손목 뎁스(`locate_hand_depth`) → TRANSFER를 다시 실행합니다. 3번 연속 실패하면 로봇은 공구를 쥔 채 HOME에 있고 작업은 `HOLD(pause)`로 멈춥니다. HOME 복귀를 확인하지 못했거나 다른 코드(안전 정지 등)로 실패하면 재시도하지 않고 바로 `HOLD`합니다.
+
 MediaPipe는 탑뷰 XY를 계산하는 `work_hand`에서 실행합니다. 손목 깊이 서비스는 관제가 넘긴 탑뷰 XY와 실제 도착 자세를 기준으로 정렬된 RGB-D를 측정합니다. 작업대·공구 높이와 쥔 공구 가까이의 표면을 제외하고, 탐색 범위에서 폭과 깊이가 유효한 후보 하나가 여러 프레임에서 안정적일 때 좌표를 반환합니다. 깊이로 찾은 표면의 형상만으로 손을 식별할 수 없으므로 실기에서는 손을 내미는 높이와 배경 물체, 공구 가림 조건을 검증해야 합니다.
 
 실기 통합 시 비전 담당은 `LocateHandDepth`, 로봇 담당은 `HandOff` 서버를 제공해야 합니다. 손 담당이 다른 PC에서 `work_hand`를 띄우면 관제 PC에는 `handoff:=true`를 사용합니다. 같은 PC에서 띄우려면 `handoff_hand:=true`와 `handoff_model`, 필요하면 `handoff_python`도 지정합니다.
 
-장비 없이 순서를 확인할 때는 아래처럼 실행합니다. `scenario:=no_hand`, `fist`, `hand_no_depth`, `hand_not_received`로 중단 경로를 확인할 수 있습니다.
+장비 없이 순서를 확인할 때는 아래처럼 실행합니다. `scenario:=no_hand`, `fist`, `hand_no_depth`, `hand_not_received`로 중단 경로를 확인할 수 있습니다. `handoff_retry`(첫 하강만 실패 → 재시도에서 전달), `handoff_retry_fail`(매번 실패 → 3회 뒤 HOLD)로 재시도 경로를 확인합니다.
 
 ```bash
 ros2 launch work_bringup system.launch.py mode:=fake handoff:=true gui:=false voice:=false db:=false rosbridge:=false

@@ -8,7 +8,8 @@ from work_common.types import RobotGrip, RobotMotion, RobotSafety
 from work_interfaces.action import HandOff
 
 from work_robot.handoff import Handoff
-from work_robot.motion import MotionError
+from work_common.errors import ErrorCode
+from work_robot.motion import HandoffDescentError, MotionError
 
 G = HandOff.Goal
 HOME_X = [169.0, 6.0, 276.0, 0.0, 146.0, 90.0]
@@ -91,21 +92,32 @@ def test_handoff_goes_over_hand_down_releases_and_returns():
 
 @pytest.mark.parametrize('why', ['handoff_down: 내려가는 중 외력값을 3 번 잇달아 읽지 못해 멈춤',
                                  'handoff_down: 접촉 없이 목표 전에 멈춤 (40.0 mm / 0.0°, z 271.0)'])
-def test_no_force_or_not_arrived_keeps_tool_and_aborts(why):
-    """외력값이 유효하고 목표에 도착한 경우에만 연다: 그 밖에는 열지 않고 위로 빠져 중단."""
-    m, h, res, goal = run(hit=MotionError('HANDOFF', why))
+def test_no_force_or_not_arrived_keeps_tool_and_returns_home(why):
+    """외력값이 유효하고 목표에 도착한 경우에만 연다: 그 밖에는 열지 않고 위로 빠져 HOME 복귀 -> 재시도 가능."""
+    m, h, res, goal = run(hit=HandoffDescentError('HANDOFF', why))
     with pytest.raises(MotionError) as e:
         h.body(goal, res, lambda *a: None)
     names = [c[0] for c in m.calls]
-    assert 'release' not in names and names[-1] == 'handoff_abort_up' and res.received is False
-    assert '공구를 쥔 채 중단' in e.value.message
+    assert 'release' not in names and names[-2:] == ['handoff_recovery_up', 'home'] and res.received is False
+    assert e.value.code == ErrorCode.HANDOFF_RETRY_READY and '공구를 쥔 채 HOME 복귀' in e.value.message
+    assert h.session == (('J1', 'hammer'), 'HOME', HOME_X) and res.reached_posx == HOME_X
 
 
-def test_unexpected_contact_keeps_tool_and_aborts():
+def test_unexpected_contact_keeps_tool_and_returns_home():
     m, h, res, goal = run(hit=7.0)
     with pytest.raises(MotionError) as e:
         h.body(goal, res, lambda *a: None)
     names = [c[0] for c in m.calls]
-    assert 'release' not in names and names[-1] == 'handoff_abort_up'          # 열지 않고 위로 빠짐
-    assert m.calls[-1][1] == [455.0, -170.0, 320.0] and res.received is False
-    assert '예상치 못한 접촉' in e.value.message
+    assert 'release' not in names and names[-2:] == ['handoff_recovery_up', 'home']   # 열지 않고 위로 빠진 뒤 HOME
+    assert m.calls[-2][1] == [455.0, -170.0, 320.0] and res.received is False
+    assert e.value.code == ErrorCode.HANDOFF_RETRY_READY and '예상치 못한 접촉' in e.value.message
+
+
+def test_other_descent_failure_aborts_without_retry():
+    """정지 요청 · 이동 명령 실패 같은 다른 실패는 위로 빠지고 중단 (HOME 복귀·재시도 없음)."""
+    m, h, res, goal = run(hit=MotionError('HANDOFF', 'handoff_down amovel 실패 (ret -1)'))
+    with pytest.raises(MotionError) as e:
+        h.body(goal, res, lambda *a: None)
+    names = [c[0] for c in m.calls]
+    assert 'release' not in names and names[-1] == 'handoff_abort_up'
+    assert e.value.code == ErrorCode.MOTION_FAILED and '공구를 쥔 채 중단' in e.value.message

@@ -51,6 +51,10 @@ class MotionError(Exception):
         self.stage, self.message, self.code = stage, message, code
 
 
+class HandoffDescentError(MotionError):
+    """손 전달 하강 실패 (외력 못 읽음 · 목표 전 정지). 공구를 쥔 채 HOME 복귀 후 재시도할 수 있는 경우만."""
+
+
 class Motion:
     def __init__(self):
         self.abort = threading.Event()         # STOP 이 오면 켜지고, 새 goal 을 받을 때 꺼진다
