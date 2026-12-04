@@ -110,6 +110,7 @@
 |---|---|---|
 | `/work/control_status` | `ControlStatus` | 관제 → 관제 모니터, 웹 UI(rosbridge), 음성 |
 | `/work/announce` | `String` | 관제 → TTS |
+| `/work/text_result` | `TextResult` | 관제 → UI·음성. `JobCommand(TEXT)` 문장 하나당 해석 결과 1번 (`text_id` 로 짝 맞춤) |
 | `/work/robot/state` | `RobotState` | 로봇 → 관제 (5Hz). 정지·파지·안전 상태(펜던트 비상정지)·들은 관제 ID |
 | `/work/control/heartbeat` | `String` (관제 ID) | 관제 → 로봇 (10Hz) |
 | `/work/task_result` | `TaskResult` | 관제 → DB |
@@ -142,7 +143,11 @@
   손·얼굴이 나올 수 있으니 저장소에 올리지 않는다.
 
 ## 문장 명령
-1. 음성·UI 는 문장을 `JobCommand(command=TEXT, text=문장)` 로 보낸다. 응답 `parsing` 은 접수했다는 뜻이고, 결과는 announce 와 control_status 로 온다.
+1. 음성·UI 는 문장을 `JobCommand(command=TEXT, text=문장)` 로 보낸다. 응답 `parsing` 은 접수했다는 뜻이고, 응답 `job_id` 가 그 문장의 `text_id` 다.
+   해석이 끝나면 `/work/text_result` 로 같은 `text_id` 의 결과가 한 번 온다:
+   `EXECUTED`(실행·접수, `job_id`) / `CONFIRM`(되물음) / `REJECTED`(알아들었지만 지금 못 함, `reason`) /
+   `UNRECOGNIZED`(명령을 못 찾음, `reason=unrecognized_command` → 화면은 일반 대화로 넘겨도 됨) / `PARSE_ERROR`(해석기 응답 없음) / `IGNORED`(STOP·질문 바뀜).
+   안내 문장은 지금처럼 announce 와 control_status 로도 온다.
 2. 정지 말(`voice.yaml` STOP)은 해석하지 않고 바로 STOP 한다.
 3. 나머지는 관제가 `ParseCommand` 로 해석한다. 확실하면 실행하고, 애매하면 `confirm_question` 으로 되묻는다.
    조립 다시 시작과 문장으로 한 전체 취소는 항상 되묻는다. 버튼·CLI 명령은 바로 실행한다.

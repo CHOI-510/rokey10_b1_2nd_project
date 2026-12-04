@@ -7,6 +7,7 @@ CONTROL_STATUS = '/work/control_status'
 EVENT_LOG = '/work/event_log'
 TASK_RESULT = '/work/task_result'
 ANNOUNCE = '/work/announce'
+TEXT_RESULT = '/work/text_result'      # JobCommand(TEXT) 해석 결과 (text_id 로 짝 맞춤)
 ROBOT_STATE = '/work/robot/state'
 CONTROL_HEARTBEAT = '/work/control/heartbeat'
 

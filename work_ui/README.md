@@ -71,6 +71,7 @@ rosbridge 에는 로그인이 없다. 그래서 launch 가 **화면에 필요한
 |---|---|---|---|
 | 토픽 | `/work/control_status` | `work_interfaces/msg/ControlStatus` | 구독. 0.5초마다 오는 관제 상태 |
 | 토픽 | `/work/announce` | `std_msgs/msg/String` | 구독. 관제가 한 말 (자막) |
+| 토픽 | `/work/text_result` | `work_interfaces/msg/TextResult` | 구독. TEXT 문장 해석 결과. `text_id`(= TEXT 응답 `job_id`)로 짝 맞춤. `result=UNRECOGNIZED` 면 일반 대화로 전환 |
 | 토픽 | `/work/event_log` | `work_interfaces/msg/LogEvent` | 구독 (선택). 실시간 로그 |
 | 서비스 | `/work/job_command` | `work_interfaces/srv/JobCommand` | 명령 (`source: 'ui'`) |
 | 서비스 | `/work/emergency_stop` | `work_interfaces/srv/EmergencyStop` | 정지 (`source: 'ui'`) |

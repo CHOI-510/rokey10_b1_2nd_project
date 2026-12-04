@@ -17,6 +17,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/RobotState.msg"
   "msg/PreflightItem.msg"
   "msg/ViewCheck.msg"
+  "msg/TextResult.msg"
   "srv/JobCommand.srv"
   "srv/InspectBoard.srv"
   "srv/LocateTools.srv"

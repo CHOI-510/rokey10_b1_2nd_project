@@ -88,7 +88,8 @@ def node():
     n.at_pose, n.checking, n.blocked_by_preflight, n._preflight_request = None, False, False, None
     n.preflight_items, n.preflight_state, n.control_id, n.closing = [], '', 'C1', threading.Event()
     n.robot_safety, n.safety_blocked = 'NORMAL', False
-    n.said, n.results = [], []
+    n.said, n.results, n.text_results, n.text_seq = [], [], [], 0
+    n.text_pub = NS(publish=n.text_results.append)
     n.announce = lambda text, job_id='': n.said.append(text)
     n.event = lambda *a, **k: None
     n.publish_status = lambda: None
@@ -551,7 +552,8 @@ def test_robot_monitor():
 def say(n, command='', item='', confirm=False):
     n.io.responses = [ParseCommand.Response(success=bool(command), command=command, item_id=item,
                                             needs_confirmation=confirm)]
-    n._interpret('문장', 'voice', n.stop_seq)
+    n._interpret('문장', 'voice', n.stop_seq, text_id='t1')
+    return n.text_results[-1]
 
 
 def test_stop_words_skip_parsing(node):
@@ -568,6 +570,39 @@ def test_clear_sentence_runs_and_unclear_one_asks(node):
     assert not cmd(node, 'YES').accepted                     # 한 번만 쓸 수 있다
     say(node)
     assert '못 알아' in node.said[-1]
+
+
+def test_text_reply_carries_text_id(node):
+    r = node.on_command(JobCommand.Request(command='TEXT', text='망치 줘', source='ui'), JobCommand.Response())
+    r2 = node.on_command(JobCommand.Request(command='TEXT', text='정리', source='ui'), JobCommand.Response())
+    assert r.accepted and r.reply == 'parsing' and r.job_id and r.job_id != r2.job_id
+    assert node.texts.get()[4] == r.job_id                   # 해석 결과가 같은 text_id 로 나간다
+
+
+@pytest.mark.parametrize('command, item, confirm, result, reason', [
+    ('', '', False, 'UNRECOGNIZED', 'unrecognized_command'),         # 못 알아들음 -> UI 일반 대화
+    ('TEXT', '', False, 'UNRECOGNIZED', 'unrecognized_command'),
+    ('CONFIRM_STEP', '', False, 'UNRECOGNIZED', 'unrecognized_command'),
+    ('REQUEST_TOOL', 'hammer', False, 'EXECUTED', ''),
+    ('TIDY', '', True, 'CONFIRM', ''),
+    ('REQUEST_TOOL', 'drill', False, 'REJECTED', 'unknown tool drill')])
+def test_every_sentence_gets_one_text_result(node, command, item, confirm, result, reason):
+    m = say(node, command, item, confirm)
+    assert len(node.text_results) == 1 and m.text_id == 't1' and m.source == 'voice' and m.text == '문장'
+    assert (m.result, m.reason) == (result, reason)
+    assert m.command == command and m.item_id == item
+    assert bool(m.job_id) == (result == 'EXECUTED')
+
+
+def test_text_result_when_parser_fails_or_stop(node):
+    node.io.responses = [CallError(ErrorCode.TIMEOUT, 'parse')]
+    node._interpret('정리해', 'ui', node.stop_seq, text_id='t2')
+    assert (node.text_results[-1].result, node.text_results[-1].reason) == ('PARSE_ERROR', 'parser_unavailable')
+    node.io.responses = [ParseCommand.Response(success=True, command='TIDY')]
+    seq = node.stop_seq
+    node._block('STOP')
+    node._interpret('정리해', 'ui', seq, text_id='t3')
+    assert (node.text_results[-1].text_id, node.text_results[-1].result) == ('t3', 'IGNORED')
 
 
 def test_cancel_all_by_sentence_asks_first(node):
