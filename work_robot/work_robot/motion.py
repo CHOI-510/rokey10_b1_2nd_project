@@ -61,7 +61,7 @@ class Motion:
 
     def check_abort(self):
         if self.abort.is_set():
-            raise MotionError('', 'aborted', ErrorCode.CANCELLED)
+            raise MotionError('', '중단됨 (정지 요청)', ErrorCode.CANCELLED)
 
     # 상태 · 정지
     def state(self): return RobotMotion.UNKNOWN, RobotGrip.UNKNOWN, time.monotonic()

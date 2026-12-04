@@ -55,12 +55,12 @@ class Handoff:
         motion,grip,measured=n.motion.state()
         safety,_=n.motion.safety()
         if not 0 <= time.monotonic()-measured <= .5 or motion != RobotMotion.STOPPED or grip != required or safety != RobotSafety.NORMAL:
-            self.fail('stopped robot, expected grip, NORMAL safety required',ErrorCode.ROBOT_SAFETY_STOP)
+            self.fail('로봇이 멈춤 · 예상 그리퍼 상태 · 안전 NORMAL 이 아님 (움직이지 않음)',ErrorCode.ROBOT_SAFETY_STOP)
 
     def body(self,goal,res,stage):
         n=self.n; m=n.motion; G=HandOff.Goal
         key=(goal.job_id,goal.tool_id)
-        if not all(key): self.fail('job_id and tool_id required')
+        if not all(key): self.fail('job_id 와 tool_id 가 필요함')
         if goal.phase == G.PICK_HOME:
             if self.session is not None:
                 # 이전 전달이 중간에 멈춘 기록. 그리퍼가 비었으면(사람이 공구를 빼 감) 기록만 지우고 새로 시작한다.
@@ -72,16 +72,16 @@ class Handoff:
                 self.session = None
             self.state(RobotGrip.EMPTY)
             tool=n.cfg.tools.get(goal.tool_id)
-            if tool is None or goal.pick_from not in ('HOOK','TABLE'): self.fail('unknown tool/source')
+            if tool is None or goal.pick_from not in ('HOOK','TABLE'): self.fail('모르는 공구 또는 꺼낼 곳 (HOOK / TABLE)')
             target=goal.target
-            if target.class_id != goal.tool_id: self.fail('target tool mismatch')
+            if target.class_id != goal.tool_id: self.fail('잡을 점의 공구가 요청한 공구와 다름')
             n._check_point('target',target.point_mm,3)
-            if not math.isfinite(target.yaw_deg): self.fail('invalid target yaw')
-            if goal.pick_from == 'TABLE' and not target.heading_known: self.fail('tool handle direction unknown')
+            if not math.isfinite(target.yaw_deg): self.fail('잡을 점 yaw 가 숫자가 아님')
+            if goal.pick_from == 'TABLE' and not target.heading_known: self.fail('공구 손잡이 방향을 모름 (작업대)')
             if goal.pick_from=='HOOK': n._hook(goal.pick_hook_id)
             grip=n.cfg.grip(goal.tool_id)
             command,width,force,opened=n._numbers('grip',[grip.get(k) for k in ('command_mm','width_mm','force_n','open_mm')],4)
-            if not (0<=command<=n.max_width and 0<width<opened<=n.max_width and force>0): self.fail('invalid grip settings')
+            if not (0<=command<=n.max_width and 0<width<opened<=n.max_width and force>0): self.fail('robot.yaml 그리퍼 값이 잘못됨')
             kind,home=n._pose('home')
             tool=dict(tool,id=goal.tool_id,grip=grip)
             stage('APPROACH',10)
@@ -97,10 +97,10 @@ class Handoff:
             res.reached_posx=n._numbers('home actual',m.current_posx(),6)
             self.session=(key,'HOME',list(res.reached_posx))
             return
-        if self.session is None or self.session[0]!=key: self.fail('handoff session mismatch')
+        if self.session is None or self.session[0]!=key: self.fail('손 전달 순서가 맞지 않음 (PICK_HOME -> APPROACH -> TRANSFER)')
         self.state(RobotGrip.HOLDING)
         actual=n._numbers('current actual',m.current_posx(),6)
-        if not np.allclose(actual,self.session[2],atol=2,rtol=0): self.fail('robot pose changed between handoff phases')
+        if not np.allclose(actual,self.session[2],atol=2,rtol=0): self.fail('손 전달 단계 사이에 로봇 자세가 바뀜')
         if goal.phase==G.APPROACH and self.session[1]=='HOME':
             try:
                 pose,_=scan_pose(goal.xy_mm,self.scan_z,self.abc,self.cam,n.workspace)
@@ -116,7 +116,7 @@ class Handoff:
             return
         if goal.phase==G.TRANSFER and self.session[1]=='SCAN':
             stamp=to_ns(goal.stamp); age=n.get_clock().now().nanoseconds-stamp
-            if stamp<=0 or not 0<=age<=2_000_000_000: self.fail('stale hand measurement')
+            if stamp<=0 or not 0<=age<=2_000_000_000: self.fail('손 측정값이 오래됨 (2초 넘음)')
             n._numbers('hand point',goal.point_mm,3)
             table_z=float((n.cfg.cameras.get('top_view') or {}).get('table_z_mm') or 0.)
             _,cam=scan_pose(actual[:2],actual[2],actual[3:],self.cam,{k:[-1e9,1e9] for k in 'xyz'})
@@ -128,19 +128,38 @@ class Handoff:
             grip=n.cfg.grip(goal.tool_id)
             opened=float(grip['open_mm'])
             if not math.isfinite(opened) or not 0 < opened <= n.max_width:
-                self.fail('invalid open width')
+                self.fail('그리퍼 여는 폭 값이 잘못됨')
             n.event(f'handoff: 손 {[round(v,1) for v in goal.point_mm]} -> 손 위 {[round(v,1) for v in over[:3]]} '
                     f'-> 내려가기 z {down[2]:.1f} ({self.vel:.0f} mm/s, 접촉 {self.contact_n:.0f} N)',
                     stage='HANDOFF_PLAN',job_id=goal.job_id)
             stage('HANDOFF_PRESENT',60)
             m.move_line('HANDOFF','handoff_over',over.tolist())          # 같은 높이로 TCP 를 손 위로
-            m.descend_until_contact('HANDOFF','handoff_down',down.tolist(),self.vel,self.contact_n)
+            try:
+                hit=m.descend_until_contact('HANDOFF','handoff_down',down.tolist(),self.vel,self.contact_n)
+            except MotionError as e:
+                # 외력값을 못 읽음 · 목표 전에 멈춤 · 중단: 열지 않고 공구를 쥔 채 위로 빠진 뒤 중단
+                # (외력값이 유효하고 목표 자세에 도착한 경우에만 연다, 2026-12-04 리뷰)
+                n.event(f'handoff: {e.message} -> 공구를 쥔 채 위로 빠지고 중단',level='WARN',stage='HANDOFF',job_id=goal.job_id)
+                if e.code != ErrorCode.CANCELLED:
+                    try:
+                        m.move_line('HANDOFF','handoff_abort_up',over.tolist())
+                    except MotionError as up:
+                        n.event(f'handoff: 위로 빠지기 실패 ({up.message})',level='WARN',stage='HANDOFF',job_id=goal.job_id)
+                self.fail(f'{e.message}: 공구를 쥔 채 중단',e.code if e.code else ErrorCode.MOTION_FAILED)
+            if hit is not None:
+                # 목표 높이 전에 닿음 = 예상치 못한 접촉 (손이 올라옴 · depth 오류 · 다른 물체).
+                # 그리퍼를 열지 않고 공구를 쥔 채 손 위(측정 높이)로 올라간 뒤 중단한다 (2026-12-04 리뷰)
+                n.event(f'handoff: 예상치 못한 접촉 {hit:.1f} N -> 공구를 쥔 채 위로 빠지고 중단',
+                        level='WARN',stage='HANDOFF',job_id=goal.job_id)
+                m.move_line('HANDOFF','handoff_abort_up',over.tolist())
+                self.fail(f'예상치 못한 접촉 {hit:.1f} N (전달 높이 전): 공구를 쥔 채 중단',
+                          ErrorCode.MOTION_FAILED)
             stage('RELEASE',75)
             m.check_abort()
             m.release()
             width=float(m.grip_width())
             if not math.isfinite(width) or abs(width-opened)>n.grip_tol:
-                self.fail('gripper opening not confirmed',ErrorCode.MOTION_FAILED)
+                self.fail(f'그리퍼 열림이 확인되지 않음 (폭 {width:.1f} mm, 기대 {opened:.1f})',ErrorCode.MOTION_FAILED)
             stage('RETREAT',85)
             m.move_line('HANDOFF','handoff_up',over.tolist())            # 수직으로 올라간 뒤 home
             stage('HOME',95)
@@ -151,4 +170,4 @@ class Handoff:
             res.received=True
             self.session=None
             return
-        self.fail('unexpected phase')
+        self.fail('예상하지 못한 손 전달 단계')
