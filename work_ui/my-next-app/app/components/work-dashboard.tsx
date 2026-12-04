@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import CameraPanel from "./camera-panel";
 import AssemblyGuide from "./assembly-guide";
 import WorkFooter from "./work-footer";
+import { formatJobLabel } from "../lib/control/job-label";
 import { useControlStatus } from "../lib/control/use-control-status";
 import { useVoiceSession } from "../lib/voice/use-voice-session";
 import { useAssistantChat } from "../lib/chat/use-assistant-chat";
@@ -75,7 +76,7 @@ export default function WorkDashboard() {
         <section aria-labelledby="queue-heading" className="hidden rounded-2xl bg-white p-5 lg:col-start-2 lg:row-start-2 lg:block">
           <div className="mb-2 flex justify-between text-sm font-bold text-gray-600"><h2 id="queue-heading">다음 순서</h2><span>대기 {queue.length}건</span></div>
           <ol className="space-y-2">
-            {queue.map((job, index) => <li key={job.job_id} className="flex items-center gap-3 text-base"><span className="text-gray-500">{index + 1}</span>{toolNames[job.item_id] ?? job.item_id}<span className="ml-auto text-xs text-gray-500">{job.kind}</span></li>)}
+            {queue.map((job, index) => <li key={job.job_id} className="flex items-center gap-3 text-base"><span className="text-gray-500">{index + 1}</span>{formatJobLabel(job)}<span className="ml-auto text-xs text-gray-500">대기</span></li>)}
           </ol>
           {!queue.length && <p className="mt-3 text-sm text-gray-500">대기 중인 작업이 없습니다.</p>}
         </section>
