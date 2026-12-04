@@ -1,4 +1,4 @@
-"""MediaPipe Tasks hand landmarks from a single top-view frame."""
+"""카메라 한 장의 손 중심, 좌우 및 손가락 자세를 검출한다."""
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,6 +12,8 @@ class Palm:
     v: float
     confidence: float
     is_open: bool
+    handedness: str = 'Unknown'
+    gesture: str = 'unknown'
 
 
 def palm_center(points, width, height):
@@ -36,6 +38,25 @@ def fingers_extended(points):
         if np.linalg.norm(points[tip] - points[0]) <= 1.2 * np.linalg.norm(points[mcp] - points[0]):
             return False
     return True
+
+
+def classify_gesture(points):
+    """네 손가락이 모두 펴졌거나 모두 접힌 경우만 명확한 자세로 분류한다."""
+    points = np.asarray(points, dtype=float)
+    if points.shape != (21, 2) or not np.isfinite(points).all():
+        return 'unknown'
+    if fingers_extended(points):
+        return 'open'
+    for mcp, pip, tip in ((5, 6, 8), (9, 10, 12), (13, 14, 16), (17, 18, 20)):
+        a, b = points[mcp] - points[pip], points[tip] - points[pip]
+        scale = np.linalg.norm(a) * np.linalg.norm(b)
+        root = np.linalg.norm(points[mcp] - points[0])
+        if scale < 1e-6 or root < 1e-6:
+            return 'unknown'
+        angle = np.degrees(np.arccos(np.clip(np.dot(a, b) / scale, -1., 1.)))
+        if angle > 100 or np.linalg.norm(points[tip] - points[0]) > 1.15 * root:
+            return 'unknown'
+    return 'closed'
 
 
 class AmbiguousHands(ValueError):
@@ -82,7 +103,12 @@ class PalmDetector:
                 continue
             u, v = center
             area = float(np.prod(np.ptp(points, axis=0)))
-            candidates.append((area, Palm(float(u), float(v), confidence, fingers_extended(points))))
+            gesture = classify_gesture(points)
+            handedness = categories[0].category_name
+            if handedness not in ('Left', 'Right'):
+                handedness = 'Unknown'
+            candidates.append((area, Palm(float(u), float(v), confidence, gesture == 'open',
+                                          handedness, gesture)))
         if not candidates:
             return None
         return max(candidates, key=lambda candidate: candidate[0])[1]
