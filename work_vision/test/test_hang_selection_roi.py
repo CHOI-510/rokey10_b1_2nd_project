@@ -21,9 +21,17 @@ def test_ring_background_higher_confidence_excluded():
     held = det('ring', 240, 200, 400, 365, .973)
     background = det('ring', 20, 100, 120, 177, .976)
     ds = [background, held]
+    assert select(ds, 'ring', SHAPE, 30, .5, 2.) is held
+    assert select(ds, 'ring', SHAPE, 30, .5, 2., roi=ROI) is held
+    # Strong confidence disagreement remains a rejection without ROI.
+    held.confidence = .85
     with pytest.raises(HangMeasurementError, match='area and confidence disagree'):
         select(ds, 'ring', SHAPE, 30, .5, 2.)
     assert select(ds, 'ring', SHAPE, 30, .5, 2., roi=ROI) is held
+    # A small confidence gap must not bypass the area-dominance guard.
+    similar = det('ring', 420, 200, 580, 350, .85)
+    with pytest.raises(HangMeasurementError, match='ambiguous candidates'):
+        select([held, similar], 'ring', SHAPE, 30, .5, 2.)
 
 
 def test_pin_central_candidate():

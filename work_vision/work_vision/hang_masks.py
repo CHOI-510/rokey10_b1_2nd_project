@@ -4,6 +4,8 @@ import numpy as np
 
 from .hang_geometry import HangCalibrationError, HangMeasurementError
 
+RING_CONF_MARGIN = 0.05  # trial: 5 percentage points; area dominance remains mandatory
+
 
 def selection_roi(value, shape):
     """Validate native-image half-open ROI; None keeps legacy full-frame selection."""
@@ -51,9 +53,14 @@ def select(detections, name, shape, min_area, min_conf, dominance=1., *, roi=Non
         candidates.sort(key=lambda x: (x[0], x[2].confidence), reverse=True)
         if len(candidates)>1 and candidates[0][0] < dominance*candidates[1][0]:
             raise HangMeasurementError('ring: ambiguous candidates')
-        # Conflicting area and confidence evidence is treated conservatively.
-        if len(candidates)>1 and any(x[2].confidence > candidates[0][2].confidence for x in candidates[1:]):
-            raise HangMeasurementError('ring: area and confidence disagree')
+        # Confidence is class evidence, not identity. Keep the area guard above.
+        if len(candidates) > 1:
+            best_conf = candidates[0][2].confidence
+            conf_gap = max(x[2].confidence for x in candidates[1:]) - best_conf
+            log(f'ring 후보 | 면적 비율 {candidates[0][0]/candidates[1][0]:.2f} | '
+                f'신뢰도 차이 {conf_gap*100:+.3f}%p | 허용 {RING_CONF_MARGIN*100:.1f}%p')
+            if conf_gap > RING_CONF_MARGIN + 1e-12:
+                raise HangMeasurementError('ring: area and confidence disagree')
     else:
         candidates.sort(key=lambda x: x[1])
         if len(candidates)>1 and np.isclose(candidates[0][1],candidates[1][1],atol=1.,rtol=0.):
