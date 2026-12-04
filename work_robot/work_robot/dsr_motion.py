@@ -896,6 +896,30 @@ class DsrMotion(Motion):
             time.sleep(float(pl['release_delay_s']))
         self._after = above
 
+    def move_line(self, stage, name, pose, vel=None, acc=None):
+        """직선 이동 (base). vel/acc 없으면 robot.vel_slow / acc_slow."""
+        self._movel(stage, name, [float(v) for v in pose], vel=vel, acc=acc)
+
+    def descend_until_contact(self, stage, name, target, vel_mm_s, contact_n):
+        """target 까지 직선(vel_mm_s)으로 가며 외력 변화가 contact_n 을 넘으면 그 자리에서 멈춘다 (손 건네기).
+        반환: 넘은 외력 변화(N) 또는 None (목표까지 감)."""
+        self._need()
+        target = self.check_pose(name, [float(v) for v in target])
+        v = float(vel_mm_s)
+        with self._dr_lock:
+            time.sleep(0.1)
+            start = self._force()
+            self._ok(stage, f'{name} amovel', self.dr.amovel(list(target), vel=[v, 30.0], acc=[2 * v, 60.0],
+                                                             ref=self.dr.DR_BASE))
+            hit, peak = self._watch_force(stage, start, float(contact_n), lambda d: None)
+        z = self.current_posx()[2]
+        if hit is not None:
+            self._info(f'{name}: 접촉 감지 {hit:.1f} N at z {z:.1f} (목표 대비 {z - target[2]:+.1f}) -> 그 자리에서 멈춤')
+        else:
+            self._info(f'{name}: 목표 z {target[2]:.1f} 도착 (최대 외력 변화 {peak:.1f} N)')
+        self.check_abort()
+        return hit
+
     def _place_until_contact(self, place):
         pl, dr = self.p['place'], self.dr
         target = self.check_pose('place_probe', shifted(place, dz=-float(pl['probe_mm'])))

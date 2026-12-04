@@ -89,7 +89,7 @@ table:
   # 집기 전 손목 depth 측정 자세 (MoveTo 'table', 관제 table_refine). 로봇 노드가 top_view 공구 좌표로 계산한다
   #   카메라 목표 = 공구 (x, y, z + view_height_mm), TCP = 카메라 목표 - R(view_abc_deg) @ view_cam_in_tool_mm
   view_abc_deg: [0.0, 180.0, 90.0]          # 그리퍼 아래(툴 z = base -z), 툴 +Y(카메라) = base +x. poses.yaml hang_via 와 같은 방향
-  view_height_mm: 352                       # 카메라에서 공구(top_view z = 작업대 윗면)까지. 352 -> TCP z 약 200 (27.2 + 352 - 179.4, 팀 결정 2026-12-03, 400 -> 352). D435 최소 약 280
+  view_height_mm: 346.67                    # 카메라에서 공구(top_view z = 작업대 윗면)까지. 346.67 -> TCP z 약 194.47 (27.2 + 346.67 - 179.4). 2026-12-04 TCP z 200 에서 5.33 내림 (352 -> 346.67). D435 최소 약 280
   view_cam_in_tool_mm: [33.9, 77.8, -179.4] # 손목 카메라 위치 (툴 좌표) = calib/robot_view_hand_eye.yaml T_tcp_cam 의 이동값. 재보정하면 같이 바꿀 것
 # MoveIt (DsrMotion 만 읽음). 큰 이동은 move_group 으로 충돌 없는 경로를 계획하고 DSR movej/movesj 로 실행한다
 #   move_group 은 /dsr01 에 뜬다: system.launch.py robot:=true 면 같이 (moveit:=auto), 따로는 ros2 launch work_bringup moveit.launch.py
@@ -122,11 +122,13 @@ moveit:
 # 손으로 공구 전달 (HandOff, robot_node 가 읽음). 전부 실측 전 초기값 - 실기에서 손 전달을 켜기 전에 확인할 것
 #   사람 손 쪽으로 움직이는 동작이다. 속도 제한은 아직 따로 없음 (실기 전 확인 항목)
 handoff:
-  reference_xyz_mm: [400.0, 0.0, 300.0]   # 손목으로 손을 볼 때 TCP 위치. 방향만 손 쪽으로 돌린다
-  scan_tilt_deg: 15.0                     # 손을 내려다보는 기울기
-  pitch_deg: 75.0                         # 공구를 내밀 때 손잡이를 세우는 각도 (부호는 실물로 확인)
-  handle_offset_mm: [0.0, 50.0, 0.0]      # TCP -> 손잡이 중심 (툴 좌표). 공구별 실측 필요, y > 0
-  clearance_mm: [0.0, 0.0, 30.0]          # 손바닥 위로 띄우는 거리 (base)
+  reference_xyz_mm: [400.0, 0.0, 300.0]   # 손목으로 손을 볼 때 TCP 위치. 방향만 손 쪽으로 돌린다   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]
+  scan_tilt_deg: 15.0                     # 손을 내려다보는 기울기   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]
+  pitch_deg: 75.0                         # 공구를 내밀 때 손잡이를 세우는 각도 (부호는 실물로 확인)   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]
+  handle_offset_mm: [0.0, 50.0, 0.0]      # TCP -> 손잡이 중심 (툴 좌표). 공구별 실측 필요, y > 0   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]
+  clearance_mm: [0.0, 0.0, 30.0]          # 손바닥 위로 띄우는 거리 (base). 지금 코드는 z(마지막 값)만 씀: 공구 바닥 ~ 손바닥
+  vel_mm_s: 30                            # 손 위에서 수직으로 내려가는 속도 (팀 결정 2026-12-04)
+  contact_n: 5.0                          # 내려가다 외력 변화가 이만큼 넘으면 그 자리에서 멈춤 (팀 결정 2026-12-04)
 # 후크에 걸기 (DsrMotion 만 읽음, 가정값 - 실물 미검증). d = pin - ring 만큼 옮겨 건다
 hang:
   entry_mm: 60                # 걸쇠 앞 이만큼에서 시작해 +x 로 들어간다

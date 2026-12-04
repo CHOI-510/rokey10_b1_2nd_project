@@ -225,6 +225,21 @@ def test_down_pose_points_tool_x_along_yaw():
     assert zyz_matrix(*VIEW[3:])[:, 1] == pytest.approx([0, 0, 1], abs=1e-9)     # 툴 y = 위 (카메라가 그리퍼 위)
 
 
+def test_descend_until_contact_stops_on_force():
+    """손 건네기: 목표까지 직선으로 내려가다 외력 변화가 contact_n 을 넘으면 멈춘다."""
+    m = motion(pose=[455.0, -170.0, 320.0, 0.0, 180.0, 90.0])
+    calls = {'n': 0}
+
+    def force():
+        calls['n'] += 1
+        return [0.0, 0.0, 10.0 if calls['n'] > 3 else 0.0]
+    m.dr.force = force
+    hit = m.descend_until_contact('HANDOFF', 'handoff_down', [455.0, -170.0, 241.0, 0.0, 180.0, 90.0], 30.0, 6.0)
+    assert hit == pytest.approx(10.0) and m.stops == [1] and m.dr.log[-1] == ('amovel', [455.0, -170.0, 241.0, 0.0, 180.0, 90.0])
+    m = motion(pose=[455.0, -170.0, 320.0, 0.0, 180.0, 90.0])
+    assert m.descend_until_contact('HANDOFF', 'handoff_down', [455.0, -170.0, 241.0, 0.0, 180.0, 90.0], 30.0, 6.0) is None
+
+
 def test_table_grasp_height_from_measured_top():
     """잡는 높이 = max(작업대 + 24, 잰 윗면 - grip_depth 20 + 핑거 끝 22). 단일 · 겹친 공구를 나누지 않는다."""
     table = 27.2
