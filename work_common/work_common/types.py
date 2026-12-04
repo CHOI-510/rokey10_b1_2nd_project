@@ -55,6 +55,19 @@ class JobReply(StrEnum):
     PARSING = 'parsing'
 
 
+class TextOutcome(StrEnum):
+    """TextResult.result: 문장(TEXT) 하나를 해석한 결과."""
+    EXECUTED = 'EXECUTED'          # 해석한 명령을 실행·접수함
+    CONFIRM = 'CONFIRM'            # 되물음 (confirm_question)
+    REJECTED = 'REJECTED'          # 명령은 알아들었지만 관제가 거절 (reason)
+    UNRECOGNIZED = 'UNRECOGNIZED'  # 명령을 못 찾음 -> 화면은 일반 대화로 넘겨도 됨
+    PARSE_ERROR = 'PARSE_ERROR'    # 해석기(work_voice) 응답 없음
+    IGNORED = 'IGNORED'            # STOP 이 끼었거나 그 사이 질문이 바뀌어 버림
+
+
+UNRECOGNIZED_COMMAND = 'unrecognized_command'   # TextResult.reason (UI 일반 대화 전환 기준)
+
+
 class ToolLocation(StrEnum):
     SLOT = 'SLOT'
     HANDED = 'HANDED'

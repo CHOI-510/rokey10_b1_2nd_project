@@ -2,6 +2,7 @@
 """관제 노드.
 - JobCommand 서비스: 모든 명령의 입구. 큐에 넣고 '즉시' 응답 (로봇이 움직이는 중에도 받음)
 - TEXT: 음성·UI 의 문장. 정지 말은 바로 STOP, 나머지는 ParseCommand 로 해석해서 실행하거나 되묻는다 (YES / NO)
+  응답은 바로 reply=parsing, job_id=text_id. 해석이 끝나면 /work/text_result 로 결과(같은 text_id)를 보낸다
 - 문장은 말한 순서대로 하나씩 해석한다. CONFIRM_STEP 은 관제 화면(source=admin)에서만 받는다
 - 작업 스레드: 큐에서 하나씩 꺼내 task 실행 (Action 하나는 끊지 않음)
 - STOP: 새 작업 차단 + 진행 중 Action 취소 요청 (취소 요청이 곧 로봇 정지는 아님)
@@ -28,10 +29,10 @@ from work_common import names
 from work_common.errors import ErrorCode
 from work_common.node_base import WorkNode, run_node
 from work_common.qos import EVENT_QOS, HEARTBEAT_QOS, STATUS_QOS
-from work_common.types import (SAFETY_HALT, VERDICT_MANUAL, Command, ControlState, JobKind, JobReply, Level,
-                               Outcome, PreflightState, RobotSafety, Verdict)
+from work_common.types import (SAFETY_HALT, UNRECOGNIZED_COMMAND, VERDICT_MANUAL, Command, ControlState, JobKind,
+                               JobReply, Level, Outcome, PreflightState, RobotSafety, TextOutcome, Verdict)
 from work_interfaces.action import HandOff, MoveTo, PickPlace
-from work_interfaces.msg import ControlStatus, HookState, JobInfo, RobotState, TaskResult, ToolState
+from work_interfaces.msg import ControlStatus, HookState, JobInfo, RobotState, TaskResult, TextResult, ToolState
 from work_interfaces.srv import (CaptureImage, CheckVision, EmergencyStop, InspectBoard, JobCommand,
                                  JudgeAssembly, LocateHand, LocateHandDepth, LocateHang, LocateTools,
                                  ParseCommand, RecoverRobot, SelfCheck)
@@ -108,6 +109,7 @@ class ControlNode(WorkNode):
         self.hold_reason = ''
         self.pending = None
         self.texts = queue.Queue(maxsize=5)
+        self.text_seq = 0              # TEXT 마다 증가 -> text_id
         self.at_pose = None            # (자세 이름, 도착 posx, 도착 시각) 같은 자세로 다시 보내지 않기 위해
         self.checking = False          # preflight 실행 중
         self.blocked_by_preflight = False   # 점검 실패(또는 시작 직후)로 멈춘 것 -> RESUME 하면 다시 점검
@@ -142,6 +144,7 @@ class ControlNode(WorkNode):
         self.status_pub = self.create_publisher(ControlStatus, names.CONTROL_STATUS, STATUS_QOS)
         self.result_pub = self.create_publisher(TaskResult, names.TASK_RESULT, EVENT_QOS)
         self.announce_pub = self.create_publisher(String, names.ANNOUNCE, EVENT_QOS)
+        self.text_pub = self.create_publisher(TextResult, names.TEXT_RESULT, EVENT_QOS)
         self.create_service(JobCommand, names.JOB_COMMAND, self.on_command, callback_group=cmd_group)
         self.create_service(EmergencyStop, names.EMERGENCY_STOP, self.on_estop, callback_group=cmd_group)
         self.create_timer(1.0 / ctl.get('status_rate_hz', 2.0), self.publish_status, callback_group=io_group)
@@ -256,12 +259,14 @@ class ControlNode(WorkNode):
             return self._stop(res, req.source)
         if not req.text.strip():
             return self._reply(res, False, JobReply.REJECTED, reason='empty text')
+        self.text_seq += 1
+        text_id = f'text-{self.control_id[:6]}-{self.text_seq}'   # 관제가 재시작해도 겹치지 않게
         try:                           # 해석(LLM)을 기다리는 동안에도 STOP 을 받아야 하므로 따로 실행한다
-            self.texts.put_nowait((req.text, req.source, self.stop_seq, self._valid_pending()))
+            self.texts.put_nowait((req.text, req.source, self.stop_seq, self._valid_pending(), text_id))
         except queue.Full:
             self.announce('앞에 하신 말을 처리하고 있어요. 잠시 후 다시 말해 주세요.')
             return self._reply(res, False, JobReply.REJECTED, reason='too many texts')
-        return self._reply(res, True, JobReply.PARSING)
+        return self._reply(res, True, JobReply.PARSING, text_id)
 
     def text_worker(self):
         while rclpy.ok() and not self.closing.is_set():
@@ -273,28 +278,39 @@ class ControlNode(WorkNode):
                 if rclpy.ok():
                     self.get_logger().error(f'text error: {e!r}')
 
-    def _interpret(self, text, source, seq, asked=None):
-        """seq, asked: 말했을 때의 STOP 번호와 그때 묻고 있던 질문."""
+    def _text_result(self, text_id, source, text, result, reason='', p=None, job_id=''):
+        """문장 하나의 해석 결과를 /work/text_result 로 (화면이 text_id 로 짝을 맞춘다)."""
+        m = TextResult(stamp=self.now_msg(), text_id=text_id, source=source, text=text, result=result.value,
+                       reason=reason, job_id=job_id)
+        if p is not None:
+            m.command, m.item_id, m.method = p.command, p.item_id, p.method
+        self.text_pub.publish(m)
+        self.event(f'문장 결과 {result.value}: {text} {reason}'.strip(), stage='PARSE')
+
+    def _interpret(self, text, source, seq, asked=None, text_id=''):
+        """seq, asked: 말했을 때의 STOP 번호와 그때 묻고 있던 질문. 끝날 때 결과를 한 번 보낸다."""
+        def done(result, reason='', p=None, job_id=''):
+            self._text_result(text_id, source, text, result, reason, p, job_id)
         try:
             p = self.io.call(names.PARSE_COMMAND, ParseCommand.Request(text=text),
                              self.cfg.control['timeouts_s']['llm'], lambda: self.stop_seq != seq)
         except CallError as e:
             if self.stop_seq != seq:
                 self.event(f'STOP 전에 한 말 -> 무시: {text}', 'WARN', 'PARSE')
-                return
+                return done(TextOutcome.IGNORED, 'stopped')
             self.event(f'문장 해석 실패: {e}', 'WARN', 'PARSE')
             self.announce('지금은 말을 해석할 수 없어요. 버튼을 사용해 주세요.')
-            return
+            return done(TextOutcome.PARSE_ERROR, 'parser_unavailable')
         with self.lock:
             if not p.success or p.command in (Command.TEXT.value, Command.CONFIRM_STEP.value):
                 self.announce('잘 못 알아들었어요. 다시 말해 주세요.')
-                return
+                return done(TextOutcome.UNRECOGNIZED, UNRECOGNIZED_COMMAND, p)
             if p.command in (Command.YES.value, Command.NO.value) and self._valid_pending() is not asked:
                 self.announce('그 사이 질문이 바뀌었어요. 다시 대답해 주세요.')
-                return
+                return done(TextOutcome.IGNORED, 'question_changed', p)
             if self.stop_seq != seq and p.command != Command.STOP.value:
                 self.event(f'STOP 전에 한 말 -> 무시: {text}', 'WARN', 'PARSE')
-                return
+                return done(TextOutcome.IGNORED, 'stopped', p)
             req = JobCommand.Request(command=p.command, item_id=p.item_id, source=source, text=text)
             question = self._question(p)
             if question:
@@ -302,8 +318,11 @@ class ControlNode(WorkNode):
                                        time.monotonic() + self.cfg.control['timeouts_s']['confirm'])
                 self.announce(question)
                 self.publish_status()
-            else:
-                self._on_command(req, JobCommand.Response())
+                return done(TextOutcome.CONFIRM, '', p)
+            r = self._on_command(req, JobCommand.Response())
+            if r.accepted:
+                return done(TextOutcome.EXECUTED, r.reason, p, r.job_id)
+            done(TextOutcome.REJECTED, r.reason or r.reply, p)
 
     def _question(self, p):
         """바로 실행하면 안 되는 명령이면 되물을 말, 아니면 ''."""
