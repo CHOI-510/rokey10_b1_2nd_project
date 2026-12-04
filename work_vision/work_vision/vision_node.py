@@ -18,6 +18,7 @@ from work_common import names
 from work_common.camera_topics import camera_topics
 from work_common.errors import ErrorCode
 from work_common.node_base import WorkNode, run_node
+from work_common.qos import STATUS_QOS
 from work_common.types import Origin
 from work_interfaces.msg import GraspTarget, HookState, ViewCheck
 from work_interfaces.srv import CaptureImage, CheckVision, InspectBoard, LocateHang, LocateTools, LocateHandDepth
@@ -31,6 +32,7 @@ from .detector_template import Detector      # <- 팀원 코드로 교체할 곳
 from .geometry import DepthGeometry, HomographyGeometry, MissingCalibration
 from .geometry_local import to_target
 from .depth_quality import grasp_projector
+from .preview import draw_preview
 from .detection_refinement import refine
 from .coarse_detection import coarse_point
 from .rgbd_grasp import inspect_rgbd, is_table_capture
@@ -58,6 +60,12 @@ class VisionNode(WorkNode):
         self.hub = CameraHub(self, camera_topics(cams, mode, fmt))
         self.geometry = {}
         self._load_geometry(cams)
+        self.preview_publishers = {}
+        if self.declare_parameter('vision_preview', False).value:
+            self.preview_publishers = {
+                view: self.create_publisher(CompressedImage, names.vision_preview_topic(view), STATUS_QOS)
+                for view in cams
+            }
 
         g = ReentrantCallbackGroup()
         self.create_service(InspectBoard, names.INSPECT_BOARD, self.inspect_board, callback_group=g)
@@ -84,6 +92,19 @@ class VisionNode(WorkNode):
         if getattr(self, '_hand_depth', None) is not None:
             self._hand_depth.close()
         return super().destroy_node()
+
+    def publish_preview(self, view, frame, detections, selected, operation, job_id, regions=()):
+        publisher = getattr(self, 'preview_publishers', {}).get(view)
+        if publisher is None:
+            return
+        try:
+            title = f'{operation} | {view} | {job_id or "-"}'
+            image = draw_preview(frame.color, detections, selected, title, regions)
+            ok, jpg = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            if ok:
+                publisher.publish(CompressedImage(header=frame.header, format='jpeg', data=jpg.tobytes()))
+        except (ValueError, RuntimeError, cv2.error) as error:
+            self.get_logger().warning(f'검출 미리보기 생성 실패: {error}')
 
     def _calib(self, rel):
         path = rel if os.path.isabs(rel) else os.path.join(self.cfg.dir, rel)
@@ -183,6 +204,9 @@ class VisionNode(WorkNode):
             if pos and (class_id or not occupied):
                 state.point_mm, state.has_point = pos, True
             res.hooks.append(state)
+        regions = [(rois[hook.hook_id], f'{hook.hook_id}: {hook.class_id or ("occupied" if hook.occupied else "empty")}')
+                   for hook in res.hooks]
+        self.publish_preview(view, frame, dets, set(), f'BOARD {count} frames', req.job_id, regions)
         lines = [f'타공판 검사 | {req.view_id} | {count}프레임 | 작업 {req.job_id}',
                  '----------------------------------------']
         for h in res.hooks:
@@ -256,7 +280,7 @@ class VisionNode(WorkNode):
         self.event('\n' + '\n'.join(lines), 'INFO', 'VISION', req.job_id)
         return self._ok(res)
 
-    def _find_table_overlap(self, geo, frame, dets, want, res, log):
+    def _find_table_overlap(self, geo, frame, dets, want, res, log, selected=None):
         """V3 only for downward wrist RGB-D. None = legacy path (e.g. hook view)."""
         opts = self.cfg.load('cameras').get('table_overlap') or {}
         mode = opts.get('mode', 'off')
@@ -293,6 +317,8 @@ class VisionNode(WorkNode):
         # Analyze all detections first, then restrict by the caller's class_filter.
         accepted, rejected = guard_candidates(candidates, want)
         for c in accepted:
+            if selected is not None:
+                selected.add(id(c.detection))
             res.targets.append(GraspTarget(
                 class_id=c.detection.class_id, point_mm=[float(v) for v in c.surface_xyz_mm],
                 yaw_deg=float(c.yaw_deg), heading_known=bool(c.heading_known),
@@ -310,6 +336,7 @@ class VisionNode(WorkNode):
         raw = list(self.tool_det.run(frame.color))
         before = {id(d): int(d.mask.sum()) for d in raw}
         dets, failed, calib = self._ignore(view, raw), [], True
+        selected = set()
         roi = self.cfg.cameras.get(view, {}).get('ignore_roi')
         log(f'  영상 {frame.color.shape[1]}×{frame.color.shape[0]} | YOLO {len(raw)}개 / {time.perf_counter()-tick:.3f}초 | '
             f'제외 ROI: {roi if roi else "없음"}')
@@ -329,17 +356,20 @@ class VisionNode(WorkNode):
                     res.targets.append(GraspTarget(class_id=d.class_id, point_mm=point,
                                                    yaw_deg=0.0, heading_known=False,
                                                    confidence=float(d.confidence)))
+                    selected.add(id(d))
                     log(f'  {_tool_name(d.class_id)} | COARSE XY: {point[:2]} mm (촬영 위치 전용)')
                 except ValueError as e:
                     failed.append(f'{d.class_id}: coarse: {e}')
                     calib = False
             res.tray_occupied = []
+            self.publish_preview(view, frame, raw, selected, 'TOOL SCAN', job_id)
             return failed, calib and bool(failed)
         # Table and hook refinement share robot_view; only a downward capture
         # enters V3. Analyze raw tool masks before class_filter and grasp refinement.
         if view == 'robot_view' and geo.needs_depth:
-            overlap = self._find_table_overlap(geo, frame, dets, want, res, log)
+            overlap = self._find_table_overlap(geo, frame, dets, want, res, log, selected)
             if overlap is not None:
+                self.publish_preview(view, frame, raw, selected, 'RGB-D GUARD', job_id)
                 return overlap
         rejected = refine([d for d in dets if d.class_id in self.cfg.tools], frame.color.shape, view)
         for d in dets:
@@ -360,11 +390,13 @@ class VisionNode(WorkNode):
                 stage = 'Depth / 3D 좌표' if geo.needs_depth else 'Homography / 좌표'
                 project = grasp_projector(geo, d, frame, tool, log=log)
                 res.targets.append(to_target(d, ax, project, tool.get('grasp_offset_mm')))
+                selected.add(id(d))
             except ValueError as e:
                 failed.append(f'{d.class_id}: {stage}: {e}')
                 log(f'  {_tool_name(d.class_id)} | {stage} 실패: {e}', 'WARN')
                 calib = calib and isinstance(e, MissingCalibration)
         res.tray_occupied = []
+        self.publish_preview(view, frame, raw, selected, 'TOOL REFINE', job_id)
         return failed, calib and bool(failed)
 
     def locate_hang(self, req, res):

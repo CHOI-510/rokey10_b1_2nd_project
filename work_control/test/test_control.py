@@ -102,6 +102,24 @@ def cmd(n, command, item=''):
     return n.on_command(JobCommand.Request(command=command, item_id=item, source='test'), JobCommand.Response())
 
 
+def test_home_text_confirms_before_running_the_move_action(node):
+    node.io.responses = [ParseCommand.Response(success=True, command='HOME', confidence=1.0)]
+    node._interpret('홈으로 가', 'admin', node.stop_seq)
+    assert node.pending is not None and node.io.sent == 0
+    assert cmd(node, 'YES').accepted
+    node._worker_step()
+    assert [goal.pose_name for goal in node.io.moves] == ['home']
+    assert node.results[-1].reason == 'home_reached'
+
+
+def test_home_does_not_queue_while_work_is_waiting_or_robot_is_holding(node):
+    node.sched.submit(Job(JobKind.FETCH, 'hammer'))
+    assert not cmd(node, 'HOME').accepted and len(node.sched.snapshot()[1]) == 1
+    node.sched.cancel()
+    node.robot.reason = '그리퍼가 빈 상태가 아니에요 (HOLDING)'
+    assert not cmd(node, 'HOME').accepted and not node.sched.snapshot()[1]
+
+
 def started(n):
     n.session.active = n.session.started = n.session.waiting = True
     return n.session

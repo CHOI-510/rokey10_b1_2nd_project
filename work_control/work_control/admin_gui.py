@@ -1,6 +1,5 @@
 # STATUS: DONE | 관제 | 관제 모니터 (관리자·디버그용, 작업자 화면은 work_ui 웹)
-"""관리자·디버그용 GUI. 카메라 3개(top/robot/side) 미리보기 + 상태/큐/공구 위치/로그 + 명령 버튼.
-규칙: 카메라·/work/control_status·/work/event_log 구독 + JobCommand · EmergencyStop 호출만 (문장도 JobCommand TEXT 로).
+"""카메라 및 관제 상태를 표시하고 JobCommand와 EmergencyStop을 호출하는 관리자 GUI.
 실행: ros2 run work_control admin_gui   (launch 에서 gui:=true, 카메라 끄기: -p preview:=false)"""
 import queue
 import threading
@@ -19,15 +18,45 @@ from work_common.ui_contract import DISCONNECTED, STALE_S, STOP_FAILED, STOP_REP
 from work_interfaces.msg import ControlStatus, LogEvent
 from work_interfaces.srv import EmergencyStop, JobCommand
 
-STATE_COLOR = {'CHECKING': '#7F77DD', 'READY': '#1D9E75', 'BUSY': '#378ADD', 'WAIT_WORKER': '#BA7517',
-               'STOPPED': '#E24B4A'}
+from .admin_theme import INK, LINE, MUTED, NAVY, OFFLINE, PAGE, RED, STATE, VIDEO, WHITE, Card, install_theme
+
 CHECK_MARK = {'OK': '✓', 'WARN': '!', 'FAIL': '✗'}
 LEVEL_COLOR = {'INFO': '#444441', 'WARN': '#BA7517', 'ERROR': '#E24B4A'}
-VIEWS = [('top_view', '작업대 (top)'), ('robot_view', '손목 (robot)'), ('side_view', '타공판 (side)')]
-PREVIEW_W = 320                 # 미리보기 폭 (640 -> 320, 2배 축소)
+VIEWS = [('robot_view', '손목'), ('top_view', '작업대'), ('side_view', '타공판')]
+VIEW_TITLE = dict(VIEWS)
+JOB_LABELS = {'FETCH': '공구 요청', 'STOW': '공구 걸기', 'TIDY': '작업대 정리',
+              'INSPECT': '조립 확인', 'HOME': '홈 이동', 'FASTEN': '로봇 체결'}
 BUTTONS = [('조립 시작', 'START_ASSEMBLY'), ('조립 그만', 'END_ASSEMBLY'), ('다 했어', 'DONE'), ('다음 안내', 'NEXT_GUIDE'),
-           ('정리', 'TIDY'), ('대기 취소', 'CANCEL'), ('재개', 'RESUME'),
-           ('네', 'YES'), ('아니요', 'NO'), ('점검', 'PREFLIGHT'), ('직접 확인 후 통과', 'CONFIRM_STEP')]
+           ('정리', 'TIDY'), ('대기 취소', 'CANCEL'), ('재개', 'RESUME'), ('홈 이동', 'HOME'),
+           ('네', 'YES'), ('아니요', 'NO'), ('점검', 'PREFLIGHT'), ('직접 통과', 'CONFIRM_STEP')]
+
+
+class CameraTile:
+    def __init__(self, parent, family, empty_text, height=None):
+        self.frame = tk.Frame(parent, background=VIDEO, height=height or 1)
+        self.frame.pack_propagate(False)
+        self.label = tk.Label(self.frame, text=empty_text, background=VIDEO, foreground='#CCD6E4',
+                              font=family)
+        self.label.pack(fill='both', expand=True)
+        self.empty_text = empty_text
+        self.photo = self.render_key = None
+
+    def draw(self, view, frame):
+        if frame is None:
+            key = (view, None)
+            if self.render_key != key:
+                self.label.configure(image='', text=self.empty_text)
+                self.photo = None
+                self.render_key = key
+            return
+        msg, received_at = frame
+        size = (self.frame.winfo_width(), self.frame.winfo_height())
+        key = (view, received_at, size)
+        if min(size) <= 1 or self.render_key == key:
+            return
+        self.photo = _to_photo(msg, *size)
+        self.label.configure(image=self.photo or '', text='' if self.photo else '영상 변환 실패')
+        self.render_key = key
 
 
 class AdminNode(WorkNode):
@@ -49,21 +78,23 @@ class AdminNode(WorkNode):
                     continue
                 topic, kind = cams[view]['preview']
                 typ = CompressedImage if kind == 'compressed' else Image
-                self.create_subscription(typ, topic, lambda m, v=view: self._on_frame(v, m), CAMERA_QOS)
+                self.create_subscription(typ, topic, lambda m, v=view: self._on_frame((v, 'raw'), m), CAMERA_QOS)
+                self.create_subscription(CompressedImage, names.vision_preview_topic(view),
+                                         lambda m, v=view: self._on_frame((v, 'detection'), m), STATUS_QOS)
                 self.get_logger().info(f'preview {view}: {topic} ({typ.__name__})')
         self.job_cli = self.create_client(JobCommand, names.JOB_COMMAND)
         self.stop_cli = self.create_client(EmergencyStop, names.EMERGENCY_STOP)
 
-    def _on_frame(self, view, msg):
-        if view not in self.got_first:
-            self.got_first.add(view)
-            self.get_logger().info(f'preview {view}: 첫 프레임 수신')
+    def _on_frame(self, key, msg):
+        if key not in self.got_first:
+            self.got_first.add(key)
+            self.get_logger().info(f'preview {key[0]} {key[1]}: 첫 프레임 수신')
         with self.frame_lock:                     # 최신 프레임만 보관 (GUI 가 꺼내 감)
-            self.frames[view] = msg
+            self.frames[key] = (msg, time.monotonic())
 
-    def take_frame(self, view):
+    def take_frame(self, key):
         with self.frame_lock:
-            return self.frames.pop(view, None)
+            return self.frames.pop(key, None)
 
     def _async(self, cli, req, tag):
         if not cli.service_is_ready():
@@ -103,101 +134,209 @@ class AdminNode(WorkNode):
 class AdminGui:
     def __init__(self, root, node, inbox):
         self.root, self.node, self.inbox = root, node, inbox
-        root.title('work_project 관제 모니터')
-        root.geometry('1040x980')
+        root.title('ToolMate 관리자 모니터')
+        root.geometry(f'{min(root.winfo_screenwidth() - 32, 1200)}x{min(root.winfo_screenheight() - 96, 760)}')
+        root.minsize(720, 520)
+        root.configure(background=PAGE)
+        self.family = install_theme(root)
         self.buttons = {}
-        self.photos, self.last_frame, self.step_id = {}, {}, ''
+        self.step_id = ''
         self.last_status, self.connected, self.stop_deadline = 0.0, False, 0.0
 
+        self._build_header(root)
+        self._build_command_bar(root)
+
+        content = ttk.Panedwindow(root, orient='horizontal')
+        content.pack(fill='both', expand=True, padx=14)
         if node.preview:
-            cam = ttk.Frame(root, padding=(8, 8, 8, 0))
-            cam.pack(fill='x')
-            for view, title in VIEWS:
-                box = ttk.Frame(cam)
-                box.pack(side='left', padx=4)
-                ttk.Label(box, text=title).pack(anchor='w')
-                frame = tk.Frame(box, width=PREVIEW_W, height=PREVIEW_W * 3 // 4, bg='#2C2C2A')
-                frame.pack_propagate(False)           # 영상 유무와 관계없이 칸 크기 고정
-                frame.pack()
-                lbl = tk.Label(frame, text='신호 없음', bg='#2C2C2A', fg='#B4B2A9')
-                lbl.pack(fill='both', expand=True)
-                self.photos[view] = [lbl, None]
-            self.root.after(150, self._update_video)
+            video = Card(content)
+            content.add(video, weight=3)
+            self._build_video(video.body)
 
-        top = ttk.Frame(root, padding=8)
-        top.pack(fill='x')
-        self.state = tk.Label(top, text='연결 대기', font=('Sans', 22, 'bold'), fg='white', bg='#888780', width=12)
-        self.state.pack(side='left', padx=(0, 12))
-        info = ttk.Frame(top)
-        info.pack(side='left', fill='x', expand=True)
-        self.info = ttk.Label(info, text='-', font=('Sans', 11))
-        self.info.pack(anchor='w')
-        self.job = ttk.Label(info, text='-', font=('Sans', 11))
-        self.job.pack(anchor='w')
-        self.robot = ttk.Label(info, text='-', font=('Sans', 11))
-        self.robot.pack(anchor='w')
-        self.say = ttk.Label(info, text='', font=('Sans', 12, 'bold'), foreground='#185FA5')
-        self.say.pack(anchor='w')
-        tk.Button(top, text='STOP', font=('Sans', 16, 'bold'), bg='#E24B4A', fg='white', width=8,
-                  command=self._stop).pack(side='right')
-        self.alert = tk.Label(root, text='', font=('Sans', 16, 'bold'), fg='white', bg='#E24B4A')   # 문제가 있을 때만 표시
-        self.alert_at = top
+        sidebar = tk.Frame(content, background=PAGE)
+        content.add(sidebar, weight=2)
+        if node.preview:
+            def size_panes(event):
+                # Keep the camera large while preserving room for four command buttons.
+                position = min(round(event.width * 0.6), max(1, event.width - 340))
+                content.after_idle(content.sashpos, 0, position)
 
-        ctl = ttk.Frame(root, padding=(8, 0))
-        ctl.pack(fill='x')
-        for label, cmd in BUTTONS:
-            b = ttk.Button(ctl, text=label, command=lambda c=cmd: self._send(c))
-            b.pack(side='left', padx=2)
-            self.buttons[cmd] = b
-        ttk.Separator(ctl, orient='vertical').pack(side='left', fill='y', padx=8)
-        self.tool = ttk.Combobox(ctl, width=14, state='readonly', values=list(node.cfg.tools))
-        self.tool.pack(side='left')
+            content.bind('<Configure>', size_panes)
+        self.task_card = Card(sidebar, padding=10)
+        self.task_card.pack(fill='x', pady=(0, 8))
+        task = self.task_card.body
+        self.job_title = tk.Label(task, text='현재 작업', background=WHITE, foreground=MUTED, anchor='w')
+        self.job_title.pack(fill='x')
+        self.job = tk.Label(task, text='연결 대기', background=WHITE, foreground=INK,
+                            font=(self.family, -23, 'bold'), anchor='w')
+        self.job.pack(fill='x', pady=(2, 0))
+        self.job_detail = tk.Label(task, background=WHITE, foreground=MUTED, anchor='w')
+        self.job_detail.pack(fill='x')
+
+        tools_card = Card(sidebar, padding=8)
+        tools_card.pack(fill='both', expand=True)
+        tabs = ttk.Notebook(tools_card.body, width=350 if node.preview else 640)
+        tabs.pack(fill='both', expand=True)
+        operations = ttk.Frame(tabs, padding=12)
+        overview = ttk.Frame(tabs, padding=12)
+        preflight = ttk.Frame(tabs, padding=12)
+        events = ttk.Frame(tabs, padding=12)
+        responses = ttk.Frame(tabs, padding=12)
+        for panel, title in ((operations, '조작'), (overview, '작업·공구'), (preflight, '점검'),
+                             (events, '로그'), (responses, '응답')):
+            tabs.add(panel, text=title)
+
+        tool = ttk.Frame(operations)
+        tool.pack(fill='x', pady=(0, 7))
+        self.tool = ttk.Combobox(tool, width=12, state='readonly', values=list(node.cfg.tools))
+        self.tool.pack(side='left', fill='x', expand=True)
         if node.cfg.tools:
             self.tool.current(0)
-        self.buttons['REQUEST_TOOL'] = ttk.Button(ctl, text='공구 요청', command=self._request)
-        self.buttons['REQUEST_TOOL'].pack(side='left', padx=2)
+        self.buttons['REQUEST_TOOL'] = ttk.Button(tool, text='공구 요청', command=self._request, style='Primary.TButton')
+        self.buttons['REQUEST_TOOL'].pack(side='right', padx=(6, 0))
 
-        sent = ttk.Frame(root, padding=8)
-        sent.pack(fill='x')
-        ttk.Label(sent, text='문장 명령:').pack(side='left')
-        self.text = ttk.Entry(sent)
-        self.text.pack(side='left', fill='x', expand=True, padx=4)
-        self.text.bind('<Return>', lambda _e: self._sentence())
-        ttk.Button(sent, text='보내기', command=self._sentence).pack(side='left')
+        ctl = ttk.Frame(operations)
+        ctl.pack(fill='x', pady=(0, 6))
+        for column in range(4):
+            ctl.columnconfigure(column, weight=1, uniform='command')
+        for index, (label, cmd) in enumerate(BUTTONS):
+            b = ttk.Button(ctl, text=label, command=lambda c=cmd: self._send(c))
+            b.grid(row=index // 4, column=index % 4, sticky='ew', padx=2, pady=2)
+            self.buttons[cmd] = b
 
-        mid = ttk.Frame(root, padding=(8, 0))
-        mid.pack(fill='both', expand=True)
-        left = ttk.Frame(mid)
-        left.pack(side='left', fill='y')
-        ttk.Label(left, text='대기 큐').pack(anchor='w')
-        self.queue = tk.Listbox(left, width=30, height=8)
-        self.queue.pack(fill='x')
-        ttk.Label(left, text='공구 위치').pack(anchor='w', pady=(8, 0))
-        self.tools = ttk.Treeview(left, columns=('loc', 'hook'), height=8)
+        for button in self.buttons.values():
+            button.state(['disabled'])
+        self.reply_summary = ttk.Label(operations, style='Muted.TLabel')
+        self.reply_summary.pack(fill='x')
+        operations.bind('<Configure>', lambda event: self.reply_summary.configure(
+            wraplength=max(1, event.width - 24)))
+        self.replies = self._scroll_panel(responses, tk.Listbox, height=5)
+
+        self.info = ttk.Label(overview, text='-')
+        self.info.pack(anchor='w')
+        self.robot = ttk.Label(overview, text='-')
+        self.robot.pack(anchor='w', pady=(0, 8))
+
+        def wrap_overview(event):
+            for label in (self.info, self.robot):
+                label.configure(wraplength=max(1, event.width - 24))
+
+        overview.bind('<Configure>', wrap_overview)
+        ttk.Label(overview, text='대기 큐').pack(anchor='w')
+        self.queue = self._scroll_panel(overview, tk.Listbox, height=5)
+        ttk.Label(overview, text='공구 위치 및 후크').pack(anchor='w', pady=(8, 0))
+        self.tools = self._scroll_panel(overview, ttk.Treeview, columns=('loc', 'hook'), height=8)
         self.tools.heading('#0', text='공구')
         self.tools.heading('loc', text='위치')
         self.tools.heading('hook', text='후크')
         for c, w in (('#0', 110), ('loc', 80), ('hook', 60)):
             self.tools.column(c, width=w)
-        self.tools.pack(fill='x')
-        ttk.Label(left, text='시작 점검 (preflight)').pack(anchor='w', pady=(8, 0))
-        self.checks = ttk.Treeview(left, columns=('detail',), height=7)
+        self.checks = self._scroll_panel(preflight, ttk.Treeview, columns=('detail',), height=7)
         self.checks.heading('#0', text='항목')
         self.checks.heading('detail', text='결과')
         self.checks.column('#0', width=110)
-        self.checks.column('detail', width=150)
-        self.checks.pack(fill='x')
-        ttk.Label(left, text='명령 응답').pack(anchor='w', pady=(8, 0))
-        self.replies = tk.Listbox(left, width=30, height=8)
-        self.replies.pack(fill='both', expand=True)
-
-        right = ttk.Frame(mid)
-        right.pack(side='left', fill='both', expand=True, padx=(8, 0))
-        ttk.Label(right, text='이벤트 로그 (/work/event_log)').pack(anchor='w')
-        self.log = tk.Listbox(right, font=('Monospace', 9))
-        self.log.pack(fill='both', expand=True)
-
+        self.checks.column('detail', width=240)
+        self.log = self._scroll_panel(events, tk.Listbox, font=('Monospace', -13))
         self.root.after(100, self._poll)
+
+    def _build_header(self, root):
+        header = Card(root, color=NAVY, border=NAVY)
+        header.pack(fill='x', padx=14, pady=(12, 10))
+        top = header.body
+        brand = tk.Frame(top, background=NAVY)
+        brand.pack(side='left', padx=(2, 16))
+        tk.Label(brand, text='ToolMate', font=(self.family, -24, 'bold'),
+                 background=NAVY, foreground=WHITE).pack(anchor='w')
+        tk.Label(brand, text='관리자 모니터', background=NAVY, foreground='#C8D2DF').pack(anchor='w')
+        label, background, foreground = OFFLINE
+        self.state = tk.Label(top, text=label, font=(self.family, -16, 'bold'),
+                              bg=background, fg=foreground, padx=11, pady=5)
+        self.state.pack(side='left')
+        self.stop_button = tk.Button(top, text='STOP', font=(self.family, -26, 'bold'),
+                                     background=RED, foreground=WHITE, activebackground='#A81D27',
+                                     activeforeground=WHITE, relief='flat', borderwidth=0,
+                                     padx=16, pady=5, highlightthickness=2, highlightcolor='#FFA8AE',
+                                     highlightbackground='#FF9AA3', command=self._stop)
+        self.stop_button.pack(side='right', padx=(10, 2))
+        self.mode_label = tk.Label(top, background=NAVY, foreground='#C8D2DF')
+        self.mode_label.pack(side='right', padx=6)
+        self.alert = tk.Label(root, text='', font=(self.family, -16, 'bold'),
+                              fg='#8A1D29', bg='#FDE2E4', pady=5)
+        self.alert_at = header
+
+    def _build_command_bar(self, root):
+        footer = Card(root, padding=10)
+        footer.pack(fill='x', side='bottom', padx=14, pady=(10, 12))
+        row = footer.body
+        row.columnconfigure(0, weight=1, uniform='footer')
+        row.columnconfigure(1, weight=1, uniform='footer')
+        notice = tk.Frame(row, background=WHITE)
+        notice.grid(row=0, column=0, sticky='ew', padx=(0, 14))
+        ttk.Label(notice, text='관제 안내', style='Muted.TLabel').pack(anchor='w')
+        self.say = tk.Label(notice, text='관제 안내 대기 중', background=WHITE,
+                            foreground=INK, justify='left', anchor='nw', height=2)
+        self.say.pack(fill='x')
+        notice.bind('<Configure>', lambda event: self.say.configure(wraplength=max(1, event.width - 2)))
+        sent = ttk.Frame(row)
+        sent.grid(row=0, column=1, sticky='ew')
+        ttk.Label(sent, text='문장 명령', style='Muted.TLabel').pack(anchor='w', pady=(0, 3))
+        self.buttons['TEXT'] = ttk.Button(sent, text='보내기', command=self._sentence, style='Primary.TButton')
+        self.buttons['TEXT'].pack(side='right', padx=(6, 0))
+        self.text = ttk.Entry(sent)
+        self.text.pack(side='left', fill='x', expand=True, ipady=4)
+        self.text.bind('<Return>', lambda _e: self._sentence())
+
+    @staticmethod
+    def _scroll_panel(parent, widget, **options):
+        frame = ttk.Frame(parent)
+        frame.pack(fill='both', expand=True)
+        panel = widget(frame, **options)
+        vertical = ttk.Scrollbar(frame, orient='vertical', command=panel.yview)
+        horizontal = ttk.Scrollbar(frame, orient='horizontal', command=panel.xview)
+        panel.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        panel.grid(row=0, column=0, sticky='nsew')
+        vertical.grid(row=0, column=1, sticky='ns')
+        horizontal.grid(row=1, column=0, sticky='ew')
+        return panel
+
+    def _build_video(self, parent):
+        self.view = tk.StringVar(value='robot_view')
+        self.detection_title = tk.Label(parent, font=(self.family, -22, 'bold'),
+                                        foreground=INK, background=WHITE)
+        self.detection_title.pack(anchor='w', pady=(0, 7))
+        self.detection_tile = CameraTile(parent, (self.family, -16), '검출 결과 대기')
+        self.detection_tile.frame.pack(fill='both', expand=True)
+        self.video_info = ttk.Label(parent, text='', style='Muted.TLabel')
+        self.video_info.pack(anchor='w', pady=(5, 9))
+
+        ttk.Label(parent, text='실시간 원본', style='Muted.TLabel').pack(anchor='w')
+        row = ttk.Frame(parent)
+        row.pack(fill='x', pady=(3, 0))
+        self.raw_tiles = {}
+        for column, (view, label) in enumerate(VIEWS):
+            row.columnconfigure(column, weight=1, uniform='camera')
+            box = ttk.Frame(row)
+            box.grid(row=0, column=column, sticky='ew', padx=(0, 6) if column < len(VIEWS) - 1 else 0)
+            ttk.Radiobutton(box, text=label, value=view, variable=self.view,
+                            style='Camera.Toolbutton').pack(fill='x', pady=(0, 3))
+            tile = CameraTile(box, (self.family, -13), '신호 없음', height=78)
+            tile.frame.pack(fill='x')
+            tile.label.configure(cursor='hand2')
+            tile.label.bind('<Button-1>', lambda _event, selected=view: self.view.set(selected))
+            self.raw_tiles[view] = tile
+
+        def size_thumbnails(event):
+            height = max(38, min(88, event.height // 6))
+            for tile in self.raw_tiles.values():
+                tile.frame.configure(height=height)
+
+        parent.bind('<Configure>', size_thumbnails)
+        self.preview_frames = {}
+        self.view.trace_add('write', lambda *_: self._safe(self._update_selected_view))
+        self._update_selected_view()
+        self.root.after(150, self._update_video)
 
     # ------------------------------------------------------------ actions
     def _stop(self):
@@ -222,8 +361,12 @@ class AdminGui:
             self._on_stop(False)
         if self.connected and now - self.last_status > STALE_S:      # 옛 상태를 지금 상태로 착각하지 않게
             self.connected = False
-            self.state.config(text='연결 끊김', bg='#888780')
+            _, background, foreground = OFFLINE
+            self.state.config(text='연결 끊김', bg=background, fg=foreground)
             self.info.config(text=DISCONNECTED)
+            self.mode_label.config(text='')
+            self._show_task('상태 확인 불가', '관제 연결이 끊겼어요.')
+            self.say.config(text=DISCONNECTED)
             for b in self.buttons.values():
                 b.state(['disabled'])                                # STOP 은 항상 누를 수 있다
 
@@ -235,6 +378,8 @@ class AdminGui:
             return
         if cmd == 'CANCEL' and not messagebox.askyesno('대기 취소', '대기 중인 작업을 모두 취소할까요?\n(지금 하는 동작은 끊지 않습니다)'):
             return
+        if cmd == 'HOME' and not messagebox.askyesno('홈 이동', '로봇을 홈 위치로 이동할까요?'):
+            return
         self.node.command(cmd)
 
     def _request(self):
@@ -242,6 +387,8 @@ class AdminGui:
             self.node.command('REQUEST_TOOL', self.tool.get())
 
     def _sentence(self):
+        if self.buttons['TEXT'].instate(['disabled']):
+            return
         t = self.text.get().strip()
         if t:
             self.node.command('TEXT', text=t)
@@ -257,22 +404,28 @@ class AdminGui:
 
     def _draw_video(self):
         now = time.monotonic()
-        for view, slot in self.photos.items():
-            msg = self.node.take_frame(view)
-            img = None
-            if msg is not None:
-                try:
-                    img = _to_photo(msg)
-                except Exception as e:                # 변환 오류가 화면 갱신 루프를 멈추지 않게
-                    self.node.get_logger().error(f'preview {view} 변환 실패: {e!r}')
-            if msg is not None:
-                if img is not None:
-                    slot[0].config(image=img, text='')
-                    slot[1] = img                     # 참조 유지 (안 하면 Tk 가 지움)
-                    self.last_frame[view] = now
-            elif now - self.last_frame.get(view, 0) > 2.0 and slot[1] is not None:
-                slot[0].config(image='', text='신호 없음')
-                slot[1] = None
+        for view, tile in self.raw_tiles.items():
+            frame = self._camera_frame(view, 'raw')
+            self._safe(tile.draw, view, frame if frame and now - frame[1] <= 2.0 else None)
+        self._update_selected_view()
+
+    def _camera_frame(self, view, source):
+        key = (view, source)
+        latest = self.node.take_frame(key)
+        if latest is not None:
+            self.preview_frames[key] = latest
+        return self.preview_frames.get(key)
+
+    def _update_selected_view(self):
+        view = self.view.get()
+        frame = self._camera_frame(view, 'detection')
+        self.detection_title.configure(text=f'{VIEW_TITLE[view]} · 마지막 YOLO 검출')
+        self.detection_tile.draw(view, frame)
+        if frame is None:
+            self.video_info.configure(text='이 카메라에서 비전 작업이 실행되면 결과가 표시돼요.')
+            return
+        captured = time.strftime('%H:%M:%S', time.localtime(frame[0].header.stamp.sec))
+        self.video_info.configure(text=f'촬영 {captured}  ·  초록: 비전 후보  ·  주황: 기타 검출')
 
     # ------------------------------------------------------------ updates
     def _poll(self):
@@ -291,21 +444,44 @@ class AdminGui:
         except Exception as e:                        # 표시 하나가 실패해도 다음 갱신은 계속한다
             self.node.get_logger().error(f'화면 오류: {e!r}')
 
+    def _show_task(self, title, detail, color=WHITE, border=LINE):
+        self.task_card.surface(color, border)
+        for label in (self.job_title, self.job, self.job_detail):
+            label.configure(background=color)
+        self.job.configure(text=title)
+        self.job_detail.configure(text=detail)
+
     def _on_status(self, s):
         self.last_status, self.connected = time.monotonic(), True
         self.step_id = s.step_id
-        self.state.config(text=s.state, bg=STATE_COLOR.get(s.state, '#888780'))
+        label, background, foreground = STATE.get(s.state, OFFLINE)
+        self.state.config(text=f'{label} · {s.state}' if s.state in STATE else label,
+                          bg=background, fg=foreground)
+        self.mode_label.config(text=s.mode.upper())
         self.info.config(text=f'mode={s.mode}   session={s.session}   step {s.step}/{s.total_steps}   '
                               f'{s.step_id or "-"}   판단 {s.last_verdict or "-"} (실패 {s.attempts}회)   last: {s.last_reason}')
-        cur = f'{s.current_job.kind} {s.current_job.item_id} ({s.current_job.job_id})' if s.has_current_job else '없음'
-        self.job.config(text=f'실행 중: {cur}')
+        detail = f'대기 {len(s.queue)}건'
+        title = '대기 중' if s.state == 'READY' else label
+        if s.has_current_job:
+            job = s.current_job
+            title = JOB_LABELS.get(job.kind, job.kind)
+            tool = self.node.cfg.tools.get(job.item_id)
+            if tool:
+                title += f' · {(tool.get("names_ko") or [job.item_id])[0]}'
+            detail = f'{job.kind}  ·  {job.job_id}  ·  {detail}'
+        if s.state == 'STOPPED':
+            self._show_task('작업 정지', detail, '#FFF1F1', '#F4B2B6')
+        elif s.state == 'BUSY':
+            self._show_task(title, detail, '#FFFBEC', '#F3CE5A')
+        else:
+            self._show_task(title, detail)
         hold = f'   멈춘 이유: {s.hold_reason}' if s.hold_reason else ''
         missing = f'   응답 없음: {", ".join(s.parts_missing)}' if s.parts_missing else ''
         halted = s.robot_safety not in ('', 'NORMAL', 'UNKNOWN')      # 펜던트 비상정지 등
         safety = f' / 안전 {s.robot_safety}' if s.robot_safety else ''
         robot = f'로봇: {s.robot_origin or "없음"} / {s.robot_motion} / 그리퍼 {s.robot_grip}{safety}'
-        self.robot.config(text=robot + hold + missing, foreground=STATE_COLOR['STOPPED'] if halted else '')
-        self.say.config(text=f'🔊 {s.last_announce}' if s.last_announce else '')
+        self.robot.config(text=robot + hold + missing, foreground=RED if halted else INK)
+        self.say.config(text=s.last_announce or '관제 안내 대기 중')
         self.queue.delete(0, 'end')
         for j in s.queue:
             self.queue.insert('end', f'[{j.priority}] {j.kind} {j.item_id}  ({j.source})')
@@ -332,15 +508,17 @@ class AdminGui:
         self.log.see('end')
 
     def _on_reply(self, text):
+        self.reply_summary.config(text=text)
         self.replies.insert(0, text)
         if self.replies.size() > 100:
             self.replies.delete(100, 'end')
 
 
-def _to_photo(msg):
+def _to_photo(msg, max_width, max_height):
     """sensor_msgs/CompressedImage(jpeg) 또는 Image(bgr8/rgb8) -> Tk PhotoImage. PIL 없이 PPM 으로 변환."""
+    import cv2
+
     if isinstance(msg, CompressedImage):
-        import cv2
         img = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_COLOR)
         if img is None:
             return None
@@ -350,8 +528,10 @@ def _to_photo(msg):
         rgb = img[:, :, ::-1] if msg.encoding == 'bgr8' else img
     else:
         return None
-    step = max(1, rgb.shape[1] // PREVIEW_W)
-    img = rgb[::step, ::step]
+    height, width = rgb.shape[:2]
+    scale = min(max_width / width, max_height / height)
+    img = cv2.resize(rgb, (max(1, int(width * scale)), max(1, int(height * scale))),
+                     interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
     h, w = img.shape[:2]
     ppm = f'P6 {w} {h} 255 '.encode() + np.ascontiguousarray(img).tobytes()
     return tk.PhotoImage(data=ppm, format='PPM')

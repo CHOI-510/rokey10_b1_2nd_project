@@ -24,6 +24,12 @@ LOCATE_HAND = '/work/hands/locate'           # 작업자 손 찾기 (실험 기�
 LOCATE_HAND_XY = '/work/hand/locate'
 LOCATE_HAND_DEPTH = '/work/vision/locate_hand_depth'
 HANDOFF = '/work/robot/handoff'
+
+
+def vision_preview_topic(view):
+    return f'/work/vision/preview/{view}/compressed'
+
+
 # preflight (로봇을 움직이지 않는 점검)
 CHECK_VISION = '/work/vision/check'
 CHECK_ROBOT = '/work/robot/check'

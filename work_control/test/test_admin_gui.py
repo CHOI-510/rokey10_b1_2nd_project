@@ -17,6 +17,8 @@ class Widget:
     def config(self, **kw):
         self.options.update(kw)
 
+    configure = config
+
     def state(self, s):
         self.states.append(s)
 
@@ -28,6 +30,7 @@ def gui():                                             # 창을 띄우지 않고
     g.inbox, g.root = queue.Queue(), NS(after=lambda ms, f: g.after.append(f))
     g.node = NS(get_logger=lambda: NS(error=g.errors.append), estop=lambda: None)
     g.state_, g.state, g.info = None, Widget(), Widget()
+    g.mode_label, g.say, g._show_task = Widget(), Widget(), lambda *_: None
     g.buttons = {'TIDY': Widget()}
     g.last_status, g.connected, g.stop_deadline = time.monotonic(), True, 0.0
     g._show_alert, g._on_reply = g.alerts.append, g.replies_seen.append
@@ -79,3 +82,30 @@ def test_stop_result_is_reported_when_service_fails():
 def test_status_message_has_fields_used_by_gui():
     s = ControlStatus()
     assert hasattr(s, 'step_id') and hasattr(s, 'last_verdict') and hasattr(s, 'hold_reason')
+
+
+def test_camera_overview_draws_three_raw_feeds_and_switches_the_primary_detection(gui):
+    selected = ['robot_view']
+    now = time.monotonic()
+    camera_names = [name for name, _ in ag.VIEWS]
+    frame = NS(header=NS(stamp=NS(sec=1200)))
+    received = {(name, 'raw'): (NS(name=name), now) for name in camera_names}
+    received.update({('top_view', 'detection'): (frame, now)})
+    received['side_view', 'raw'] = (NS(name='side_view'), now - 3.0)
+    gui.node.take_frame = lambda key: received.pop(key, None)
+    raw = {name: [] for name in camera_names}
+    gui.raw_tiles = {name: NS(draw=lambda view, image: raw[view].append(image)) for name in camera_names}
+    detections = []
+    gui.detection_tile = NS(draw=lambda view, image: detections.append((view, image)))
+    gui.detection_title, gui.video_info = Widget(), Widget()
+    gui.view, gui.preview_frames = NS(get=lambda: selected[0]), {}
+
+    gui._draw_video()
+    assert detections[-1] == ('robot_view', None)
+    assert [raw[name][-1][0].name for name in ('robot_view', 'top_view')] == ['robot_view', 'top_view']
+    assert raw['side_view'] == [None]
+    selected[0] = 'top_view'
+    gui._draw_video()
+    assert detections[-1] == ('top_view', (frame, now))
+    assert gui.detection_title.options['text'] == '작업대 · 마지막 YOLO 검출'
+    assert all(len(history) == 2 for history in raw.values())
