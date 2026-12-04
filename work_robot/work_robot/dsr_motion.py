@@ -44,7 +44,7 @@ DEFAULTS = {
               'tip_board_clear_mm': 1.5, 'max_standoff_mm': 120.0, 'lift_force_abort_n': 35.0, 'lift_mm': 30.0},
     'place': {'clear_mm': 100.0, 'slow_mm': 5.0, 'slow_vel': [5, 10], 'slow_acc': [20, 20], 'contact': True,
               'probe_mm': 20.0, 'contact_n': 6.0, 'settle_s': 0.3, 'release_delay_s': 0.2},
-    'table': {'approach_mm': 100.0, 'grasp_dz_mm': 24.0, 'lift_mm': 100.0, 'yaw_offset_deg': -90.0,
+    'table': {'approach_mm': 100.0, 'grasp_dz_mm': 23.0, 'lift_mm': 100.0, 'yaw_offset_deg': -90.0,
               'grip_depth_mm': 20.0, 'max_top_mm': 80.0},
     'moveit': {'enabled': True, 'required': True, 'group': 'manipulator', 'vel_scale': 0.2, 'acc_scale': 0.2,
                'planning_time': 5.0, 'attempts': 3, 'max_points': 12, 'ik_candidates': 3, 'settle_s': 3.0,
@@ -994,7 +994,7 @@ class DsrMotion(Motion):
         우리 RG2 는 손가락이 툴 X 로 벌어지고 카메라가 툴 +Y 쪽이라, 이렇게 잡아야 손잡이를 가로질러 쥐고
         걸기 자세(hang_view [0, 90, 90], 툴 +Y = 위)에서 머리가 아래 · 고리가 위가 된다.
         잡는 높이 (TCP z) = max(작업대 바닥 기준, 잰 윗면 기준). 단일 · 겹친 공구를 따로 나누지 않는다.
-          바닥 기준 = 작업대 윗면(top_view table_z_mm) + grasp_dz_mm (24: 핑거 끝 약 2 mm 위)
+          바닥 기준 = 작업대 윗면(top_view table_z_mm) + grasp_dz_mm (23: 핑거 끝 약 1 mm 위)
           윗면 기준 = point z(손목 depth 로 잰 공구 윗면, table_refine) - grip_depth_mm + 핑거 끝 앞 거리(board.finger_tip_ahead_mm)
                       -> 핑거 끝이 잰 윗면보다 grip_depth_mm 아래. 얇은 공구 하나면 바닥 기준이 이기고,
                          다른 공구 위에 얹힌 공구는 윗면 기준으로 그 높이에서 잡는다 (아래 공구에 핑거가 닿지 않게)
