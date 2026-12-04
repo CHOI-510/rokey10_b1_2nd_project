@@ -10,6 +10,7 @@ MAX_RING_NOISE_PX = 50
 MAX_RING_NOISE_RATIO = .005
 MAX_PIN_NOISE_PX = 4
 MAX_PIN_NOISE_RATIO = .02
+PIN_RING_BOUNDARY_PX = 5  # trial native-image pixels, not measured material thickness
 KERNELS = (3, 5)
 MAX_ADDED_RATIO = .05
 MAX_CENTER_SHIFT = 2.
@@ -51,12 +52,21 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None):
         reject('empty mask')
     def pin_visible(uv):
         x, y = map(int, np.rint(uv))
-        # A filled Ring mask is conservative evidence, not proof of material.
-        # Do not accept a tip overlapping the other detection or the nearby corridor above the apparent tip.
+        # The filled Ring interior is not evidence of physical occlusion.
+        # Experimental boundary proxy: validate material thickness on real frames.
+        if not m[y,x]:
+            reject('pin tip not present in original mask')
         y0,y1=max(0,y-8),min(m.shape[0],y+2)
         x0,x1=max(0,x-2),min(m.shape[1],x+3)
-        if not m[y,x] or other[y0:y1,x0:x1].any():
-            reject('pin tip not independently observed / overlaps ring')
+        region = other[y0:y1,x0:x1]
+        if region.any():
+            dist = cv2.distanceTransform(np.pad(other.astype(np.uint8), 1),
+                                         cv2.DIST_L2, cv2.DIST_MASK_PRECISE)[1:-1, 1:-1]
+            boundary = region & (dist[y0:y1,x0:x1] <= PIN_RING_BOUNDARY_PX)
+            log(f'pin overlap | filled={int(region.sum())} boundary={int(boundary.sum())} '
+                f'boundary_width={PIN_RING_BOUNDARY_PX}px')
+            if boundary.any():
+                reject('pin tip near estimated ring boundary')
     if len(areas) == 1 or not enabled:
         uv = reference(m)
         if name == 'pin' and enabled:
