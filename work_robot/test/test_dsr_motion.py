@@ -297,9 +297,9 @@ def test_descend_refuses_without_valid_force_or_arrival():
 
 
 def test_table_grasp_height_from_measured_top():
-    """잡는 높이 = max(작업대 + 24, 잰 윗면 - grip_depth 10 + 핑거 끝 22). 단일 · 겹친 공구를 나누지 않는다."""
+    """잡는 높이 = max(작업대 + 23, 잰 윗면 - grip_depth 10 + 핑거 끝 22). 단일 · 겹친 공구를 나누지 않는다."""
     table = 27.2
-    for top, want in ((27.2, table + 24), (37.0, table + 24), (60.0, 72.0), (85.0, 97.0)):   # 위 카메라 값 · 얇은 공구 · 두꺼운 · 얹힌 공구
+    for top, want in ((27.2, table + 23), (37.0, table + 23), (60.0, 72.0), (85.0, 97.0)):   # 위 카메라 값 · 얇은 공구 · 두꺼운 · 얹힌 공구
         m = motion(pose=[400.0, 0.0, 200.0, 0.0, 180.0, 90.0])
         m.cfg.cameras.setdefault('top_view', {})['table_z_mm'] = table
         m.p['table']['grip_depth_mm'] = 10.0                             # robot.yaml (2026-12-04 20 -> 10)
@@ -321,7 +321,7 @@ def test_table_grasp_puts_head_away_from_camera():
         head = [math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0.0]
         assert -R[:, 1] == pytest.approx(head, abs=1e-9)                       # 머리 = 툴 -Y
         assert R[:, 0] @ head == pytest.approx(0.0, abs=1e-9)                  # 손가락 벌림 축 ⟂ 공구 축
-        assert R[:, 2] == pytest.approx([0, 0, -1], abs=1e-9) and m.dr.pose[2] == pytest.approx(27.2 + 24)
+        assert R[:, 2] == pytest.approx([0, 0, -1], abs=1e-9) and m.dr.pose[2] == pytest.approx(27.2 + 23)
     assert zyz_matrix(0.0, 90.0, 90.0)[:, 1] == pytest.approx([0, 0, 1], abs=1e-9)    # 걸기 자세: 툴 +Y(카메라·고리) = 위
 
 

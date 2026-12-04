@@ -14,7 +14,7 @@ from work_robot.motion import HandoffDescentError, Motion, MotionError
 
 
 HOME = [169., 6., 276., 0., 146., 90.]
-SCAN = [377.2, -203.9, 320., 0., 180., 90.]
+SCAN = [450., -180., 150., 0., 180., 90.]           # robot.yaml handoff.scan_z_mm 150, 카메라 오프셋 없음 (손 xy 위)
 
 
 class FakeMotion(Motion):
@@ -45,7 +45,7 @@ class FakeMotion(Motion):
     def descend_until_contact(self, stage, name, target, vel_mm_s, contact_n):
         self.calls.append((name, list(target)))
         if self.fail_descent:
-            self.pos[2] = 275.
+            self.pos[2] = 120.
             raise HandoffDescentError(stage, 'unexpected contact')
         self.pos = list(target)
 
@@ -96,7 +96,7 @@ def goal(phase, **kwargs):
 
 def transfer():
     sec, nanosec = divmod(time.time_ns(), 10**9)
-    return goal(HandOff.Goal.TRANSFER, point_mm=[455., -170., 177.], stamp=Time(sec=sec, nanosec=nanosec))
+    return goal(HandOff.Goal.TRANSFER, point_mm=[455., -170., 57.], stamp=Time(sec=sec, nanosec=nanosec))   # 매트 위 손
 
 
 def test_contact_preserves_grip_and_same_job_can_approach_again():
@@ -108,7 +108,7 @@ def test_contact_preserves_grip_and_same_job_can_approach_again():
     assert result.error_code == ErrorCode.HANDOFF_RETRY_READY
     assert list(result.reached_posx) == HOME
     assert [call[0] for call in motion.calls] == ['handoff_over', 'handoff_down', 'handoff_recovery_up', 'home']
-    assert motion.calls[2][1] == [455., -170., 320., 0., 180., 90.]
+    assert motion.calls[2][1] == [455., -170., 150., 0., 180., 90.]
     assert handoff.session == (('J1', 'hammer'), 'HOME', HOME)
     assert handoff.execute(goal(HandOff.Goal.APPROACH, xy_mm=[455., -170.])).success
 

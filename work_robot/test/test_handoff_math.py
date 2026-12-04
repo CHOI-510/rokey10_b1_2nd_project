@@ -9,6 +9,19 @@ CAM = [33.9, 77.8, -179.4]           # robot.yaml table.view_cam_in_tool_mm
 DOWN = [0.0, 180.0, 90.0]
 
 
+def test_hand_on_mat_without_camera_offset():
+    """손을 매트에 올려 두고 측정 z 150, 오프셋 없음: TCP 가 상단 카메라 손 xy 위, 손 z 57 이면 하강 끝 57 + 24 + 30."""
+    scan, cam = scan_pose([450.0, -180.0], 150.0, DOWN, [0.0, 0.0, 0.0], BOUNDS)
+    assert scan[:3] == pytest.approx([450.0, -180.0, 150.0]) and cam == pytest.approx([0.0, 0.0, 0.0])
+    over, down = transfer_poses([455.0, -170.0, 57.0], scan, cam, 27.2, 24.0, 30.0, 60.0, 100.0, BOUNDS,
+                                min_hand_above_table_mm=10.0)
+    assert over[:3] == pytest.approx([455.0, -170.0, 150.0]) and down[:3] == pytest.approx([455.0, -170.0, 111.0])
+    with pytest.raises(ValueError):                                     # 작업대 + 10 안: 매트를 잰 것
+        transfer_poses([455.0, -170.0, 35.0], scan, cam, 27.2, 24.0, 30.0, 60.0, 100.0, BOUNDS, min_hand_above_table_mm=10.0)
+    with pytest.raises(ValueError):                                     # 공구 바닥(150 - 24)과 46 mm: 손이 너무 올라옴
+        transfer_poses([455.0, -170.0, 80.0], scan, cam, 27.2, 24.0, 30.0, 60.0, 100.0, BOUNDS, min_hand_above_table_mm=10.0)
+
+
 def test_scan_pose_puts_camera_over_hand_at_z320():
     pose, cam = scan_pose([450.0, -180.0], 320.0, DOWN, CAM, BOUNDS)
     assert cam == pytest.approx([77.8, 33.9, 179.4], abs=0.01)          # 그리퍼 아래면 카메라는 TCP 의 +x, +y, 위
@@ -32,7 +45,7 @@ def test_transfer_goes_over_hand_then_down_to_clearance():
 
 @pytest.mark.parametrize('hand', [
     [600.0, -170.0, 177.0],          # 카메라 중심에서 100 mm 넘게 떨어짐
-    [455.0, -170.0, 50.0],           # 작업대 + 30 mm 안: 매트를 잰 것
+    [455.0, -170.0, 50.0],           # 작업대 + 30 mm 안: 매트를 잰 것 (기본 30)
     [455.0, -170.0, 250.0],          # 공구 바닥(320 - 24 = 296)과 46 mm: 손이 너무 올라옴
 ])
 def test_transfer_refuses_before_moving(hand):

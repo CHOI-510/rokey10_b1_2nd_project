@@ -46,10 +46,11 @@ class FakeMotion:
 
 class Cfg:
     cameras = {'top_view': {'table_z_mm': 27.2}}
+    handoff = {'scan_z_mm': 320, 'camera_over_hand': True, 'via_xy_mm': [450.0, 0.0]}   # 예전 값 (손을 들고 측정)
 
     def load(self, key):
         return {'table': {'view_cam_in_tool_mm': [33.9, 77.8, -179.4], 'grasp_dz_mm': 24},
-                'handoff': {'vel_mm_s': 30, 'contact_n': 5.0, 'clearance_mm': [0.0, 0.0, 30.0]}}
+                'handoff': {'vel_mm_s': 30, 'contact_n': 5.0, 'clearance_mm': [0.0, 0.0, 30.0], **self.handoff}}
 
     def grip(self, tool): return {'open_mm': 50.0}
 
