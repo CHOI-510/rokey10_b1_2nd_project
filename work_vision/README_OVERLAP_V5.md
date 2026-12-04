@@ -1,3 +1,11 @@
+# V6.0 experimental area-only normalization
+
+- Keep capture height, calibrated areas, fixed PCA grasp point and robot/control APIs unchanged.
+- Group two same-class deficit fragments only with a deficient pixel union and one common plausible touching upper. Disjoint fragments require a visible blocker between their centroids. Grouped masks are area/obstacle evidence only, never pick targets. Unverified duplicates still fail closed.
+- Infer a unique touching blocker without treating non-contacting neighbors as competing blockers. For ranked TIDY, a separated invalid neighbor does not veto an otherwise normal mask; all masks remain in the clearance check. Invalid touching neighbors, multiple touching blockers and excessive overlap remain conservative.
+- Separate area eligibility from precise checks and skip PCA for ineligible masks. Preserve ranked TIDY fallback and strict class-filtered policy. Cache pair incidences and mask pixel coordinates. No alternate grasp point or motion change.
+- Validate with actual images and depth before robot use. A missing depth sample or clearance failure still rejects the fixed grasp point.
+
 # V5.5 ranked TIDY fallback (experimental)
 
 - State order remains CLEAR > UPPER > UNKNOWN; BLOCKED never returned.
