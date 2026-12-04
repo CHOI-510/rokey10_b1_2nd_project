@@ -202,6 +202,42 @@ class TaskContext:
                    stage='HANG_CHECK')
         return res
 
+    def locate_hang_with_retry(self, hook, capture_posx):
+        """Only an explicit Pin rim occlusion may trigger a held-tool retry move."""
+        opts = self.cfg.control['tidy'].get('hang_retry_up') or {}
+        if opts.get('enabled') is not True or self.node.mode != 'real':
+            return self.locate_hang(hook, capture_posx)
+        count = opts.get('max_steps')
+        if type(count) is not int or not 1 <= count <= 3 or opts.get('step_mm') != 10.0:
+            hold('invalid hang_retry_up settings', pause=True)
+        pose = list(capture_posx)
+        expected = f'{names.LOCATE_HANG}: HANG_NOT_SEEN pin: pin tip near estimated ring boundary'
+        for step in range(count + 1):
+            try:
+                return self.locate_hang(hook, pose)
+            except TaskEnd as e:
+                if e.reason != expected or step == count:
+                    raise
+            self.node.at_pose = None
+            try:
+                self._wait_robot(holding=True)
+                self.check_stop()
+                if self.node.robot.summary()[0] != Origin.REAL.value or self.origins != {Origin.REAL.value}:
+                    hold('hang retry: origin mismatch', pause=True)
+                self.event(f'{hook} Pin occlusion: retry {step+1}/{count}, BASE Z +10 mm', stage='HANG_CHECK')
+                goal = MoveTo.Goal(job_id=self.job.job_id, pose_name='hang_retry_up')
+                res = self._run(names.MOVE_TO, goal, self.t['move_to'])
+                pose = list(res.reached_posx)
+                if len(pose) != 6 or not all(math.isfinite(v) for v in pose):
+                    hold('hang retry: invalid reached_posx', pause=True)
+                self.check_stop()
+                self.event(f'{hook} retry reached_posx={pose}', stage='HANG_CHECK')
+            except CallError as e:
+                hold(f'hang retry: {e}', pause=True)
+            except TaskEnd as e:
+                raise TaskEnd(e.outcome, e.reason, pause=True) from e
+        hold('hang retry exhausted', pause=True)
+
     def drop_place(self):
         """공구를 놓는 자리 = control.yaml fetch.trays 중 놓는 자세(poses.yaml)가 있는 첫 칸.
         트레이 칸 점유 규칙은 없앴다: 차 있는지 보지 않고 놓는다 (나중에 손 위치로 건네기로 바뀔 자리)."""
