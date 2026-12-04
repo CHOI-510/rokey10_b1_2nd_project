@@ -50,11 +50,13 @@ export default function WorkFooter({ instruction, chat, adminRequested, voice, s
   return (
     <footer aria-label="AI 작업 도우미" className="mt-1 rounded-2xl bg-white p-3.5 shadow-[0_-8px_40px_-20px_rgba(15,23,42,0.15)] lg:mt-0 lg:px-5 lg:py-3 lg:shadow-none">
       <div className="lg:flex lg:items-center lg:gap-4">
+        {/* 관제 연결 상태 배너는 UI에서만 잠시 숨긴다. 상태 확인 로직은 유지한다.
         <div className="flex min-w-0 flex-1 items-start gap-3 lg:items-center">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#111827] text-base font-extrabold text-amber-400 lg:size-11">AI</span>
           <p role="status" className="text-base leading-relaxed lg:text-lg lg:font-medium">{adminRequested ? "관리자 호출 요청을 화면에 표시했어요. (연결 전 예시)" : instruction}</p>
         </div>
-        <div className="mt-4 min-w-0 lg:mt-0 lg:w-96 lg:shrink-0">
+        */}
+        <div className="w-full min-w-0 flex-1">
           <VoiceCommand voice={voice} />
         </div>
       </div>
@@ -81,13 +83,13 @@ export default function WorkFooter({ instruction, chat, adminRequested, voice, s
             <div className="flex justify-end"><p className="max-w-[90%] whitespace-pre-wrap break-words rounded-xl bg-blue-600 px-3 py-2 text-sm text-white">{chat.pendingText}</p></div>
             <p role="status" className="text-sm text-gray-500">관제에 요청을 전달하고 있어요…</p>
           </>}
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
+          {/* <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
             <p className="font-bold text-amber-900">관제 안내</p>
             <p className="mt-1 whitespace-pre-wrap">{confirmQuestion || instruction}</p>
             {confirmQuestion && <div className="mt-2 flex gap-2">
               {['네', '아니요'].map((answer) => <button key={answer} type="button" disabled={chat.busy || !canAnswer} onClick={() => void chat.send(answer)} className="rounded-lg bg-white px-4 py-2 font-bold disabled:opacity-40">{answer}</button>)}
             </div>}
-          </div>
+          </div> */}
         </div>
         {chat.error && <p role="alert" className="mt-2 text-sm text-red-700">{chat.error} 입력한 내용은 유지됩니다.</p>}
         <form onSubmit={submit} className="mt-3">
