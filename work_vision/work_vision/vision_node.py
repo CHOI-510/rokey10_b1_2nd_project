@@ -65,15 +65,22 @@ class VisionNode(WorkNode):
         self.create_service(LocateHang, names.LOCATE_HANG, self.locate_hang, callback_group=g)
         self.create_service(CaptureImage, names.CAPTURE_IMAGE, self.capture_image, callback_group=g)
         self.create_service(CheckVision, names.CHECK_VISION, self.check, callback_group=g)
+        self.hand_depth = None
         if (isinstance(self.geometry.get('robot_view'), DepthGeometry)
                 and self.hub.cfg.get('robot_view', {}).get('depth')):
             try:
-                hand_depth = HandDepth(self)
-                self.create_service(LocateHandDepth, names.LOCATE_HAND_DEPTH, hand_depth.locate, callback_group=g)
+                self.hand_depth = HandDepth(self)
+                self.create_service(LocateHandDepth, names.LOCATE_HAND_DEPTH, self.hand_depth.locate, callback_group=g)
             except (KeyError, TypeError, ValueError, OSError) as error:
                 self.event(f'hand depth unavailable: {error}', 'WARN', 'VISION')
         self.event(f'vision ready camera={mode} tool_model={self.tool_det.ready} '
                    f'hang_model={self.hang_det.ready} geometry={list(self.geometry)}')
+
+    def destroy_node(self):
+        """실행기가 서비스 콜백을 마친 뒤 손목 검출 모델을 정리한다."""
+        if getattr(self, 'hand_depth', None) is not None:
+            self.hand_depth.close()
+        return super().destroy_node()
 
     def _calib(self, rel):
         path = rel if os.path.isabs(rel) else os.path.join(self.cfg.dir, rel)

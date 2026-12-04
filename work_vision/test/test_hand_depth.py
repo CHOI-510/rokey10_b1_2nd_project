@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
@@ -56,7 +57,7 @@ def test_wrist_transform_rejects_horizontal_camera():
         wrist_transform([*POSE[:3], 0., 90., 0.], HAND_EYE)
 
 
-def locate_from(frames):
+def locate_from(frames, detector='synthetic'):
     def wait(view, after, timeout, depth):
         assert view == 'robot_view' and depth
         try:
@@ -73,7 +74,9 @@ def locate_from(frames):
         hub=SimpleNamespace(wait=wait),
     )
     request = LocateHandDepth.Request(view_id='robot_view', job_id='handoff', xy_mm=POSE[:2], capture_posx=POSE)
-    return HandDepth(vision).locate(request, LocateHandDepth.Response())
+    if detector == 'synthetic':
+        detector = SimpleNamespace(detect=lambda image: [np.ones(image.shape[:2], dtype=bool)])
+    return HandDepth(vision, palm_detector=detector).locate(request, LocateHandDepth.Response())
 
 
 def test_depth_service_returns_latest_stable_point_and_stamp():
@@ -121,4 +124,102 @@ def test_near_depth_rejects_cutoff_even_with_permissive_height_band():
     sample = frame([(np.s_[65:135, 65:135], 250)])
     with pytest.raises(ValueError, match='no palm-sized'):
         palm_xyz(sample, POSE[:2], TRANSFORM, TABLE + 80, 260)
+
+
+def palm_mask(region):
+    mask = np.zeros((200, 200), dtype=bool)
+    mask[region] = True
+    return mask
+
+
+def test_rgb_palm_ignores_nearby_foreground_outside_hand():
+    sample = frame([(np.s_[60:140, 50:128], 320),
+                    (np.s_[90:110, 132:145], 225)])
+    # 이전 전역 검사는 손 영역 밖의 공구도 목표 중심 25mm 안에 들어오면 거부했다.
+    with pytest.raises(ValueError, match='obscured'):
+        palm_xyz(sample, POSE[:2], TRANSFORM, TABLE+80, 236)
+    point = palm_xyz(sample, POSE[:2], TRANSFORM, TABLE+80, 236,
+                     palm_masks=[palm_mask(np.s_[60:140, 50:128])])
+    np.testing.assert_allclose(point, [450., -180., 180.])
+
+
+def test_rgb_palm_excludes_other_palm_sized_depth_object():
+    sample = frame([(np.s_[68:132, 31:88], 320), (np.s_[68:132, 112:169], 300)])
+    point = palm_xyz(sample, POSE[:2], TRANSFORM, TABLE+80, 236,
+                     palm_masks=[palm_mask(np.s_[68:132, 31:88])])
+    assert point[2] == pytest.approx(180.)
+    assert point[0] > POSE[0]
+
+
+def test_rgb_palm_keeps_foreground_check_inside_hand():
+    sample = frame([(np.s_[65:135, 65:135], 320),
+                    (np.s_[95:105, 95:105], 225)])
+    with pytest.raises(ValueError, match='obscured'):
+        palm_xyz(sample, POSE[:2], TRANSFORM, TABLE+80, 236,
+                 palm_masks=[palm_mask(np.s_[65:135, 65:135])])
+
+
+def test_rgb_palm_missing_never_falls_back_to_depth_only():
+    sample = frame([(np.s_[65:135, 65:135], 320)])
+    with pytest.raises(ValueError, match='no RGB palm'):
+        palm_xyz(sample, POSE[:2], TRANSFORM, TABLE+80, 236, palm_masks=[])
+
+
+def test_rgb_palm_without_depth_does_not_choose_background():
+    sample = frame([(np.s_[65:135, 65:135], 320)])
+    sample.depth[65:135, 65:135] = 0
+    with pytest.raises(ValueError, match='no RGB palm'):
+        palm_xyz(sample, POSE[:2], TRANSFORM, TABLE+80, 236,
+                 palm_masks=[palm_mask(np.s_[65:135, 65:135])])
+
+
+def test_two_rgb_palms_near_target_are_ambiguous():
+    sample = frame([(np.s_[68:132, 31:88], 320), (np.s_[68:132, 112:169], 320)])
+    with pytest.raises(ValueError, match='multiple RGB palm'):
+        palm_xyz(sample, POSE[:2], TRANSFORM, TABLE+80, 236,
+                 palm_masks=[palm_mask(np.s_[68:132, 31:88]), palm_mask(np.s_[68:132, 112:169])])
+
+
+@pytest.mark.parametrize('mask', [np.ones((20, 20), dtype=bool), np.ones((200, 200), dtype=np.uint8)])
+def test_rgb_mask_requires_alignment_and_boolean_values(mask):
+    with pytest.raises(ValueError, match='aligned RGB palm mask'):
+        palm_xyz(frame(), POSE[:2], TRANSFORM, TABLE+80, 236, palm_masks=[mask])
+
+
+def test_rgb_depth_service_samples_same_frame_and_preserves_stamp():
+    images = []
+    mask = palm_mask(np.s_[60:140, 50:128])
+    def detect(image):
+        images.append(image)
+        return [mask]
+    samples = [frame([(np.s_[60:140, 50:128], 320), (np.s_[90:110, 132:145], 225)], stamp)
+               for stamp in (1_100_000_000, 1_350_000_000, 1_600_000_000)]
+    result = locate_from(iter(samples), SimpleNamespace(detect=detect))
+    assert result.success
+    assert all(image is sample.color for image, sample in zip(images, samples))
+    assert len(images) == 3
+    assert (result.stamp.sec, result.stamp.nanosec) == (1, 600_000_000)
+    np.testing.assert_allclose(result.point_mm, [450., -180., 180.])
+
+
+def test_rgb_initialization_failure_is_reported_without_depth_fallback():
+    with patch('work_vision.hand_depth.RgbPalmDetector', side_effect=ImportError('mediapipe 없음')):
+        result = locate_from(iter(()), None)
+    assert not result.success
+    assert result.error_code == ErrorCode.NOT_IMPLEMENTED
+    assert 'mediapipe' in result.reason
+
+
+def test_rgb_inference_failure_is_not_no_hand():
+    detector = Mock()
+    detector.detect.side_effect = RuntimeError('추론 오류')
+    result = locate_from(iter([frame()]), detector)
+    assert not result.success
+    assert result.error_code == ErrorCode.INTERNAL
+
+
+def test_rgb_service_no_hand_returns_no_depth():
+    result = locate_from(iter([frame()]), SimpleNamespace(detect=lambda image: []))
+    assert not result.success
+    assert result.error_code == ErrorCode.NO_DEPTH
 

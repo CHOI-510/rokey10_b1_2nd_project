@@ -1,7 +1,9 @@
 """LocateHandDepth: synchronized wrist RGB-D, no robot commands or inter-node calls."""
 import math
+import os
 import threading
 import time
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -10,6 +12,7 @@ from work_common.errors import ErrorCode
 from work_common.types import Origin
 from work_common.stamps import to_ns
 from .cameras import FrameError
+from .hand_mask import RgbPalmDetector
 
 
 def finite(value, n):
@@ -37,8 +40,9 @@ HAND_DEPTH_NEAR_PERCENTILE = 10.0
 HAND_DEPTH_NEAR_BAND_MM = 10.0
 
 
-def palm_xyz(frame, xy, transform, min_z, max_z):
-    """Measure the nearest supported palm depth above the camera cutoff."""
+def palm_xyz(frame, xy, transform, min_z, max_z, *, palm_masks=None):
+    """RGB 손바닥 영역 안의 유효 깊이를 우선 측정한다. 영역 밖의 물체는 후보에서 제외한다."""
+    xy = finite(xy, 2)
     depth = np.asarray(frame.depth, dtype=float)
     if depth.ndim != 2 or depth.shape != frame.color.shape[:2]:
         raise ValueError('aligned depth required')
@@ -58,11 +62,30 @@ def palm_xyz(frame, xy, transform, min_z, max_z):
         rx * x + ry * y + rz * z + offset for rx, ry, rz, offset in transform[:3]
     )
     distance = np.hypot(base_x - xy[0], base_y - xy[1])
-    if np.any((distance <= 25.) & (base_z > max_z)):
+    in_palm = np.ones(z.shape, dtype=bool)
+    if palm_masks is not None:
+        matching = []
+        for palm_mask in palm_masks:
+            palm_mask = np.asarray(palm_mask)
+            if palm_mask.shape != depth.shape or palm_mask.dtype != np.bool_:
+                raise ValueError('aligned RGB palm mask required')
+            inside = palm_mask[rows, cols]
+            # 높이로 손을 고르지 않는다. 가까운 물체에 가려진 손을 먼저 배제하면
+            # 뒤에 있는 다른 손이나 배경으로 대상을 바꿀 수 있다.
+            if np.count_nonzero(inside & (distance <= 65.)) >= 30:
+                matching.append(inside)
+        if len(matching) != 1:
+            raise ValueError('multiple RGB palm candidates near top-view XY' if matching
+                             else 'no RGB palm near top-view XY')
+        in_palm = matching[0]
+
+    # 손 영역 밖의 공구 때문에 측정 전체를 거부하지 않는다. 실제 손 영역을 가리는
+    # 가까운 깊이 검사는 유지하며, RGB 정보가 없을 때는 기존 검사 범위를 유지한다.
+    if np.any(in_palm & (distance <= 25.) & (base_z > max_z)):
         raise ValueError('hand target obscured by closer depth')
 
-    # The cutoff applies only to measurement candidates, never obstacle checks.
-    near = ((z > HAND_DEPTH_MIN_MM) & (distance <= 65.)
+    # 최소 촬영 거리와 높이 범위는 손 영역을 얻은 뒤에도 완화하지 않는다.
+    near = (in_palm & (z > HAND_DEPTH_MIN_MM) & (distance <= 65.)
             & (base_z > min_z) & (base_z <= max_z))
     if not near.any():
         raise ValueError('no palm-sized depth surface near top-view XY')
@@ -122,9 +145,11 @@ def stable_xyz(samples, tolerance=10., duration=.5, minimum=3):
 
 
 class HandDepth:
-    def __init__(self, node):
+    def __init__(self, node, palm_detector=None):
         self.node = node
         self.lock = threading.Lock()
+        self.palm_detector = palm_detector
+        self.model_path = os.getenv('WORK_HAND_MODEL', str(Path.home()/'models'/'hand_landmarker.task'))
         robot = node.cfg.load('robot')
         table = robot['table']
         handoff = robot.get('handoff') or {}
@@ -161,6 +186,12 @@ class HandDepth:
         if not self.lock.acquire(blocking=False):
             return fail(ErrorCode.INVALID_REQUEST,'hand depth request already active')
         try:
+            # 깊이 요청이 있을 때만 모델을 연다. 초기화 실패 시 깊이만으로 손을 추정하지 않는다.
+            if self.palm_detector is None:
+                try:
+                    self.palm_detector = RgbPalmDetector(self.model_path)
+                except (ImportError, OSError, ValueError, RuntimeError) as error:
+                    return fail(ErrorCode.NOT_IMPLEMENTED, f'손목 RGB 손 검출 초기화 실패: {error}')
             # Existing contract asks for a stable measurement; one service call, bounded internal sampling.
             after = n.get_clock().now().nanoseconds + int(n.settle_s*1e9)
             deadline = time.monotonic() + 5.0
@@ -178,7 +209,10 @@ class HandDepth:
                     return fail(ErrorCode.STALE_FRAME,'old RGB-D frame')
                 after = stamp + 1
                 try:
-                    p = palm_xyz(frame, xy, transform, self.min_z, max_z)
+                    palm_masks = self.palm_detector.detect(frame.color)
+                    p = palm_xyz(frame, xy, transform, self.min_z, max_z, palm_masks=palm_masks)
+                except RuntimeError as e:
+                    return fail(ErrorCode.INTERNAL, f'손목 RGB 손 검출 실패: {e}')
                 except (ValueError, cv2.error) as e:
                     samples.clear(); last_error = str(e); continue
                 if samples and (stamp-samples[-1][0] > 1_000_000_000 or any(np.linalg.norm(p-q)>10 for _,q in samples)):
@@ -193,3 +227,10 @@ class HandDepth:
             return fail(ErrorCode.NO_DEPTH, 'no stable palm RGB-D: ' + (last_error or 'insufficient stable frames'))
         finally:
             self.lock.release()
+
+    def close(self):
+        """서비스 콜백 종료 후 노드를 정리할 때 모델을 닫는다."""
+        with self.lock:
+            if self.palm_detector is not None:
+                self.palm_detector.close()
+                self.palm_detector = None
