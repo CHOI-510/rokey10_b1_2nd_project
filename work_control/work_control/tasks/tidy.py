@@ -127,11 +127,11 @@ def run_stow(ctx):
     target = ctx.refine_on_table(tool, found[0], ranked=ranked)
     held = ctx.pick_place(tool, 'TABLE', 'HANG_VIEW', hook, target=target, hook_mm=hook_mm)
     try:
-        hang = ctx.locate_hang_with_retry(hook, held.reached_posx)
-    except TaskEnd as e:
+        hang = ctx.locate_hang(hook, held.reached_posx)
+    except TaskEnd:
         ctx.world.set_tool(tool, ToolLocation.UNKNOWN)
         ctx.announce(f'{ctx.tool_name(tool)} 거는 위치를 못 찾았어요. 로봇이 공구를 들고 있으니 확인해 주세요.')
-        raise TaskEnd(e.outcome, e.reason, pause=True) from e
+        raise
     off = math.hypot(hang.pin_mm[1] - hook_mm[1], hang.pin_mm[2] - hook_mm[2])
     if off > ctx.cfg.control['tidy']['pin_match_mm']:       # 화면 가운데 걸쇠가 다른 후크의 것
         ctx.world.set_tool(tool, ToolLocation.UNKNOWN)

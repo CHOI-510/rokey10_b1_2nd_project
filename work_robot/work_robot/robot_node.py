@@ -452,54 +452,8 @@ class RobotNode(WorkNode):
         return width
 
     # ------------------------------------------------------------ actions
-    def _hang_retry_up(self, goal, res, stage):
-        # Only the immediately preceding same-job HANG_VIEW/retry may authorize this move.
-        session = getattr(self, '_hang_retry_session', None)
-        self._hang_retry_session = None  # consume even on failure
-        opts = self.cfg.control['tidy'].get('hang_retry_up') or {}
-        limit = opts.get('max_steps')
-        if (opts.get('enabled') is not True or opts.get('step_mm') != 10.0
-                or type(limit) is not int or not 1 <= limit <= 3 or goal.has_point):
-            raise MotionError('CHECK', 'invalid hang retry settings/request', ErrorCode.INVALID_REQUEST)
-        if not session or session['job'] != goal.job_id or session['seq'] + 1 != self.goal_seq or session['steps'] >= limit:
-            raise MotionError('CHECK', 'hang retry session missing/expired', ErrorCode.INVALID_REQUEST)
-        m = self.motion
-        motion, grip, measured, _ = self._state()
-        if motion != RobotMotion.STOPPED or grip != RobotGrip.HOLDING or time.monotonic()-measured > 1.0:
-            raise MotionError('CHECK', 'hang retry requires stopped robot holding tool', ErrorCode.INVALID_REQUEST)
-        self._check_grip(session['width'])
-        # No unplanned movej fallback: require the existing collision planner.
-        planner = self.cfg.load('robot').get('moveit') or {}
-        if planner.get('enabled') is not True or planner.get('required') is not True or planner.get('ompl_execute') is not False or getattr(m, 'held', None) is None:
-            raise MotionError('CHECK', 'hang retry requires MoveIt and held tool', ErrorCode.INVALID_REQUEST)
-        current = self._numbers('current_posx', m.current_posx(), 6)
-        previous = session['last']
-        def angle(a, b):
-            ra = geo.posx_to_matrix(a)[:3,:3]
-            rb = geo.posx_to_matrix(b)[:3,:3]
-            trace = sum((ra.T @ rb)[i,i] for i in range(3))
-            return math.degrees(math.acos(max(-1., min(1., (trace-1.)/2.))))
-        if math.dist(current[:3], previous[:3]) > 2.0 or angle(current, previous) > 2.0:
-            raise MotionError('CHECK', 'hang retry pose changed since capture', ErrorCode.INVALID_REQUEST)
-        target = list(session['start'])
-        target[2] += 10.0 * (session['steps'] + 1)
-        self._check_point('hang_retry_up', target, 6)
-        # Endpoint is BASE +Z; existing MoveIt PTP planner checks the attached-tool path.
-        stage('MOVE', 10, f'hang_retry_up target={target}')
-        m.move_to(target)
-        reached = self._numbers('current_posx', m.current_posx(), 6)
-        if math.dist(reached[:3], target[:3]) > 2.0 or angle(reached, target) > 2.0:
-            raise MotionError('MOVE', 'hang retry reached pose outside tolerance', ErrorCode.MOTION_FAILED)
-        self._check_grip(session['width'])
-        res.reached_posx = reached
-        self._hang_retry_session = dict(session, last=reached, steps=session['steps']+1, seq=self.goal_seq)
-
     def do_move_to(self, handle):
         def body(goal, res, stage):
-            if goal.pose_name == 'hang_retry_up':
-                self._hang_retry_up(goal, res, stage)
-                return
-            self._hang_retry_session = None
             if goal.pose_name == BOARD_POSE:
                 kind, target = 'posx', self._board_view(goal)
             elif goal.pose_name == TABLE_POSE:
@@ -518,7 +472,6 @@ class RobotNode(WorkNode):
 
     def do_pick_place(self, handle):
         def body(goal, res, stage):
-            self._hang_retry_session = None
             m, target = self.motion, goal.target if goal.has_target else None
             # 1) 검사: 여기서 실패하면 로봇은 움직이지 않는다
             tool = self.cfg.tools.get(goal.tool_id)
@@ -568,8 +521,6 @@ class RobotNode(WorkNode):
                 stage('TO_VIEW', 70, goal.place_id)
                 m.to_hang_view(tool, view)
                 res.reached_posx = self._numbers('current_posx', m.current_posx(), 6)
-                self._hang_retry_session = dict(job=goal.job_id, seq=self.goal_seq, steps=0,
-                                                start=list(res.reached_posx), last=list(res.reached_posx), width=width)
                 return
             # 4) 놓기
             stage('HANG' if place_hook else 'PLACE', 65, goal.place_id)

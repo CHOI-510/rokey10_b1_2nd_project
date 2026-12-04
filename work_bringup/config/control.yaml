@@ -9,7 +9,6 @@ fetch:
 tidy:
   vision_order: true         # REVIEW: enable only after ordered vision response is validated
   max_rounds: 2                # 정리 후 재스캔 횟수 (공구는 빈 후크 아무 데나 건다)
-  hang_retry_up: {enabled: true, step_mm: 10.0, max_steps: 3}  # Trial: verify clearance before real operation
   pin_match_mm: 60             # 손목으로 잰 걸쇠(pin)가 board.yaml 후크 위치와 y, z 로 이만큼 안이어야 그 후크로 본다
 views:                         # 과정별 카메라와 촬영 전에 이동할 자세. 어떤 과정이든 카메라 3대 중 하나를 쓸 수 있다
   # pose: poses.yaml 이름 (없으면 이동하지 않음). 손목 카메라(robot_view)는 pose 필수 (hang_check 만 예외)
