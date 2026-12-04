@@ -31,6 +31,14 @@ def hold(reason, pause=False):
     raise TaskEnd(Outcome.HOLD, reason, pause)
 
 
+def run_home(ctx):
+    # Explicit operator requests check the robot again even if HOME was cached.
+    ctx.node.at_pose = None
+    ctx.move_to('home')
+    ctx.announce('홈 위치에 도착했어요.')
+    return Outcome.PASS, 'home_reached'
+
+
 class TaskContext:
     def __init__(self, node, job, aborted=lambda: False):
         self.node, self.job = node, job

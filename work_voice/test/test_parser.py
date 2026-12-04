@@ -24,6 +24,14 @@ def test_keyword_fast_path_skips_llm():
     assert p.parse('멈춰')['command'] == 'STOP' and llm.calls == 0
 
 
+def test_home_accepts_keyword_and_llm_but_refuses_a_negative_request():
+    llm = FakeLlm({'command': 'HOME', 'item_id': '', 'confidence': 0.9})
+    parser = CommandParser(Config(), llm)
+    assert parser.parse('홈으로 가')['method'] == 'KEYWORD'
+    assert parser.parse('팔을 대기 자세에 돌려놔')['command'] == 'HOME'
+    assert parser.parse('홈으로 가지 마')['command'] == ''
+
+
 def test_ambiguous_goes_to_llm_and_is_validated():
     p = CommandParser(Config(), FakeLlm({'command': 'REQUEST_TOOL', 'item_id': '드라이버', 'confidence': 0.8}))
     r = p.parse('이거 조일 거 하나만')

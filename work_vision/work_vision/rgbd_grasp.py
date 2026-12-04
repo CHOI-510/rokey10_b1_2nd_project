@@ -39,6 +39,7 @@ class Candidate:
     bbox_clearance_px: float | None = None
     return_allowed: bool = False
     return_reason: str = "not_checked"
+    source_detection: object | None = field(default=None, repr=False, compare=False)
 
 
 def capture_transform(frame, geo):
@@ -82,7 +83,9 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSetti
         raise ValueError('missing or unaligned depth frame')
     z=base_height_map(frame.depth,frame.K,frame.depth_scale_m,T)
     validate_capture(T,frame.K,table_z_mm,frame.color.shape,cfg)
-    dets,noise_stats=clean_area_masks(dets,cfg)
+    cleaned_dets, noise_stats = clean_area_masks(dets, cfg)
+    source_by_id = {id(cleaned): source for cleaned, source in zip(cleaned_dets, dets)}
+    dets = cleaned_dets
     relations=analyze_area(dets,cfg)
     for i,rec in relations.area_stats.items(): rec.update(noise_stats[i])
     inner=exclusive_inner_masks(dets,z.shape,cfg.erode_px)
@@ -105,6 +108,7 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSetti
     for rank,d in enumerate(sort_area_priority(dets,relations),1):
         i=id(d); state=relations.states[i]
         c=Candidate(d,rank,state.value,[names[j] for j in sorted(relations.blocked_by[i],key=order.get)],visible[i])
+        c.source_detection = source_by_id[i]
         c.instance_id=names[i]
         c.visible_depth_quality=quality[i]
         c.area_stats=relations.area_stats[i]

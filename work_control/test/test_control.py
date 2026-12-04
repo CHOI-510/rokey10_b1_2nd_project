@@ -102,6 +102,24 @@ def cmd(n, command, item=''):
     return n.on_command(JobCommand.Request(command=command, item_id=item, source='test'), JobCommand.Response())
 
 
+def test_home_text_confirms_before_running_the_move_action(node):
+    node.io.responses = [ParseCommand.Response(success=True, command='HOME', confidence=1.0)]
+    node._interpret('홈으로 가', 'admin', node.stop_seq)
+    assert node.pending is not None and node.io.sent == 0
+    assert cmd(node, 'YES').accepted
+    node._worker_step()
+    assert [goal.pose_name for goal in node.io.moves] == ['home']
+    assert node.results[-1].reason == 'home_reached'
+
+
+def test_home_does_not_queue_while_work_is_waiting_or_robot_is_holding(node):
+    node.sched.submit(Job(JobKind.FETCH, 'hammer'))
+    assert not cmd(node, 'HOME').accepted and len(node.sched.snapshot()[1]) == 1
+    node.sched.cancel()
+    node.robot.reason = '그리퍼가 빈 상태가 아니에요 (HOLDING)'
+    assert not cmd(node, 'HOME').accepted and not node.sched.snapshot()[1]
+
+
 def started(n):
     n.session.active = n.session.started = n.session.waiting = True
     return n.session
@@ -1024,13 +1042,18 @@ def test_handed_tool_moved_away_from_drop_spot_is_fetched(node):
     assert node.io.picks[-1].pick_from == 'TABLE'
 
 
-def test_tidy_picks_up_tool_at_drop_spot(node):
+@pytest.mark.parametrize('vision_order', [False, True])
+def test_tidy_picks_up_tool_at_drop_spot(node, vision_order):
     """정리: 놓는 자리(예전 트레이)의 공구도 작업대 공구로 보고 STOW 를 등록한다"""
     tray = node.cfg.poses['tray']
     node.world.set_tool('hammer', ToolLocation.HANDED, 'tray')
+    node.cfg.control['tidy']['vision_order'] = vision_order
+    node.cfg.load('cameras')['table_overlap']['mode'] = 'guard'
     node.io.responses = [_locate_with(_hammer(x=tray[0]))]
+    if vision_order:
+        node.io.responses.append(_above(x=tray[0]))
     out = tidy.run_tidy(TaskContext(node, Job(JobKind.TIDY, 'user', 'admin', {'round': 0})))
-    assert out == (Outcome.PASS, 'stow_queued:1')
+    assert out == (Outcome.PASS, 'stow_queued:hammer' if vision_order else 'stow_queued:1')
     assert node.sched.pending_items(JobKind.STOW) == ['hammer']
 
 

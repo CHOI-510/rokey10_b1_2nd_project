@@ -14,6 +14,7 @@ PARSE_PROMPT = """너는 협동로봇 작업 보조 시스템의 명령 해석�
 공구 별칭: {aliases}
 현재 상황: {context}
 간접 표현도 해석하라. 예) "이거 조일 거 줘" -> screwdriver, "두드릴 거" -> hammer.
+HOME은 로봇을 홈 위치로 보내 달라는 요청이다. 그리퍼만 열거나 닫는 요청은 지원하지 않으므로 command 를 "" 로 하라.
 하지 말라는 말, 나중에 하라는 말이면 command 를 "" 로 하라."""
 
 FAST_PATH_MIN = 0.9
@@ -37,8 +38,10 @@ class CommandParser:
                 method = 'LLM'
             except (LlmUnavailable, AttributeError, ValueError, TypeError):
                 pass                           # 키워드 결과를 그대로 쓴다 (확신이 낮으므로 되묻는다)
-        confirm = bool(cmd) and cmd != 'STOP' and (
-            conf < self.min_conf or kw_parse.is_hedged(text, self.cfg.load('voice')))
+        hedged = kw_parse.is_hedged(text, self.cfg.load('voice'))
+        if cmd == Command.HOME.value and hedged:
+            cmd, item, conf = '', '', 0.0
+        confirm = bool(cmd) and cmd != 'STOP' and (conf < self.min_conf or hedged)
         return {'command': cmd, 'item_id': item, 'confidence': float(conf), 'method': method, 'confirm': confirm}
 
     def _ask_llm(self, text):

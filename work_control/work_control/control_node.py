@@ -43,7 +43,7 @@ from .scheduler import Job, Scheduler
 from .startup import config_problems
 from .tasks import assembly, fetch, tidy
 from .tasks.assembly import AssemblySession
-from .tasks.base import TaskContext, TaskEnd
+from .tasks.base import TaskContext, TaskEnd, run_home
 from .world import World
 
 RUNNERS = {           # 조립 중에 공구를 건네거나 정리하면 끝나고 조립 촬영 자세로 돌아간다
@@ -52,6 +52,7 @@ RUNNERS = {           # 조립 중에 공구를 건네거나 정리하면 끝나
     JobKind.STOW: assembly.returning_to_view(tidy.run_stow),
     JobKind.INSPECT: assembly.run_inspect,
     JobKind.FASTEN: assembly.run_fasten,
+    JobKind.HOME: run_home,
 }
 
 
@@ -209,6 +210,12 @@ class ControlNode(WorkNode):
             self.announce('지금은 멈춰 있어요. 확인한 뒤 재개라고 말해 주세요.')
             return self._reply(res, False, JobReply.REJECTED, reason='stopped')
 
+        if cmd == Command.HOME:
+            problem = self._home_problem()
+            if problem:
+                self.announce(problem)
+                return self._reply(res, False, JobReply.REJECTED, reason=problem)
+            return self._submit(res, Job(JobKind.HOME, 'home', req.source), '홈 위치로 이동할게요.')
         if cmd == Command.REQUEST_TOOL:
             tool = self.cfg.tool_by_word(req.item_id)
             if not tool:
@@ -307,6 +314,8 @@ class ControlNode(WorkNode):
 
     def _question(self, p):
         """바로 실행하면 안 되는 명령이면 되물을 말, 아니면 ''."""
+        if p.command == Command.HOME.value:
+            return '로봇을 홈 위치로 이동할까요?'
         if p.command == Command.START_ASSEMBLY.value and self.session.active:
             return '조립을 처음부터 다시 할까요?'
         if p.command == Command.CANCEL.value and not p.item_id:
@@ -465,6 +474,14 @@ class ControlNode(WorkNode):
         if self.io.pending() or self.sched.snapshot()[0]:
             return '로봇 동작이 끝났는지 아직 확인하지 못했어요'
         return self.robot.problem(self.io.settled_at)
+
+    def _home_problem(self):
+        current, waiting = self.sched.snapshot()
+        if current or waiting or self.checking or self._preflight_request:
+            return '진행 중인 작업이나 점검이 끝난 뒤 홈 이동을 요청해 주세요.'
+        if not self.cfg.poses.get('home') or not self.io.ready(names.MOVE_TO):
+            return '홈 자세 또는 로봇 이동 연결을 확인해 주세요.'
+        return self._resume_problem()
 
     # ------------------------------------------------------------ 로봇 안전 상태 (펜던트 비상정지)
     def _on_robot_state(self, msg):
@@ -709,6 +726,8 @@ class ControlNode(WorkNode):
         if state == ControlState.STOPPED:
             return [c.value for c in [Command.TEXT, *answers, *check] + ([Command.RESUME] if self._resume_ready() else [])]
         cmds = [Command.TEXT, *answers, Command.REQUEST_TOOL, Command.TIDY, Command.CANCEL, Command.STOP, *check]
+        if state in (ControlState.READY, ControlState.WAIT_WORKER) and not self._home_problem():
+            cmds.append(Command.HOME)
         if not failed(self.preflight_items, 'assembly'):
             cmds.append(Command.START_ASSEMBLY)      # 세션 중이면 처음부터 다시
         if self.session.active:

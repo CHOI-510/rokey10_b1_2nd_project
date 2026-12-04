@@ -1,7 +1,7 @@
 # STATUS: DONE | 관제
 """관제 CLI. 음성·UI 없이도 시연 전체를 진행할 수 있어야 한다.
 ros2 run work_control cli request 드라이버
-ros2 run work_control cli start | end | done | guide | tidy | stop | resume | cancel [공구]
+ros2 run work_control cli start | end | done | guide | tidy | stop | resume | home | cancel [공구]
 ros2 run work_control cli check               # 시작 점검 다시 (로봇은 움직이지 않음)
 ros2 run work_control cli status              # 지금 상태와 점검 결과
 ros2 run work_control cli say 드라이버 줘     # 음성처럼 문장으로 (되물으면 yes / no)"""
@@ -16,7 +16,7 @@ from work_interfaces.srv import JobCommand
 
 ALIAS = {'request': 'REQUEST_TOOL', 'start': 'START_ASSEMBLY', 'end': 'END_ASSEMBLY', 'done': 'DONE', 'guide': 'NEXT_GUIDE',
          'tidy': 'TIDY', 'stop': 'STOP', 'resume': 'RESUME', 'cancel': 'CANCEL', 'check': 'PREFLIGHT',
-         'say': 'TEXT', 'yes': 'YES', 'no': 'NO'}
+         'say': 'TEXT', 'yes': 'YES', 'no': 'NO', 'home': 'HOME'}
 
 
 def describe(s):
