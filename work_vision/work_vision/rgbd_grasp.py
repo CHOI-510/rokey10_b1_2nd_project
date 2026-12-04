@@ -3,9 +3,11 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 import numpy as np
 from work_common import geometry as g
-from .rgbd_overlap import base_height_map, analyze_rgbd, DepthSettings
+from .rgbd_overlap import base_height_map  # shared projection only; V3 bridge not called
+from .area_overlap import (AreaSettings, analyze_area, validate_capture,
+                           exclusive_inner_masks, grasp_mask_screen, clean_area_masks)
 from .overlap_analysis import State
-from .pick_priority import sort_pick_priority
+from .pick_priority import sort_area_priority, rank_area_candidates, area_return_reason
 from .pca_grasp import analyze
 from .detection_refinement import refine
 from .depth_quality import grasp_projector
@@ -28,6 +30,15 @@ class Candidate:
     visible_depth_quality: dict = field(default_factory=dict)
     relation_reason: str = ''
     instance_id: str = ''
+    area_stats: dict = field(default_factory=dict)
+    nearby_tools: list = field(default_factory=list)
+    # Legacy field names retained for existing guard/log consumers; V5.4 uses SEG distance.
+    bbox_clear: bool = False
+    bbox_blockers: list = field(default_factory=list)
+    bbox_reason: str = 'not_checked'
+    bbox_clearance_px: float | None = None
+    return_allowed: bool = False
+    return_reason: str = "not_checked"
 
 
 def capture_transform(frame, geo):
@@ -50,10 +61,15 @@ def capture_transform(frame, geo):
 def is_table_capture(frame, geo):
     # Current control shares robot_view between table_refine and hook_refine.
     # Current table pose [0,180,90] faces down; board pose faces horizontally.
-    return bool(capture_transform(frame, geo)[2,2] <= -.85)
+    down = -float(capture_transform(frame, geo)[2,2])
+    if abs(down) <= .25:  # current board pose: horizontal optical axis
+        return False
+    if down < .85:
+        raise ValueError('ambiguous wrist capture orientation; refusing legacy fallback')
+    return True
 
 
-def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=DepthSettings(), log=lambda _:None):
+def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSettings(), log=lambda _:None):
     """Frame uses aligned rectified images and actual stationary capture_posx.
     Candidate coordinates are measured surfaces, NOT robot TCP targets.
     All detections must be passed before class filtering. No action/service calls.
@@ -65,7 +81,18 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=DepthSett
     if frame.depth is None or frame.color.shape[:2]!=np.asarray(frame.depth).shape:
         raise ValueError('missing or unaligned depth frame')
     z=base_height_map(frame.depth,frame.K,frame.depth_scale_m,T)
-    relations,visible,inner=analyze_rgbd(dets,z,table_z_mm,cfg)
+    validate_capture(T,frame.K,table_z_mm,frame.color.shape,cfg)
+    dets,noise_stats=clean_area_masks(dets,cfg)
+    relations=analyze_area(dets,cfg)
+    for i,rec in relations.area_stats.items(): rec.update(noise_stats[i])
+    inner=exclusive_inner_masks(dets,z.shape,cfg.erode_px)
+    # BASE surface median is diagnostic only, never used for overlap ordering.
+    visible={}; quality={}
+    for i,m in inner.items():
+        values=z[m & np.isfinite(z) & (z>=table_z_mm+cfg.min_height_mm)]
+        visible[i]=float(np.median(values)) if values.size else None
+        quality[i]={'samples':int(values.size),'region_pixels':int(m.sum()),
+                    'valid_ratio':float(values.size/max(1,int(m.sum())))}
     rejected=refine(dets,frame.color.shape,'robot_view')
     names={id(d):f'{d.class_id}@{i+1}' for i,d in enumerate(dets)}
     results=[]
@@ -75,21 +102,25 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=DepthSett
                                     depth_scale_m=frame.depth_scale_m,
                                     capture_posx=frame.capture_posx)
     order={id(d):n for n,d in enumerate(dets)}
-    for rank,d in enumerate(sort_pick_priority(dets,relations),1):
+    for rank,d in enumerate(sort_area_priority(dets,relations),1):
         i=id(d); state=relations.states[i]
         c=Candidate(d,rank,state.value,[names[j] for j in sorted(relations.blocked_by[i],key=order.get)],visible[i])
         c.instance_id=names[i]
-        c.visible_depth_quality=relations.visible_depth_quality[i]
-        c.relation_reason=('unresolved contact or mask' if state==State.UNKNOWN else state.value.lower())
+        c.visible_depth_quality=quality[i]
+        c.area_stats=relations.area_stats[i]
+        c.nearby_tools=[names[j] for j in sorted(relations.nearby[i],key=order.get)]
+        c.relation_reason=c.area_stats['reason'] if state==State.UNKNOWN else state.value.lower()
         results.append(c)
-        if state not in (State.CLEAR,State.UPPER): c.reason='not a grasp candidate'; continue
+        if state==State.BLOCKED: c.reason='probable lower tool; grasp deferred'; continue
         if i in rejected: c.reason=rejected[i]; continue
         tool=tool_configs[d.class_id]
         try:
             ax=analyze(d.mask,tool.get('handle_end'),None,class_id=d.class_id,log=log)
             c.grasp_pixel=np.asarray(ax.grasp).tolist(); c.axis_pixel=np.asarray(ax.axis).tolist()
+            c.bbox_clear, blockers, c.bbox_reason, c.bbox_clearance_px=grasp_mask_screen(d,ax.grasp,dets,cfg)
+            c.bbox_blockers=[names[j] for j in blockers]
             # Exclude boundaries and ambiguous instance pixels from Depth only.
-            # PCA stays on the original mask. The strict projection/yaw search
+            # PCA uses the noise-filtered mask. The strict projection/yaw search
             # uses the exclusive inner mask and can choose a shorter valid axis span.
             clean=SimpleNamespace(mask=inner[i],class_id=d.class_id,confidence=d.confidence)
             project=grasp_projector(geo,clean,frame_for_depth,tool,log=log)
@@ -98,8 +129,13 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=DepthSett
                 if not (0<=y<inner[i].shape[0] and 0<=x<inner[i].shape[1] and inner[i][y,x]): raise ValueError('projection point near mask boundary')
                 p=project(uv)
                 if p[2]<table_z_mm+cfg.min_height_mm: raise ValueError('surface below table')
+                if p[2]>table_z_mm+cfg.max_surface_height_mm: raise ValueError('surface above permitted table height')
                 return p
             target=to_target(clean,ax,checked,tool.get('grasp_offset_mm'))
             c.surface_xyz_mm=list(target.point_mm); c.yaw_deg=float(target.yaw_deg); c.heading_known=bool(target.heading_known); c.grasp_valid=True
         except ValueError as e: c.reason=str(e)
-    return results,relations
+    ordered = rank_area_candidates(results)
+    for c in ordered:
+        c.return_reason = area_return_reason(c)
+        c.return_allowed = not c.return_reason
+    return ordered,relations

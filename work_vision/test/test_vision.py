@@ -175,6 +175,13 @@ def vision():
     n = VisionNode.__new__(VisionNode)                                 # ROS 통신 없이 로직만
     n.cfg = Config()
 
+    # Synthetic area reference for the 500 mm test camera pose, never production values.
+    area = int(_hammer().mask.sum())
+    n.cfg.load('cameras')['table_overlap'] = dict(mode='guard', settings=dict(
+        capture_height_mm=500.0-float(n.cfg.cameras['top_view']['table_z_mm']),
+        reference_k=[600.,600.,320.,240.],
+        reference_areas={key: dict(median_px=area, low_px=area*.95, high_px=area*1.05) for key in n.cfg.tools}))
+
     # Synthetic calibration for Hang V4 tests only.
     n.cfg.load('cameras')['hang'] = dict(
         validated=True,
