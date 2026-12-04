@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import CameraPanel from "./camera-panel";
+import AssemblyGuide from "./assembly-guide";
 import WorkFooter from "./work-footer";
 import { useControlStatus } from "../lib/control/use-control-status";
 import { useVoiceSession } from "../lib/voice/use-voice-session";
@@ -39,7 +40,6 @@ export default function WorkDashboard() {
   const speech = useResponseSpeech(voice.setOutputPlaying);
   const control = useControlStatus();
   const step = Math.max(1, control.status?.step ?? 1);
-  const totalSteps = control.status?.total_steps ?? 0;
   const stepTitle = control.status?.step_id || "조립 대기";
   const stopped = control.status?.state === "STOPPED";
   const chat = useAssistantChat({ step, title: stepTitle, stopped, completed: false }, speech);
@@ -79,15 +79,7 @@ export default function WorkDashboard() {
           </ol>
           {!queue.length && <p className="mt-3 text-sm text-gray-500">대기 중인 작업이 없습니다.</p>}
         </section>
-        <section aria-labelledby="assembly-heading" className="flex min-w-0 flex-col rounded-2xl bg-white p-4 lg:col-start-2 lg:row-start-3 lg:p-5">
-          <div className="flex items-center justify-between gap-3">
-            <h2 id="assembly-heading" className="text-sm font-bold tracking-wider text-gray-600">조립 안내</h2>
-            <span className="text-sm text-gray-500">{control.online && control.status?.session === "ASSEMBLY" ? `${step} / ${totalSteps} 단계` : "조립 대기"}</span>
-          </div>
-          <h3 className="mb-4 mt-4 text-[23px] font-extrabold lg:text-[26px]">{control.online ? stepTitle : "관제 연결 끊김"}</h3>
-          <div className="flex min-h-[170px] flex-1 items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-6 text-sm text-slate-500 sm:min-h-[240px] lg:min-h-[240px]">{instruction}</div>
-          {control.online && control.status?.last_verdict && <p className="mt-3 text-base font-bold text-blue-800 lg:text-sm">검사 결과: {control.status.last_verdict} · 재시도 {control.status.attempts}회</p>}
-        </section>
+        <AssemblyGuide />
       </div>
       <WorkFooter
         instruction={instruction}
