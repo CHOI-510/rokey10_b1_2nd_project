@@ -80,17 +80,17 @@ def scan_pose(hand_xy, z, abc, cam_in_tool, bounds):
 
 
 def transfer_poses(hand, scan_posx, cam_offset, table_z, tool_below_mm, clearance_mm, min_gap_mm,
-                   xy_tol_mm, bounds):
+                   xy_tol_mm, bounds, min_hand_above_table_mm=30.0):
     """손 위에서 수직으로 내려 건네기 위한 (손 위 자세, 내려갈 끝 자세). 움직이기 전에 거절할 조건은 ValueError.
-    - 손 xy 가 측정 때 카메라 중심(xy)에서 xy_tol_mm 넘게 떨어짐: 다른 것을 잰 것으로 본다
-    - 손 z 가 작업대보다 30 mm 안 높음: 작업대 · 매트를 잰 것
+    - 손 xy 가 측정 기준 xy (TCP + cam_offset, 오프셋이 0 이면 TCP = 상단 카메라 손 xy) 에서 xy_tol_mm 넘게 떨어짐: 다른 것을 잰 것
+    - 손 z 가 작업대보다 min_hand_above_table_mm 안 높음: 작업대 · 매트를 잰 것
     - 측정 자세의 공구 바닥(TCP - tool_below_mm)과 손 사이가 min_gap_mm 안: 손이 이미 공구 가까이 올라옴
     끝 자세 TCP z = 손 z + tool_below_mm + clearance_mm (공구 바닥이 손바닥 위 clearance_mm). 방향은 측정 자세 그대로."""
     hand = vec(hand, 3); scan = vec(scan_posx, 6); cam = vec(cam_offset, 3)
     cam_xy = scan[:2] + cam[:2]
     if np.linalg.norm(hand[:2] - cam_xy) > float(xy_tol_mm):
-        raise ValueError(f'손 xy {hand[:2].round(1).tolist()} 가 카메라 중심에서 {np.linalg.norm(hand[:2] - cam_xy):.0f} mm 떨어짐 (허용 {float(xy_tol_mm):.0f})')
-    if hand[2] < float(table_z) + 30.0:
+        raise ValueError(f'손 xy {hand[:2].round(1).tolist()} 가 측정 기준 xy {cam_xy.round(1).tolist()} 에서 {np.linalg.norm(hand[:2] - cam_xy):.0f} mm 떨어짐 (허용 {float(xy_tol_mm):.0f})')
+    if hand[2] < float(table_z) + float(min_hand_above_table_mm):
         raise ValueError(f'손 z {hand[2]:.1f} 가 작업대 {float(table_z):.1f} 에 너무 가까움 (depth 오류?)')
     gap = scan[2] - float(tool_below_mm) - hand[2]
     if gap < float(min_gap_mm):

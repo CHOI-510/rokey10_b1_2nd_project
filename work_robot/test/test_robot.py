@@ -81,6 +81,7 @@ class Handle:
 def node():
     n = RobotNode.__new__(RobotNode)                   # ROS 통신 없이 로직만
     n.cfg, n.motion, n.lock, n.busy = Config(), FakeMotion(), threading.Lock(), False
+    n.releasing = False                                # 그리퍼 열기 중 (PR #78)
     n.cfg.load('robot')['grip']['hammer'].update(width_mm=25.0, command_mm=20.0)
     n.cfg.load('robot')['hang_view'] = {'offset_mm': [-250.0, 0.0, 0.0], 'abc_deg': POSE[3:]}
     n.cfg.poses['tray'] = POSE
