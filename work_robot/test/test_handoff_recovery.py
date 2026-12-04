@@ -15,7 +15,8 @@ from work_robot.motion import HandoffDescentError, Motion, MotionError
 
 HOME = [169., 6., 276., 0., 146., 90.]
 SCAN_Z = float(Config().load('robot')['handoff']['scan_z_mm'])   # robot.yaml 값을 그대로 (바뀌어도 테스트가 깨지지 않게)
-SCAN = [450., -180., SCAN_Z, 0., 180., 90.]
+_OFF = Config().load('robot')['handoff'].get('scan_offset_xy_mm', [0., 0.])   # 측정 TCP = 손 xy + 이 값 (robot.yaml)
+SCAN = [455. + float(_OFF[0]), -170. + float(_OFF[1]), SCAN_Z, 0., 180., 90.]   # 손 (455, -170) 을 잰 측정 자세
 
 
 class FakeMotion(Motion):
