@@ -15,10 +15,10 @@ from work_vision.rgbd_grasp import inspect_rgbd
 from work_vision.rgbd_overlap import base_height_map
 from work_vision.area_overlap import AreaSettings
 
-ALGORITHM_VERSION = 'V5.2-area-first'
+ALGORITHM_VERSION = 'V5.4-area-first'
 
 COLORS={'CLEAR':(60,220,60),'UPPER':(255,150,0),'UNKNOWN':(0,220,255),'BLOCKED':(0,0,255)}
-WINDOW='RealSense live V5.2 - diagnostic only'
+WINDOW='RealSense live V5.4 - diagnostic only'
 
 def fit_plane(depth,K,scale,roi):
     x,y,w,h=map(int,roi)
@@ -69,7 +69,7 @@ def paint(color,depth,scale,results,table_z,mode,fps,status,zmap=None):
             uv=np.array(c.grasp_pixel); axis=np.array(c.axis_pixel); pt=lambda q:tuple(np.rint(q).astype(int)); cv2.circle(canvas,pt(uv),5,(0,0,255) if c.grasp_valid else (0,220,255),2); cv2.arrowedLine(canvas,pt(uv),pt(uv+axis*30),col,2)
             if c.surface_xyz_mm is not None:
                 height=c.surface_xyz_mm[2]-table_z; cv2.putText(canvas,f'H={height:.1f}mm',(x,min(canvas.shape[0]-8,y+h+14)),0,.45,col,1,cv2.LINE_AA)
-        rec={k:v for k,v in vars(c).items() if k!='detection'}; rec.update(class_id=d.class_id,confidence=float(d.confidence),height_mm=None if c.surface_xyz_mm is None else c.surface_xyz_mm[2]-table_z,visible_height_mm=None if c.visible_z_mm is None else c.visible_z_mm-table_z); records.append(rec)
+        rec={k:v for k,v in vars(c).items() if k!='detection'}; rec.update(mask_clear=c.bbox_clear,mask_clearance_px=c.bbox_clearance_px,mask_reason=c.bbox_reason,mask_blockers=c.bbox_blockers,class_id=d.class_id,confidence=float(d.confidence),height_mm=None if c.surface_xyz_mm is None else c.surface_xyz_mm[2]-table_z,visible_height_mm=None if c.visible_z_mm is None else c.visible_z_mm-table_z); records.append(rec)
     # Stable height palette after calibration; before calibration use actual distance.
     if zmap is not None:
         values=zmap-table_z; good=np.isfinite(values); gray=np.zeros(depth.shape,np.uint8); gray[good]=np.clip((values[good]+5)/85*255,0,255).astype(np.uint8); label='Height -5..80 mm'
@@ -80,7 +80,7 @@ def paint(color,depth,scale,results,table_z,mode,fps,status,zmap=None):
     panel=np.zeros((max(105,25+20*len(records)),canvas.shape[1]*2,3),np.uint8)
     cv2.putText(panel,f'{mode} | {fps:.1f} analysis FPS | {status}',(8,18),0,.48,(255,255,255),1,cv2.LINE_AA)
     for i,r in enumerate(records):
-        a=r['area_stats']; loss=a.get('loss_fraction'); loss_txt='--' if loss is None else f'{loss:.1%}'; txt=f"#{r['rank']} {r['class_id']} {r['state']} area={a.get('area_px')} loss={loss_txt} grasp={'OK' if r['grasp_valid'] else 'NO'} bbox={'OK' if r['bbox_clear'] else 'NO'} clearance={r['bbox_clearance_px']} return={'YES' if r['return_allowed'] else 'NO'} {r['return_reason']}"
+        a=r['area_stats']; loss=a.get('loss_fraction'); loss_txt='--' if loss is None else f'{loss:.1%}'; txt=f"#{r['rank']} {r['class_id']} {r['state']} area={a.get('area_px')} (-{a.get('noise_removed_px',0)}) loss={loss_txt} grasp={'OK' if r['grasp_valid'] else 'NO'} mask={'OK' if r['mask_clear'] else 'NO'} clearance={r['mask_clearance_px']} return={'YES' if r['return_allowed'] else 'NO'} {r['return_reason']}"
         cv2.putText(panel,txt[:155],(8,39+i*20),0,.43,COLORS[r['state']],1,cv2.LINE_AA)
     return np.vstack([np.hstack([canvas,heat]),panel]),records
 

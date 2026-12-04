@@ -67,7 +67,8 @@ def area_return_reason(c):
         return 'probable lower tool'
     a = c.area_stats
     loss = a.get('loss_fraction')
-    if loss is None or not math.isfinite(loss) or a.get('area_state') != 'NORMAL':
+    relaxed = c.state == State.UPPER.value and a.get('upper_area_relaxed', False)
+    if loss is None or not math.isfinite(loss) or (a.get('area_state') != 'NORMAL' and not relaxed):
         return 'normal calibrated area required'
     if c.state == State.UNKNOWN.value:
         if not a.get('contact_only_unknown', False):
@@ -79,7 +80,7 @@ def area_return_reason(c):
     if not c.heading_known:
         return 'unknown heading'
     if not c.bbox_clear:
-        return c.bbox_reason or 'bbox screen failed'
+        return c.bbox_reason or 'mask screen failed'
     if (c.surface_xyz_mm is None or len(c.surface_xyz_mm) != 3
             or not all(math.isfinite(v) for v in c.surface_xyz_mm)
             or c.yaw_deg is None or not math.isfinite(c.yaw_deg)
@@ -105,7 +106,7 @@ def guard_area_candidates(candidates, want=()):
 
 
 def rank_area_candidates(candidates):
-    """Final order after PCA/depth/bbox; separate from return policy."""
+    """Final order after PCA/depth/mask screen; separate from return policy."""
     def key(c):
         state_rank = AREA_RANK[State(c.state)]
         if c.state != State.UNKNOWN.value:
@@ -114,7 +115,7 @@ def rank_area_candidates(candidates):
         calibrated = loss is not None and math.isfinite(loss)
         ready = calibrated and c.grasp_valid and c.heading_known and c.bbox_clear
         distance = c.bbox_clearance_px
-        # None means no other visible box, only when the screen passed.
+        # None means no other visible mask, only when the screen passed.
         clearance = (float('inf') if c.bbox_clear else 0.) if distance is None else distance
         return (state_rank, not ready, not calibrated,
                 abs(loss) if calibrated else float('inf'), -clearance,

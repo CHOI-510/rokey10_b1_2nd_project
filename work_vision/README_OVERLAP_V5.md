@@ -1,3 +1,42 @@
+# V5.4 experimental update (supersedes V5.3 interference policy)
+
+Apply incremental patch to V5.3. Keep V5.3 measured references and cleaning.
+Use area_reference_v54.yaml table_overlap block. Only a unique touching blocker
+of a DEFICIT may use median * 1.20 as upper bound; isolated oversized masks
+remain UNKNOWN. Other ambiguity and duplicate checks remain. Actual visible
+cleaned mask distance replaces box distance (20 px). Legacy bbox_* fields are
+compatibility aliases; viewer additionally records mask_* fields. This is a
+2D point screen, not a finger footprint, hidden-object or trajectory check.
+Diagnostic testing only until physical clearance is validated.
+
+# V5.3 experimental noise update (supersedes V5.2 thresholds below)
+
+Apply this incremental patch only to the V5.2 fixed-return branch (1825e19).
+Use the separately supplied area_reference_v53.yaml table_overlap block in
+cameras.yaml. Do not reuse the unprocessed V5.2 area reference with V5.3.
+
+- Remove small disconnected components before area analysis, PCA and Depth.
+  Cumulative removal budget: min(600 px, 4% of the largest component). This
+  reference-independent scale is deliberately more conservative than a raw
+  normal-area threshold and avoids circular calibration. Preserve components
+  within near_px (4px) of any other raw mask, image-border components, and large
+  components. If the cumulative eligible area exceeds budget, keep all.
+- Raw detection masks remain unchanged and are stored in NPZ; JSON includes
+  raw_area_px and noise_removed_px for each processed candidate.
+- min_loss_fraction = 0.07, still requires area below normal_low_px. Keep
+  existing class-conflict checks, grasp checks, return policy and priority.
+- Offline calibration uses the same cleaning and excludes isolated calibration
+  samples with >=50 px residual outside the largest component. Reprocessing
+  82 supplied samples retained 77: hammer 21, wrench 18, screwdriver 18,
+  cutter 20. Wrench and screwdriver below 20 are provisional. Collect more
+  manually verified isolated samples before final baseline approval.
+- Offline saved-mask replay improved inferred upper/lower pairs from 1/6 to
+  3/6, but misses and excessive overlap remain. No live model, full ROS build,
+  grasp accuracy or physical clearance has been verified. Do not deploy to
+  actual robot motion based on these results alone.
+
+## Previous V5.2 documentation (historical; use V5.3 settings above)
+
 # V5.2: fixed-view area-first worktable vision (fixed return policy)
 
 Base reviewed: `main` commit `15c8bcf08c87df59be4ad76759b2061bbabf35f8`.

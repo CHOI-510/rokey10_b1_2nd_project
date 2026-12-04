@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import numpy as np
 import yaml
-from work_vision.area_overlap import AreaSettings, measure_area, validate_capture
+from work_vision.area_overlap import AreaSettings, measure_area, validate_capture, clean_area_masks, residual_fragment_px
 
 
 def build_reference(paths, cfg, classes, min_samples=20, padding=.05):
@@ -18,7 +18,7 @@ def build_reference(paths, cfg, classes, min_samples=20, padding=.05):
     for path in paths:
         path=Path(path)
         meta=json.loads(path.with_suffix('.json').read_text())
-        if meta.get('algorithm_version') not in ('V5-area-first','V5.2-area-first'):
+        if meta.get('algorithm_version') not in ('V5-area-first','V5.2-area-first','V5.3-area-first','V5.4-area-first'):
             raise ValueError(f'{path.name}: V5 capture required')
         with np.load(path,allow_pickle=False) as data:
             masks,labels,conf=data['masks'],data['class_ids'],data['confidences']
@@ -30,9 +30,14 @@ def build_reference(paths, cfg, classes, min_samples=20, padding=.05):
             if reference_k is None: reference_k=current_k
             geometry_cfg=AreaSettings(**{**vars(cfg),'reference_k':reference_k})
             validate_capture(data['T_reference_cam'],K,float(meta['table_z_mm']),masks[0].shape,geometry_cfg)
-            rec=measure_area(SimpleNamespace(mask=masks[0],class_id=cls,confidence=float(conf[0])),
-                             AreaSettings(**{**vars(cfg),'reference_areas':{}}))
+            clean_cfg=AreaSettings(**{**vars(cfg),'reference_areas':{}})
+            cleaned,_=clean_area_masks([SimpleNamespace(mask=masks[0],class_id=cls,confidence=float(conf[0]))],clean_cfg)
+            rec=measure_area(cleaned[0],clean_cfg)
             if rec['reason']!='missing_reference': raise ValueError(f'{path.name}: {rec["reason"]}')
+            residual=residual_fragment_px(cleaned[0].mask)
+            if residual>=50:
+                print(f'Excluded {path.name}: {cls}, residual disconnected area {residual}px')
+                continue
             samples[cls].append(rec['area_px'])
     refs={}
     for cls,values in samples.items():

@@ -1,6 +1,6 @@
 """Fixed-view worktable occlusion inference from visible SEG pixel area.
 
-No connected-component/bridge or inter-tool Depth comparison is used. A smaller
+Small disconnected noise is filtered before area analysis; no bridge or inter-tool Depth comparison is used. A smaller
 mask is evidence of missing visible area, not proof of physical support. The
 inferred upper/lower labels are diagnostics, never motion authorization.
 """
@@ -21,13 +21,17 @@ class AreaSettings:
     height_tolerance_mm: float = 5.0
     min_down_cos: float = .9962
     intrinsics_relative_tolerance: float = .01
-    min_loss_fraction: float = .10  # trial only; also require below normal low
+    min_loss_fraction: float = .07  # trial only; also require below normal low
+    noise_max_area_px: int = 600
+    noise_max_fraction: float = .04
     near_px: int = 4
     contact_px: int = 1
     max_shared_fraction: float = .05
     min_mask_px: int = 50
     min_confidence: float = .5
-    bbox_margin_px: int = 20  # diagnostic, not physical finger clearance
+    bbox_margin_px: int = 20  # legacy helper compatibility only
+    mask_margin_px: int = 20  # active 2D visible-mask screen
+    upper_max_area_fraction: float = 1.20
     erode_px: int = 1
     min_height_mm: float = -3.0  # grasp Depth filtering only
     max_surface_height_mm: float = 80.0  # match current robot.yaml table.max_top_mm
@@ -39,14 +43,17 @@ class AreaSettings:
                 or not .85 <= self.min_down_cos <= 1
                 or not 0 < self.intrinsics_relative_tolerance <= .1
                 or not 0 < self.min_loss_fraction < 1
+                or self.noise_max_area_px < 0
+                or not 0 <= self.noise_max_fraction <= .10
                 or not 1 <= self.contact_px <= self.near_px
                 or not 0 <= self.max_shared_fraction <= 1
                 or self.min_mask_px < 1 or not 0 <= self.min_confidence <= 1
-                or self.bbox_margin_px < 0 or self.erode_px < 0
+                or self.bbox_margin_px < 0 or self.mask_margin_px < 0 or self.erode_px < 0
+                or not 1 <= self.upper_max_area_fraction <= 1.5
                 or not math.isfinite(self.min_height_mm)
                 or not math.isfinite(self.max_surface_height_mm) or self.max_surface_height_mm <= 0):
             raise ValueError('invalid area overlap settings')
-        for name in ('near_px','contact_px','min_mask_px','bbox_margin_px','erode_px'):
+        for name in ('near_px','contact_px','min_mask_px','bbox_margin_px','mask_margin_px','erode_px','noise_max_area_px'):
             if not isinstance(getattr(self,name), int):
                 raise ValueError(f'{name} must be an integer')
         if not isinstance(self.reference_areas, Mapping):
@@ -108,6 +115,50 @@ def require_references(cfg, classes):
 
 def _kernel(radius):
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*radius+1,)*2)
+
+
+def clean_area_masks(detections, cfg):
+    """Return copied detections and raw/removed counts keyed by copied identity.
+
+    Use the largest component as a reference-independent scale, so calibration
+    and runtime use exactly the same filter. Preserve border components and
+    fragments near ANY other raw mask. The sum removed is capped, not just each
+    component. Never fill holes, erode the body or mutate the raw detections.
+    """
+    from copy import copy
+    dets=list(detections)
+    masks=[np.asarray(d.mask,dtype=bool) for d in dets]
+    if any(m.shape!=tuple(cfg.image_size_wh[::-1]) for m in masks):
+        raise ValueError('area mask resolution mismatch')
+    cleaned=[]; stats={}
+    for i,(d,m) in enumerate(zip(dets,masks)):
+        n,labels,cc,_=cv2.connectedComponentsWithStats(m.astype(np.uint8),connectivity=8)
+        out=m.copy(); removed=0
+        if n>2:
+            largest=1+int(np.argmax(cc[1:,cv2.CC_STAT_AREA]))
+            budget=min(cfg.noise_max_area_px,int(cfg.noise_max_fraction*cc[largest,cv2.CC_STAT_AREA]))
+            other=np.zeros_like(m)
+            for j,mask in enumerate(masks):
+                if j!=i: other |= mask
+            protected=cv2.dilate(other.astype(np.uint8),_kernel(cfg.near_px)).astype(bool)
+            h,w=m.shape; candidates=[]
+            for k in range(1,n):
+                if k==largest: continue
+                x,y,bw,bh,a=map(int,cc[k]); component=labels==k
+                if a>budget or x==0 or y==0 or x+bw==w or y+bh==h or np.any(component&protected): continue
+                candidates.append((a,k))
+            # If the total is too large, keep all rather than arbitrarily remove fragments.
+            if sum(a for a,k in candidates)<=budget:
+                for a,k in candidates: out[labels==k]=False; removed+=a
+        c=copy(d); c.mask=out; cleaned.append(c)
+        stats[id(c)]={'raw_area_px':int(m.sum()),'noise_removed_px':removed}
+    return cleaned,stats
+
+
+def residual_fragment_px(mask):
+    """Calibration-only quality screen; not an overlap state or runtime filter."""
+    n,_,cc,_=cv2.connectedComponentsWithStats(np.asarray(mask,dtype=np.uint8),connectivity=8)
+    return int(cc[1:,cv2.CC_STAT_AREA].sum()-cc[1:,cv2.CC_STAT_AREA].max()) if n>1 else 0
 
 
 def mask_box(mask):
@@ -184,14 +235,20 @@ def analyze_area(detections, cfg=AreaSettings()):
             if shared>cfg.max_shared_fraction:
                 conflicts.add(frozenset((i,j)))
                 uncertain[i].add(j); uncertain[j].add(i)
-    # Infer only a unique potential blocker whose own visible area is normal.
+    # Relax the upper bound ONLY for a potential blocker of a deficit mask.
+    def upper_eligible(j):
+        a=stats[j]
+        return a['area_state']=='NORMAL' or (a['reason']=='area_above_reference'
+            and a['reference_px'] is not None
+            and a['area_px'] <= a['reference_px']*cfg.upper_max_area_fraction)
+    # Infer only a unique potential blocker with eligible visible area.
     # This is an estimate (even touching is not proof of physical stacking).
     for i in ids:
         if stats[i]['area_state']!='DEFICIT': continue
         neighbors=near[i]
         if len(neighbors)==1:
             j=next(iter(neighbors))
-            if (stats[j]['area_state']=='NORMAL' and frozenset((i,j)) not in conflicts
+            if (upper_eligible(j) and frozenset((i,j)) not in conflicts
                     and any(e['touching'] and {e['i'],e['j']}=={i,j} for e in pairs)):
                 blocked[i].add(j); continue
         for j in neighbors:
@@ -208,8 +265,11 @@ def analyze_area(detections, cfg=AreaSettings()):
     states={}
     for i in ids:
         if blocked[i]: states[i]=State.BLOCKED
-        elif stats[i]['area_state']!='NORMAL' or uncertain[i]: states[i]=State.UNKNOWN
-        elif i in upper: states[i]=State.UPPER
+        elif uncertain[i]: states[i]=State.UNKNOWN
+        elif i in upper and upper_eligible(i):
+            states[i]=State.UPPER
+            stats[i]['upper_area_relaxed']=stats[i]['area_state']!='NORMAL'
+        elif stats[i]['area_state']!='NORMAL': states[i]=State.UNKNOWN
         else: states[i]=State.CLEAR
     # UNKNOWN is not split into states: only normal-area, contact-only cases
     # are eligible for the explicitly enabled experimental return policy.
@@ -267,3 +327,29 @@ def grasp_bbox_clearance(detection, uv, detections):
         x0,y0,x1,y1 = box
         distances.append(math.hypot(max(x0-u,0.,u-x1), max(y0-v,0.,v-y1)))
     return min(distances) if distances else None
+
+
+def grasp_mask_screen(detection, uv, detections, cfg):
+    """Distance to visible, cleaned other masks; no physical collision guarantee.
+
+    Return (clear, blocker IDs, reason, nearest distance). Pixel centers are
+    used directly, including subpixel grasp coordinates. Empty masks fail closed.
+    """
+    u,v=np.asarray(uv,dtype=float)
+    h,w=cfg.image_size_wh[::-1]; r=cfg.mask_margin_px
+    if not np.isfinite([u,v]).all() or not (r<=u<w-r and r<=v<h-r):
+        return False, [], 'grasp_near_image_border', None
+    blockers=[]; distances=[]
+    for d in detections:
+        if d is detection: continue
+        m=np.asarray(d.mask,dtype=bool)
+        if m.shape!=(h,w) or not m.any():
+            distance=0.0
+        else:
+            ys,xs=np.nonzero(m)
+            distance=float(np.sqrt(np.min((xs-u)**2+(ys-v)**2)))
+        distances.append(distance)
+        if distance<=r: blockers.append(id(d))
+    return (not blockers, blockers,
+            'inside_other_mask_margin' if blockers else 'outside_other_mask_margin',
+            min(distances) if distances else None)

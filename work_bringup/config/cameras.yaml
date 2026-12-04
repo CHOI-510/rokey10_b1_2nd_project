@@ -40,22 +40,52 @@ cameras:
 table_overlap:
   mode: guard
   settings:
-    image_size_wh: [640, 480]
+    reference_areas:
+      screwdriver:
+        median_px: 7756.0
+        low_px: 7255.339999999999
+        high_px: 8255.1
+        samples: 18
+      hammer:
+        median_px: 13208.0
+        low_px: 12119.15
+        high_px: 14190.75
+        samples: 21
+      wrench:
+        median_px: 15071.0
+        low_px: 14117.2375
+        high_px: 15982.7325
+        samples: 18
+      cutter:
+        median_px: 12700.5
+        low_px: 11980.449999999999
+        high_px: 13457.0625
+        samples: 20
+    reference_k:
+    - 604.0420532226562
+    - 603.849853515625
+    - 324.2051696777344
+    - 242.4136505126953
+    image_size_wh:
+    - 640
+    - 480
     capture_height_mm: 352.0
-    height_tolerance_mm: 5.0   # 촬영 조건 확인용; 필요 시 실측으로 조정
-    min_down_cos: 0.9962        # 약 5도 이내, 수직 촬영 조건
-    reference_k: null         # 기준 수집 도구가 생성 ([fx, fy, cx, cy])
-    reference_areas: {}        # 실측 전 임의 기준값 금지. calibrate_area_reference.py로 생성
-    min_loss_fraction: 0.10    # 실험용 초기값; 정상 하한 미만 조건도 필요
+    height_tolerance_mm: 5.0
+    min_down_cos: 0.9962
+    intrinsics_relative_tolerance: 0.01
+    min_loss_fraction: 0.07
     near_px: 4
     contact_px: 1
     max_shared_fraction: 0.05
     min_mask_px: 50
     min_confidence: 0.5
-    bbox_margin_px: 20          # 보수적 초기 2D 여유, 실제 핑거 충돌 보증 아님
-    erode_px: 1                 # 정밀 파지 Depth용
-    min_height_mm: -3.0         # 정밀 파지 Depth용
-    max_surface_height_mm: 80.0 # robot.yaml table.max_top_mm와 동일
+    erode_px: 1
+    min_height_mm: -3.0
+    max_surface_height_mm: 80.0
+    noise_max_area_px: 600
+    noise_max_fraction: 0.04
+    mask_margin_px: 20
+    upper_max_area_fraction: 1.2
 settle_s: 0.2                 # 요청 뒤 이만큼 지나서 찍힌 프레임부터 사용 (카메라 지연 여유)
 frame_timeout_s: 1.5          # 새 프레임을 기다리는 시간 (control.yaml timeouts_s.service 보다 충분히 짧게)
 udp:                          # camera_mode:=udp (송신 쪽 cobot_camera 는 udp.layout: rgb)

@@ -5,7 +5,7 @@ import numpy as np
 from work_common import geometry as g
 from .rgbd_overlap import base_height_map  # shared projection only; V3 bridge not called
 from .area_overlap import (AreaSettings, analyze_area, validate_capture,
-                           exclusive_inner_masks, grasp_bbox_check, grasp_bbox_clearance)
+                           exclusive_inner_masks, grasp_mask_screen, clean_area_masks)
 from .overlap_analysis import State
 from .pick_priority import sort_area_priority, rank_area_candidates, area_return_reason
 from .pca_grasp import analyze
@@ -32,6 +32,7 @@ class Candidate:
     instance_id: str = ''
     area_stats: dict = field(default_factory=dict)
     nearby_tools: list = field(default_factory=list)
+    # Legacy field names retained for existing guard/log consumers; V5.4 uses SEG distance.
     bbox_clear: bool = False
     bbox_blockers: list = field(default_factory=list)
     bbox_reason: str = 'not_checked'
@@ -81,7 +82,9 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSetti
         raise ValueError('missing or unaligned depth frame')
     z=base_height_map(frame.depth,frame.K,frame.depth_scale_m,T)
     validate_capture(T,frame.K,table_z_mm,frame.color.shape,cfg)
+    dets,noise_stats=clean_area_masks(dets,cfg)
     relations=analyze_area(dets,cfg)
+    for i,rec in relations.area_stats.items(): rec.update(noise_stats[i])
     inner=exclusive_inner_masks(dets,z.shape,cfg.erode_px)
     # BASE surface median is diagnostic only, never used for overlap ordering.
     visible={}; quality={}
@@ -114,11 +117,10 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSetti
         try:
             ax=analyze(d.mask,tool.get('handle_end'),None,class_id=d.class_id,log=log)
             c.grasp_pixel=np.asarray(ax.grasp).tolist(); c.axis_pixel=np.asarray(ax.axis).tolist()
-            c.bbox_clear, blockers, c.bbox_reason=grasp_bbox_check(d,ax.grasp,dets,cfg)
+            c.bbox_clear, blockers, c.bbox_reason, c.bbox_clearance_px=grasp_mask_screen(d,ax.grasp,dets,cfg)
             c.bbox_blockers=[names[j] for j in blockers]
-            c.bbox_clearance_px=grasp_bbox_clearance(d,ax.grasp,dets)
             # Exclude boundaries and ambiguous instance pixels from Depth only.
-            # PCA stays on the original mask. The strict projection/yaw search
+            # PCA uses the noise-filtered mask. The strict projection/yaw search
             # uses the exclusive inner mask and can choose a shorter valid axis span.
             clean=SimpleNamespace(mask=inner[i],class_id=d.class_id,confidence=d.confidence)
             project=grasp_projector(geo,clean,frame_for_depth,tool,log=log)
