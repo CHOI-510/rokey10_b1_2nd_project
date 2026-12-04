@@ -5,9 +5,10 @@ import numpy as np
 from work_common import geometry as g
 from .rgbd_overlap import base_height_map  # shared projection only; V3 bridge not called
 from .area_overlap import (AreaSettings, analyze_area, validate_capture,
-                           exclusive_inner_masks, grasp_mask_screen, clean_area_masks)
+                           exclusive_inner_masks, grasp_mask_screen, clean_area_masks,
+                           group_occluded_fragments)
 from .overlap_analysis import State
-from .pick_priority import sort_area_priority, rank_area_candidates, area_return_reason
+from .pick_priority import sort_area_priority, rank_area_candidates, area_return_reason, area_gate_reason
 from .pca_grasp import analyze
 from .detection_refinement import refine
 from .depth_quality import grasp_projector
@@ -83,9 +84,22 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSetti
         raise ValueError('missing or unaligned depth frame')
     z=base_height_map(frame.depth,frame.K,frame.depth_scale_m,T)
     validate_capture(T,frame.K,table_z_mm,frame.color.shape,cfg)
+    raw_dets = dets
     dets,noise_stats=clean_area_masks(dets,cfg)
+    raw_by_clean_id = {id(clean): raw.mask for clean, raw in zip(dets, raw_dets)}
+    dets, groups = group_occluded_fragments(dets, cfg)
     relations=analyze_area(dets,cfg)
-    for i,rec in relations.area_stats.items(): rec.update(noise_stats[i])
+    for i,rec in relations.area_stats.items():
+        if i in groups:
+            parts=groups[i]
+            raw_area = int(np.count_nonzero(np.logical_or.reduce([raw_by_clean_id[id(d)] for d in parts])))
+            rec.update(raw_area_px=raw_area,
+                       noise_removed_px=raw_area-rec['area_px'],
+                       grouped_fragment_count=len(parts),
+                       fragment_areas_px=[int(np.count_nonzero(d.mask)) for d in parts])
+        else:
+            rec.update(noise_stats[i], grouped_fragment_count=1)
+    pixel_cache = {id(d): np.nonzero(d.mask) for d in dets}
     inner=exclusive_inner_masks(dets,z.shape,cfg.erode_px)
     # BASE surface median is diagnostic only, never used for overlap ordering.
     visible={}; quality={}
@@ -112,13 +126,16 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSetti
         c.nearby_tools=[names[j] for j in sorted(relations.nearby[i],key=order.get)]
         c.relation_reason=c.area_stats['reason'] if state==State.UNKNOWN else state.value.lower()
         results.append(c)
-        if state==State.BLOCKED: c.reason='probable lower tool; grasp deferred'; continue
+        gate = area_gate_reason(c, allow_unknown_fallback=allow_unknown_fallback)
+        if gate:
+            c.reason = gate
+            continue
         if i in rejected: c.reason=rejected[i]; continue
         tool=tool_configs[d.class_id]
         try:
             ax=analyze(d.mask,tool.get('handle_end'),None,class_id=d.class_id,log=log)
             c.grasp_pixel=np.asarray(ax.grasp).tolist(); c.axis_pixel=np.asarray(ax.axis).tolist()
-            c.bbox_clear, blockers, c.bbox_reason, c.bbox_clearance_px=grasp_mask_screen(d,ax.grasp,dets,cfg)
+            c.bbox_clear, blockers, c.bbox_reason, c.bbox_clearance_px=grasp_mask_screen(d,ax.grasp,dets,cfg,pixel_cache=pixel_cache)
             c.bbox_blockers=[names[j] for j in blockers]
             # Exclude boundaries and ambiguous instance pixels from Depth only.
             # PCA uses the noise-filtered mask. The strict projection/yaw search

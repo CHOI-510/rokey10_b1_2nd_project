@@ -18,7 +18,7 @@ def build_reference(paths, cfg, classes, min_samples=20, padding=.05):
     for path in paths:
         path=Path(path)
         meta=json.loads(path.with_suffix('.json').read_text())
-        if meta.get('algorithm_version') not in ('V5-area-first','V5.2-area-first','V5.3-area-first','V5.4-area-first','V5.5-area-first'):
+        if meta.get('algorithm_version') not in ('V5-area-first','V5.2-area-first','V5.3-area-first','V5.4-area-first','V5.5-area-first','V6.0-area-first'):
             raise ValueError(f'{path.name}: V5 capture required')
         with np.load(path,allow_pickle=False) as data:
             masks,labels,conf=data['masks'],data['class_ids'],data['confidences']

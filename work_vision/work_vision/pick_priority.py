@@ -72,11 +72,13 @@ def sort_area_priority(detections,result):
     return sorted(detections, key=key)
 
 
-def area_return_reason(c, *, allow_unknown_fallback=True):
-    """Empty string = passes the selected vision screen, NOT collision certification."""
+def area_gate_reason(c, *, allow_unknown_fallback=True):
+    """Area eligibility only; independent of PCA, Depth and mask clearance."""
     if c.state == State.BLOCKED.value:
         return 'probable lower tool'
     a = c.area_stats
+    if a.get('grouped_fragment_count', 0) > 1:
+        return 'grouped occlusion evidence only'
     loss = a.get('loss_fraction')
     fallback = (c.state == State.UNKNOWN.value and allow_unknown_fallback
                 and a.get('unknown_fallback_eligible', False))
@@ -89,6 +91,14 @@ def area_return_reason(c, *, allow_unknown_fallback=True):
             return 'unresolved area or possible lower tool'
     elif c.state not in (State.CLEAR.value, State.UPPER.value):
         return 'unsupported overlap state'
+    return ''
+
+
+def area_return_reason(c, *, allow_unknown_fallback=True):
+    """Empty string = passes area AND precise checks, not collision certification."""
+    reason = area_gate_reason(c, allow_unknown_fallback=allow_unknown_fallback)
+    if reason:
+        return reason
     if not c.grasp_valid:
         return c.reason or 'invalid grasp'
     if not c.heading_known:
