@@ -123,8 +123,7 @@ moveit:
 #   사람 손 쪽으로 움직이는 동작이다. 속도 제한은 아직 따로 없음 (실기 전 확인 항목)
 handoff:
   via_xy_mm: [365.0, 6.0]  # BASE TCP waypoint XY
-  scan_z_mm: 150.0          # shared waypoint and wrist scan TCP Z. 2026-12-04 300 -> 150: 손을 매트 위에 올려 두므로 예전 손 높이(매트 위 약 150)만큼 낮춤
-                            # 카메라 z = 150 + 179.4 = 329.4 -> 매트 위 손바닥(약 z 57)까지 약 272 mm (D435 최소 약 280 근처, depth 안 나오면 160 ~ 170)
+  scan_z_mm: 200.0          # shared waypoint and wrist scan TCP Z; initial trial value
   camera_over_hand: false   # true: 측정 때 손목 카메라를 손 위로 (TCP = 손 xy - 카메라 오프셋). false: TCP = 손 xy + scan_offset_xy_mm (2026-12-04)
   scan_offset_xy_mm: [-77.0, 0.0]   # camera_over_hand false 일 때 측정 자세 TCP = 상단 카메라 손 xy + 이 값 (base, mm). 2026-12-04 x 만 -77 (카메라 x 오프셋 77.8 근처, y 는 0)
   min_hand_above_table_mm: 10   # 잰 손 z 가 작업대(top_view table_z_mm)보다 이만큼 안 높으면 매트를 잰 것으로 보고 거절 (손을 매트에 올려 두므로 30 -> 10)
