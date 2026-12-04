@@ -205,7 +205,7 @@ class RobotNode(WorkNode):
                 self._watch_once()
             except Exception as e:             # 감시는 어떤 경우에도 계속한다
                 if rclpy.ok():
-                    self.get_logger().error(f'watch error: {e!r}')
+                    self.get_logger().error(f'상태 감시 오류: {e!r}')
             time.sleep(0.1)
 
     def _watch_once(self):
@@ -272,7 +272,7 @@ class RobotNode(WorkNode):
             if self.lost:
                 raise MotionError(name, self.lost, self.lost_code)
             if handle.is_cancel_requested:
-                raise MotionError(name, 'cancelled', ErrorCode.CANCELLED)
+                raise MotionError(name, '취소됨 (관제 요청)', ErrorCode.CANCELLED)
             fb = act.Feedback(stage=name, progress=progress)
             if hasattr(fb, 'log_msg'):
                 fb.log_msg = log
@@ -372,7 +372,7 @@ class RobotNode(WorkNode):
 
     def _hook(self, hook_id):
         if hook_id not in self.cfg.hooks:
-            raise MotionError('CHECK', f'unknown hook {hook_id}', ErrorCode.INVALID_REQUEST)
+            raise MotionError('CHECK', f'모르는 후크 {hook_id}', ErrorCode.INVALID_REQUEST)
         return hook_id
 
     def _board_view(self, goal):
@@ -417,7 +417,7 @@ class RobotNode(WorkNode):
     def _check_grip(self, expected_mm):
         width = float(self.motion.grip_width())
         if not abs(width - expected_mm) <= self.grip_tol:      # NaN 이면 실패가 되도록 이 순서로 비교
-            raise MotionError('GRASP', f'grip width {width:.1f}mm, expected {expected_mm:.1f}mm',
+            raise MotionError('GRASP', f'잡은 폭 {width:.1f} mm, 기대 {expected_mm:.1f} mm (허용 +-{self.grip_tol:g})',
                               ErrorCode.GRASP_FAILED)
         return width
 

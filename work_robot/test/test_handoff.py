@@ -32,6 +32,8 @@ class FakeMotion:
 
     def descend_until_contact(self, stage, name, target, vel, contact_n):
         self.calls.append((name, target[:3], vel, contact_n)); self.pos = list(target)
+        if isinstance(self.hit, Exception):
+            raise self.hit
         return self.hit
 
     def move_joints(self, name, q):
@@ -87,6 +89,18 @@ def test_handoff_goes_over_hand_down_releases_and_returns():
     assert res.received is True and h.session is None
 
 
+@pytest.mark.parametrize('why', ['handoff_down: 내려가는 중 외력값을 3 번 잇달아 읽지 못해 멈춤',
+                                 'handoff_down: 접촉 없이 목표 전에 멈춤 (40.0 mm / 0.0°, z 271.0)'])
+def test_no_force_or_not_arrived_keeps_tool_and_aborts(why):
+    """외력값이 유효하고 목표에 도착한 경우에만 연다: 그 밖에는 열지 않고 위로 빠져 중단."""
+    m, h, res, goal = run(hit=MotionError('HANDOFF', why))
+    with pytest.raises(MotionError) as e:
+        h.body(goal, res, lambda *a: None)
+    names = [c[0] for c in m.calls]
+    assert 'release' not in names and names[-1] == 'handoff_abort_up' and res.received is False
+    assert '공구를 쥔 채 중단' in e.value.message
+
+
 def test_unexpected_contact_keeps_tool_and_aborts():
     m, h, res, goal = run(hit=7.0)
     with pytest.raises(MotionError) as e:
@@ -94,4 +108,4 @@ def test_unexpected_contact_keeps_tool_and_aborts():
     names = [c[0] for c in m.calls]
     assert 'release' not in names and names[-1] == 'handoff_abort_up'          # 열지 않고 위로 빠짐
     assert m.calls[-1][1] == [455.0, -170.0, 320.0] and res.received is False
-    assert 'unexpected contact' in e.value.message
+    assert '예상치 못한 접촉' in e.value.message

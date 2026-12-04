@@ -68,7 +68,7 @@ def workspace_check(pose, bounds):
     p=vec(pose,6)
     for v,k in zip(p[:3],'xyz'):
         lo,hi=vec(bounds[k],2)
-        if not lo <= v <= hi: raise ValueError('TCP outside workspace: '+k)
+        if not lo <= v <= hi: raise ValueError(f'TCP 가 작업영역 밖: {k} {v:.1f} (범위 {bounds[k]})')
     return p
 
 def scan_pose(hand_xy, z, abc, cam_in_tool, bounds):
@@ -89,12 +89,12 @@ def transfer_poses(hand, scan_posx, cam_offset, table_z, tool_below_mm, clearanc
     hand = vec(hand, 3); scan = vec(scan_posx, 6); cam = vec(cam_offset, 3)
     cam_xy = scan[:2] + cam[:2]
     if np.linalg.norm(hand[:2] - cam_xy) > float(xy_tol_mm):
-        raise ValueError(f'hand xy {hand[:2].round(1).tolist()} is {np.linalg.norm(hand[:2] - cam_xy):.0f} mm from camera center')
+        raise ValueError(f'손 xy {hand[:2].round(1).tolist()} 가 카메라 중심에서 {np.linalg.norm(hand[:2] - cam_xy):.0f} mm 떨어짐 (허용 {float(xy_tol_mm):.0f})')
     if hand[2] < float(table_z) + 30.0:
-        raise ValueError(f'hand z {hand[2]:.1f} too close to table {float(table_z):.1f} (depth error?)')
+        raise ValueError(f'손 z {hand[2]:.1f} 가 작업대 {float(table_z):.1f} 에 너무 가까움 (depth 오류?)')
     gap = scan[2] - float(tool_below_mm) - hand[2]
     if gap < float(min_gap_mm):
-        raise ValueError(f'hand only {gap:.0f} mm below the held tool (min {float(min_gap_mm):.0f})')
+        raise ValueError(f'손이 쥔 공구 바닥보다 {gap:.0f} mm 아래뿐 (최소 {float(min_gap_mm):.0f}): 손이 너무 올라옴')
     z = hand[2] + float(tool_below_mm) + float(clearance_mm)
     over = workspace_check([hand[0], hand[1], scan[2], *scan[3:]], bounds)
     down = workspace_check([hand[0], hand[1], z, *scan[3:]], bounds)

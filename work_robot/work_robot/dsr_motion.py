@@ -736,7 +736,7 @@ class DsrMotion(Motion):
         try:
             while True:
                 if self.abort.is_set():
-                    raise MotionError(stage, 'aborted', ErrorCode.CANCELLED)
+                    raise MotionError(stage, '중단됨 (정지 요청)', ErrorCode.CANCELLED)
                 f = self._force()
                 if not (math.isnan(f) or math.isnan(start_f)):
                     d = abs(f - start_f)
@@ -900,25 +900,63 @@ class DsrMotion(Motion):
         """직선 이동 (base). vel/acc 없으면 robot.vel_slow / acc_slow."""
         self._movel(stage, name, [float(v) for v in pose], vel=vel, acc=acc)
 
-    def descend_until_contact(self, stage, name, target, vel_mm_s, contact_n):
+    def descend_until_contact(self, stage, name, target, vel_mm_s, contact_n, bad_reads=3):
         """target 까지 직선(vel_mm_s)으로 가며 외력 변화가 contact_n 을 넘으면 그 자리에서 멈춘다 (손 건네기).
-        반환: 넘은 외력 변화(N) 또는 None (목표까지 감)."""
+        반환: 넘은 외력 변화(N) = 접촉, 또는 None = 외력을 계속 읽으며 목표 자세에 도착함.
+        그 밖에는 MotionError (그리퍼를 열면 안 되는 경우):
+          - 시작 전 외력값을 못 읽음 -> 움직이지 않음
+          - 내려가는 중 외력값을 bad_reads 번 잇달아 못 읽음 -> 정지
+          - 접촉 없이 멈췄는데 목표 자세가 아님 (중간에 멈춤)
+        (2026-12-04 리뷰: 예전에는 외력을 못 읽거나 중간에 멈춰도 '접촉 없음' 과 같은 None 을 돌려줘 그리퍼를 열 수 있었다)"""
         self._need()
         target = self.check_pose(name, [float(v) for v in target])
         v = float(vel_mm_s)
+        hit, peak, bad = None, 0.0, 0
         with self._dr_lock:
             time.sleep(0.1)
             start = self._force()
+            if not math.isfinite(start):
+                raise MotionError(stage, f'{name}: 외력값을 읽을 수 없어 내려가지 않음', ErrorCode.MOTION_FAILED)
             self._ok(stage, f'{name} amovel', self.dr.amovel(list(target), vel=[v, 30.0], acc=[2 * v, 60.0],
                                                              ref=self.dr.DR_BASE))
-            hit, peak = self._watch_force(stage, start, float(contact_n), lambda d: None)
+            time.sleep(0.15)                       # 모션 시작 전 check_motion 이 0 을 주는 것을 피한다
+            try:
+                while True:
+                    if self.abort.is_set():
+                        raise MotionError(stage, '중단됨 (정지 요청)', ErrorCode.CANCELLED)
+                    f = self._force()
+                    if not math.isfinite(f):
+                        bad += 1
+                        if bad >= bad_reads:
+                            raise MotionError(stage, f'{name}: 내려가는 중 외력값을 {bad} 번 잇달아 읽지 못해 멈춤',
+                                              ErrorCode.MOTION_FAILED)
+                    else:
+                        bad = 0
+                        d = abs(f - start)
+                        if d > float(contact_n):
+                            self.stop()
+                            hit = d
+                            break
+                        peak = max(peak, d)
+                    if self.dr.check_motion() == 0:
+                        break
+                    time.sleep(0.02)
+            except MotionError:
+                self.stop()
+                raise
+            self.dr.mwait()
         z = self.current_posx()[2]
         if hit is not None:
             self._info(f'{name}: 접촉 감지 {hit:.1f} N at z {z:.1f} (목표 대비 {z - target[2]:+.1f}) -> 그 자리에서 멈춤')
-        else:
-            self._info(f'{name}: 목표 z {target[2]:.1f} 도착 (최대 외력 변화 {peak:.1f} N)')
+            self.check_abort()
+            return hit
+        ok, dist, ang = self._reached(target)
+        if not ok:
+            raise MotionError(stage, f'{name}: 접촉 없이 목표 전에 멈춤 ({dist:.1f} mm / {ang:.1f}°, z {z:.1f})',
+                              ErrorCode.MOTION_FAILED)
+        self._info(f'{name}: 목표 z {target[2]:.1f} 도착 (최대 외력 변화 {peak:.1f} N)')
         self.check_abort()
-        return hit
+        return None
 
     def _place_until_contact(self, place):
         pl, dr = self.p['place'], self.dr

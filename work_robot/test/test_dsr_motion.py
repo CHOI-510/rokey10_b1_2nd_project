@@ -240,6 +240,33 @@ def test_descend_until_contact_stops_on_force():
     assert m.descend_until_contact('HANDOFF', 'handoff_down', [455.0, -170.0, 241.0, 0.0, 180.0, 90.0], 30.0, 6.0) is None
 
 
+def test_descend_refuses_without_valid_force_or_arrival():
+    """외력값이 유효하고 목표에 도착한 경우에만 None (= 그리퍼를 열어도 됨). 아니면 MotionError (2026-12-04 리뷰)."""
+    tgt = [455.0, -170.0, 241.0, 0.0, 180.0, 90.0]
+    m = motion(pose=[455.0, -170.0, 320.0, 0.0, 180.0, 90.0])
+    m.dr.force = lambda: None                                          # 시작 전 외력을 못 읽음 -> 움직이지 않음
+    with pytest.raises(MotionError) as e:
+        m.descend_until_contact('HANDOFF', 'handoff_down', tgt, 30.0, 5.0)
+    assert '외력' in e.value.message and m.dr.log == []
+    m = motion(pose=[455.0, -170.0, 320.0, 0.0, 180.0, 90.0])
+    calls = {'n': 0}
+
+    def flaky():                                                       # 시작값만 읽히고 내려가는 중엔 못 읽음
+        calls['n'] += 1
+        return [0.0, 0.0, 0.0] if calls['n'] == 1 else [float('nan')] * 3
+    m.dr.force = flaky
+    m.dr.busy_polls = 10
+    m.dr.amovel = (lambda orig: lambda *a, **k: (orig(*a, **k), setattr(m.dr, 'busy_polls', 10))[0])(m.dr.amovel)
+    with pytest.raises(MotionError) as e:
+        m.descend_until_contact('HANDOFF', 'handoff_down', tgt, 30.0, 5.0)
+    assert '외력' in e.value.message and m.stops
+    m = motion(pose=[455.0, -170.0, 320.0, 0.0, 180.0, 90.0])
+    m.dr.stopped_at = [455.0, -170.0, 280.0, 0.0, 180.0, 90.0]         # 접촉 없이 중간에 멈춤
+    with pytest.raises(MotionError) as e:
+        m.descend_until_contact('HANDOFF', 'handoff_down', tgt, 30.0, 5.0)
+    assert '목표 전에 멈춤' in e.value.message
+
+
 def test_table_grasp_height_from_measured_top():
     """잡는 높이 = max(작업대 + 24, 잰 윗면 - grip_depth 10 + 핑거 끝 22). 단일 · 겹친 공구를 나누지 않는다."""
     table = 27.2
