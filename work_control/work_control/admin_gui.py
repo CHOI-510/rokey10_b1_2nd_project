@@ -26,7 +26,7 @@ LEVEL_COLOR = {'INFO': '#444441', 'WARN': '#BA7517', 'ERROR': '#E24B4A'}
 VIEWS = [('top_view', '작업대 (top)'), ('robot_view', '손목 (robot)'), ('side_view', '타공판 (side)')]
 PREVIEW_W = 320                 # 미리보기 폭 (640 -> 320, 2배 축소)
 BUTTONS = [('조립 시작', 'START_ASSEMBLY'), ('조립 그만', 'END_ASSEMBLY'), ('다 했어', 'DONE'), ('다음 안내', 'NEXT_GUIDE'),
-           ('정리', 'TIDY'), ('대기 취소', 'CANCEL'), ('재개', 'RESUME'),
+           ('정리', 'TIDY'), ('대기 취소', 'CANCEL'), ('재개', 'RESUME'), ('홈 이동', 'HOME'), ('그리퍼 열기', 'RELEASE_GRIPPER'),
            ('네', 'YES'), ('아니요', 'NO'), ('점검', 'PREFLIGHT'), ('직접 확인 후 통과', 'CONFIRM_STEP')]
 
 
@@ -232,6 +232,11 @@ class AdminGui:
         if cmd == 'CONFIRM_STEP':
             if messagebox.askyesno('직접 확인', f'{step_id} 조립 상태를 눈으로 확인했나요?\n통과시키면 다음 단계로 넘어갑니다.'):
                 self.node.command(cmd, step_id)
+            return
+        if cmd == 'HOME' and not messagebox.askyesno('홈 이동', '로봇을 홈 위치로 이동할까요?'):
+            return
+        if cmd == 'RELEASE_GRIPPER' and not messagebox.askyesno(
+                '그리퍼 열기', '그리퍼를 열까요?\n잡고 있는 공구가 있으면 그 자리에서 떨어집니다. 아래를 확인하세요.'):
             return
         if cmd == 'CANCEL' and not messagebox.askyesno('대기 취소', '대기 중인 작업을 모두 취소할까요?\n(지금 하는 동작은 끊지 않습니다)'):
             return

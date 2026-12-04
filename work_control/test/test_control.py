@@ -20,7 +20,7 @@ from work_control.world import World  # noqa: E402
 from work_interfaces.msg import GraspTarget, HookState  # noqa: E402
 from work_interfaces.msg import RobotState  # noqa: E402
 from work_interfaces.srv import (CaptureImage, InspectBoard, JobCommand, JudgeAssembly,  # noqa: E402
-                                 LocateHang, LocateTools, ParseCommand)
+                                 LocateHang, LocateTools, ParseCommand, ReleaseGripper)
 from work_control.startup import PROCESSES, config_problems  # noqa: E402
 from work_control.robot_monitor import RobotMonitor  # noqa: E402
 
@@ -88,6 +88,7 @@ def node():
     n.at_pose, n.checking, n.blocked_by_preflight, n._preflight_request = None, False, False, None
     n.preflight_items, n.preflight_state, n.control_id, n.closing = [], '', 'C1', threading.Event()
     n.robot_safety, n.safety_blocked = 'NORMAL', False
+    n.releasing, n._spawn = False, lambda fn: fn()      # 그리퍼 열기는 스레드 없이 바로
     n.said, n.results, n.text_results, n.text_seq = [], [], [], 0
     n.text_pub = NS(publish=n.text_results.append)
     n.announce = lambda text, job_id='': n.said.append(text)
@@ -101,6 +102,57 @@ def node():
 
 def cmd(n, command, item=''):
     return n.on_command(JobCommand.Request(command=command, item_id=item, source='test'), JobCommand.Response())
+
+
+def test_home_text_always_asks_then_moves_home(node):
+    node.io.responses = [ParseCommand.Response(success=True, command='HOME', confidence=1.0)]
+    node._interpret('홈으로 가', 'admin', node.stop_seq)
+    assert node.pending is not None and node.io.sent == 0          # 확신 1.0 이어도 되묻는다
+    assert cmd(node, 'YES').accepted
+    node._worker_step()
+    assert [g.pose_name for g in node.io.moves] == ['home']
+    assert node.results[-1].reason == 'home_reached'
+
+
+def test_home_refused_while_work_waits_or_gripper_not_empty(node):
+    node.sched.submit(Job(JobKind.FETCH, 'hammer'))
+    assert not cmd(node, 'HOME').accepted and len(node.sched.snapshot()[1]) == 1
+    assert 'HOME' not in node.allowed(cn.ControlState.READY)
+    node.sched.cancel()
+    node.robot.reason = '그리퍼가 빈 상태가 아니에요 (HOLDING)'
+    assert not cmd(node, 'HOME').accepted and not node.sched.snapshot()[1]
+
+
+def test_release_gripper_works_while_stopped(node):
+    """멈춘 채 공구를 쥐고 있으면 재개가 안 된다 -> 멈춘 상태에서도 그리퍼를 열 수 있어야 한다"""
+    node.stopped, node.hold_reason = True, 'STOP'
+    assert 'RELEASE_GRIPPER' in node.allowed(cn.ControlState.STOPPED)
+    node.io.responses = [ReleaseGripper.Response(success=True, message='열림', grip='EMPTY')]
+    r = cmd(node, 'RELEASE_GRIPPER')
+    assert r.accepted and isinstance(node.io.requests[-1], ReleaseGripper.Request)
+    assert node.said[-1] == '그리퍼를 열었어요.' and not node.releasing
+    assert node.stopped                                              # 여는 것만. 재개는 사람이 따로
+
+
+def test_release_gripper_refused_during_work_or_pendant_stop(node):
+    node.sched.submit(Job(JobKind.FETCH, 'hammer'))
+    node.sched.next()                                                # 지금 하는 작업이 있는 상태
+    assert not cmd(node, 'RELEASE_GRIPPER').accepted and not node.io.requests
+    node.sched.finish()
+    node.robot_safety = 'EMERGENCY_STOP'
+    assert not cmd(node, 'RELEASE_GRIPPER').accepted and not node.io.requests
+
+
+def test_release_gripper_failure_is_reported(node):
+    node.io.responses = [CallError(ErrorCode.TIMEOUT, names.RELEASE_GRIPPER)]
+    assert cmd(node, 'RELEASE_GRIPPER').accepted
+    assert node.said[-1].startswith('그리퍼를 열지 못했어요') and not node.releasing
+
+
+def test_release_gripper_text_always_asks(node):
+    node.io.responses = [ParseCommand.Response(success=True, command='RELEASE_GRIPPER', confidence=1.0)]
+    node._interpret('그리퍼 열어', 'voice', node.stop_seq)
+    assert node.pending is not None and not any(isinstance(q, ReleaseGripper.Request) for q in node.io.requests)
 
 
 def started(n):

@@ -31,6 +31,14 @@ def hold(reason, pause=False):
     raise TaskEnd(Outcome.HOLD, reason, pause)
 
 
+def run_home(ctx):
+    """HOME: 사람이 요청한 홈 이동. 이미 홈이라고 기억해도 다시 보낸다 (그 사이 손으로 옮겼을 수 있다)."""
+    ctx.node.at_pose = None
+    ctx.move_to('home')
+    ctx.announce('홈 위치에 도착했어요.')
+    return Outcome.PASS, 'home_reached'
+
+
 class TaskContext:
     def __init__(self, node, job, aborted=lambda: False):
         self.node, self.job = node, job

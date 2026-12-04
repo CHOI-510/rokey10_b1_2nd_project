@@ -29,7 +29,7 @@ from work_common.types import SAFETY_HALT, Origin, RobotGrip, RobotMotion, Robot
 from work_interfaces.action import MoveTo, PickPlace, HandOff
 from .handoff import Handoff
 from work_interfaces.msg import RobotState
-from work_interfaces.srv import RecoverRobot, SelfCheck
+from work_interfaces.srv import RecoverRobot, ReleaseGripper, SelfCheck
 
 from .dsr_motion import DsrMotion             # <- 팀원 코드로 교체할 곳 (로봇 담당 구현)
 from .motion import MotionError
@@ -48,6 +48,7 @@ class RobotNode(WorkNode):
         self.motion = DsrMotion(self, self.cfg)
         self.motion.check_pose = lambda name, posx: self._check_point(name, posx, 6)   # 계산한 자세의 작업영역 검사
         self.lock, self.busy = threading.Lock(), False
+        self.releasing = False                 # 그리퍼 열기 중 (goal 을 받지 않는다)
         rc = self.cfg.load('robot')
         self.workspace, self.max_width = rc['workspace_mm'], rc['gripper']['max_width_mm']
         self.grip_tol = rc['gripper']['grip_ok_tolerance_mm']
@@ -68,6 +69,8 @@ class RobotNode(WorkNode):
         self._servers.append(ActionServer(self, HandOff, names.HANDOFF, self.handoff.execute, **kw))
         self.create_service(SelfCheck, names.CHECK_ROBOT, self.on_check, callback_group=ReentrantCallbackGroup())
         self.create_service(RecoverRobot, names.RECOVER_ROBOT, self.on_recover, callback_group=ReentrantCallbackGroup())
+        self.create_service(ReleaseGripper, names.RELEASE_GRIPPER, self.on_release_gripper,
+                            callback_group=ReentrantCallbackGroup())
         # executor 가 막혀도 감시는 돌도록 타이머가 아닌 스레드로 (막히면 신호도 못 받으므로 멈추게 된다)
         self.closing = threading.Event()
         self._watcher = threading.Thread(target=self._watch_loop, daemon=True)
@@ -174,10 +177,37 @@ class RobotNode(WorkNode):
         res.safety = safety.value
         return res
 
+    def on_release_gripper(self, _req, res):
+        """그리퍼만 연다 (팔은 움직이지 않음). 쥔 공구는 떨어진다. 동작 중·비상정지·보호 정지면 하지 않는다."""
+        safety, detail = self._safety()
+        with self.lock:
+            if self.busy or self.releasing:
+                problem = '동작 중에는 하지 않음'
+            elif safety in (RobotSafety.EMERGENCY_STOP, RobotSafety.SAFETY_STOP):
+                problem = f'{safety.value}({detail}) 는 펜던트에서 먼저 해제해야 함'
+            else:
+                problem, self.releasing = '', True
+        if problem:
+            res.message = problem
+        else:
+            self.event('그리퍼 열기 (팔은 움직이지 않음)', 'WARN', 'GRIPPER')
+            try:
+                self.motion.release()
+                res.success, res.message = True, '그리퍼 열림'
+            except NotImplementedError:
+                res.message = 'Motion.release 미구현'
+            except Exception as e:
+                res.message = f'그리퍼 열기 실패: {getattr(e, "message", e)!s}'
+            finally:
+                with self.lock:
+                    self.releasing = False
+        res.grip = self._state()[1].value
+        return res
+
     def on_goal(self, _goal):
         safety, detail = self._safety()        # 펜던트 비상정지 등이면 받지 않는다
         with self.lock:                        # 확인과 예약을 한 번에 (동시에 온 goal 둘 다 받지 않게)
-            if self.busy:
+            if self.busy or self.releasing:
                 return GoalResponse.REJECT
             halted = f'로봇 {safety.value} ({detail})' if safety in SAFETY_HALT else ''
             problem = halted or self.watch.start()

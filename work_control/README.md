@@ -60,7 +60,16 @@ ros2 run work_control cli resume                 # 멈춘 이유를 고친 뒤
 ros2 run work_control cli request 드라이버       # 공구 건네기
 ros2 run work_control cli start | done | guide | end | tidy | stop | cancel [공구]
 ros2 run work_control cli say 망치 줘             # 음성처럼 문장으로 (되물으면 cli yes / no)
+ros2 run work_control cli home                   # 홈 자세로 (작업·점검이 없고 그리퍼가 비었을 때)
+ros2 run work_control cli release                # 그리퍼만 열기 (멈춰 있어도 됨. 쥔 공구는 떨어짐)
 ```
+
+### 홈 이동 · 그리퍼 열기
+- **HOME**: 관제 화면 [홈 이동], `cli home`, 음성 "홈으로 가". 작업·점검이 없고 로봇이 멈춰 있고 그리퍼가 비었을 때만 받는다. 기존 `MoveTo('home')` 로 움직인다.
+- **RELEASE_GRIPPER**: 관제 화면 [그리퍼 열기], `cli release`, 음성 "그리퍼 열어". 팔은 움직이지 않고 그리퍼만 연다 (`/work/robot/release_gripper`).
+  **멈춘(STOPPED) 상태에서도 받는다.** 공구를 쥔 채 멈추면 재개 조건(그리퍼 비어 있음)을 못 채우므로, 열고 나서 재개한다.
+  지금 하는 작업이 있거나(멈추지 않았는데 대기 작업이 있어도) 비상정지·보호 정지면 거절한다.
+- 둘 다 음성(문장)으로 오면 확신이 높아도 **항상 되묻고**, 관제 화면 버튼은 확인 창을 띄운다. "~하지 마" 같은 부정문은 명령으로 보지 않는다.
 
 ## 로그 읽기
 launch 콘솔과 관제 모니터 로그 창에 `[단계] 내용 (job=..)` 으로 나온다. 관제가 파트에 보낸 요청과 결과는 `[CALL]` 한 줄씩:

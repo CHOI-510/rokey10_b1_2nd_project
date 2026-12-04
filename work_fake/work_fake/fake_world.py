@@ -59,7 +59,7 @@ from std_msgs.msg import String
 from work_interfaces.action import HandOff, MoveTo, PickPlace
 from work_interfaces.msg import GraspTarget, HookState, RobotState, ViewCheck
 from work_interfaces.srv import (CaptureImage, CheckVision, InspectBoard, JudgeAssembly, LocateHand, LocateHandDepth,
-                                 LocateHang, LocateTools, RecoverRobot, SelfCheck)
+                                 LocateHang, LocateTools, RecoverRobot, ReleaseGripper, SelfCheck)
 
 
 class FakeWorld(WorkNode):
@@ -140,6 +140,7 @@ class FakeWorld(WorkNode):
                 self._servers.append(ActionServer(self, HandOff, names.HANDOFF, self.handoff, **kw))
             self.create_service(SelfCheck, names.CHECK_ROBOT, self.check_robot, callback_group=g)
             self.create_service(RecoverRobot, names.RECOVER_ROBOT, self.recover_robot, callback_group=g)
+            self.create_service(ReleaseGripper, names.RELEASE_GRIPPER, self.release_gripper, callback_group=g)
         self.add_on_set_parameters_callback(self._on_params)
         self.event(f'fake world ready (scenario={self.scenario}, vision={provide_vision}, '
                    f'robot={provide_robot}, judge={provide_judge}, hands={provide_hands}) hooks={self.hooks}')
@@ -168,6 +169,24 @@ class FakeWorld(WorkNode):
     def _release_estop(self):
         if self.safety == RobotSafety.EMERGENCY_STOP:
             self._set_safety(RobotSafety.SAFE_OFF, '비상정지 버튼을 풂')
+
+    def release_gripper(self, _req, res):
+        """그리퍼만 연다. 쥔 공구는 작업대에 떨어진 것으로 둔다. 실제 로봇 노드와 같은 거절 규칙."""
+        with self.lock:
+            return self._release_gripper(res)
+
+    def _release_gripper(self, res):
+        if self.busy:
+            res.message = '동작 중에는 하지 않음'
+        elif self.safety in (RobotSafety.EMERGENCY_STOP, RobotSafety.SAFETY_STOP):
+            res.message = f'{self.safety.value} 는 펜던트에서 먼저 해제해야 함'
+        else:
+            if self.held:
+                self.table[self.held] = (400.0, 0.0)
+                self.held = ''
+            res.success, res.message = True, 'fake: 그리퍼 열림'
+        res.grip = (RobotGrip.HOLDING if self.held else RobotGrip.EMPTY).value
+        return res
 
     def recover_robot(self, _req, res):
         """SAFE_OFF 면 서보를 켠 것처럼 NORMAL 로. 실제 로봇 노드와 같은 규칙."""

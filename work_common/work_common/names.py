@@ -31,6 +31,7 @@ CHECK_ROBOT = '/work/robot/check'
 CHECK_ASSEMBLY = '/work/assembly/check'
 CHECK_HANDS = '/work/hands/check'
 RECOVER_ROBOT = '/work/robot/recover'     # SAFE_OFF 서보 다시 켜기 (움직이지 않음)
+RELEASE_GRIPPER = '/work/robot/release_gripper'   # 그리퍼만 열기 (팔은 움직이지 않음)
 
 # actions
 MOVE_TO = '/work/robot/move_to'

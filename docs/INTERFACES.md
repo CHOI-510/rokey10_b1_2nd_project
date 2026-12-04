@@ -79,6 +79,7 @@
 | `/work/vision/check` | `CheckVision` | 비전 | 카메라별 영상·depth·보정값·ROI (점검용, 검출 안 함) |
 | `/work/robot/check` · `/work/assembly/check` | `SelfCheck` | 로봇 · 조립 판단 | 움직이지 않는 자체 점검 → `problems` / `warnings` |
 | `/work/robot/recover` | `RecoverRobot` | 로봇 | `SAFE_OFF`(서보 꺼짐)일 때만 서보를 다시 켠다. 움직이지 않음. 관제가 RESUME 때만 부름 |
+| `/work/robot/release_gripper` | `ReleaseGripper` | 로봇 | 그리퍼만 연다 (팔은 안 움직임, 쥔 공구는 떨어짐). 동작 중·비상정지·보호 정지면 거절. 관제가 `RELEASE_GRIPPER` 명령 때만 부름 (멈춰 있어도 됨) |
 
 관제만 부르는 것: 비전·손·조립 판단·로봇·`ParseCommand`. 비전 응답에는 모두 `success · error_code · reason · origin · stamp` 가 있다.
 

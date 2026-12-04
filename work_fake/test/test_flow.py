@@ -17,7 +17,7 @@ from work_control.tasks import assembly  # noqa: E402
 from work_control.world import World  # noqa: E402
 from work_fake.fake_world import FakeWorld  # noqa: E402
 from work_interfaces.srv import (CaptureImage, InspectBoard, JobCommand, JudgeAssembly,
-                                 LocateHang, LocateTools)  # noqa: E402
+                                 LocateHang, LocateTools, ReleaseGripper)  # noqa: E402
 
 
 def make_world(scenario='normal'):
@@ -52,6 +52,7 @@ class FakeIo:
             names.LOCATE_HANG: (w.locate_hang, LocateHang.Response),
             names.CAPTURE_IMAGE: (w.capture_image, CaptureImage.Response),
             names.JUDGE_ASSEMBLY: (w.judge, JudgeAssembly.Response),
+            names.RELEASE_GRIPPER: (w.release_gripper, ReleaseGripper.Response),
         }
         self.actions = {names.MOVE_TO: w.move_to, names.PICK_PLACE: w.pick_place}
 
@@ -103,6 +104,7 @@ def make_control(w):
     n.preflight_items, n.preflight_state, n.control_id, n.closing = [], '', 'C1', threading.Event()
     n.handoff_enabled = False
     n.robot_safety, n.safety_blocked = 'NORMAL', False
+    n.releasing, n._spawn = False, lambda fn: fn()      # 그리퍼 열기는 스레드 없이 바로
     n.said, n.results = [], []
     n.announce = lambda text, job_id='': n.said.append(text)
     n.event = lambda *a, **k: None
@@ -153,3 +155,22 @@ def test_heading_unknown_tool_is_left_on_table():
     assert 'cutter' in w.table and not n.stopped and not w.held
     stows = [r for r in results(n) if r[0] == 'STOW' and r[1] == 'cutter']
     assert stows and all(r[2] == 'HOLD' and r[3] == 'heading_unknown_near_table:cutter' for r in stows)
+
+
+def test_stopped_holding_tool_needs_gripper_release_before_resume():
+    """멈춘 채 공구를 쥐고 있으면 재개가 거절된다 -> 그리퍼 열기 -> 재개"""
+    w = make_world()
+    n = make_control(w)
+    w.held, n.stopped, n.hold_reason = 'hammer', True, 'STOP'
+    assert not command(n, 'RESUME').accepted
+    assert command(n, 'RELEASE_GRIPPER').accepted
+    assert w.held == '' and 'hammer' in w.table and n.said[-1] == '그리퍼를 열었어요.'
+    assert command(n, 'RESUME').accepted and not n.stopped
+
+
+def test_home_moves_fake_robot_home():
+    w = make_world()
+    n = make_control(w)
+    assert command(n, 'HOME').accepted
+    run_all(n)
+    assert w.pose == 'home' and results(n)[-1][3] == 'home_reached'
