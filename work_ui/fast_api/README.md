@@ -284,3 +284,24 @@ UI와 work_hands는 직접 영상에 대해 마지막 ID 이후 새 프레임이
 `X-Camera-Wait-S`는 서버가 새 프레임을 기다린 시간이며, 클라이언트는 이를 네트워크 지연과 구분한다.
 카메라별 독립 요청이라 느린 카메라 하나가 다른 카메라의 FPS를 제한하지 않는다.
 수신·표시·추론 속도는 실제 송신 FPS, 디코딩 및 CPU/화면 처리 성능에 따라 달라진다.
+
+## 채팅 공구 요청 → 관제
+
+Next.js가 `POST /api/command`로 확정된 공구 요청을 보내면, FastAPI는 기존 공유 rosbridge 연결에서
+`/work/job_command` 서비스를 `source: ui`로 호출합니다. 새 WebSocket 연결이나 별도 launch는 만들지 않습니다.
+
+- `GET /api/status`: `status`, `age_s`, `connected`, `announce` 반환. `/work/control_status`와 `/work/announce`를 구독합니다.
+- `POST /api/command`: `{request_id: UUID, command: "REQUEST_TOOL", item_id: "screwdriver", text: "드라이버 가져와"}`
+- `POST /api/stop`: 상태의 신선도와 무관하게 `/work/emergency_stop`에 정지를 요청합니다.
+- 공구 요청은 관제 상태가 2초 이내이고 `allowed_commands`에 허용되며 `robot_safety == NORMAL`일 때만 전달합니다.
+- 서비스 응답 제한은 전송을 포함해 1.5초입니다. 시간 초과·연결 끊김은 접수 여부 미확인(`reply: unknown`)이며 재연결 후 자동 실행하지 않습니다.
+- 관제·로봇 코드는 수정하지 않습니다. 실제 파지·이동·전달은 기존 관제 FETCH와 로봇 노드가 수행합니다.
+
+FastAPI를 재시작해 새 라우터를 적용하세요. `ROSBRIDGE_URL`은 관제 rosbridge 주소를 사용하고,
+기존 실행과 마찬가지로 `--workers 1`로 실행합니다. 실제 실행 전 관제 화면에서 준비/안전 상태를 확인하세요.
+
+네트워크·로봇 없이 모의 검증:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -p test_control_api.py
+```

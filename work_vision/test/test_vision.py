@@ -175,6 +175,13 @@ def vision():
     n = VisionNode.__new__(VisionNode)                                 # ROS 통신 없이 로직만
     n.cfg = Config()
 
+    # Synthetic area reference for the 500 mm test camera pose, never production values.
+    area = int(_hammer().mask.sum())
+    n.cfg.load('cameras')['table_overlap'] = dict(mode='guard', settings=dict(
+        capture_height_mm=500.0-float(n.cfg.cameras['top_view']['table_z_mm']),
+        reference_k=[600.,600.,320.,240.],
+        reference_areas={key: dict(median_px=area, low_px=area*.95, high_px=area*1.05) for key in n.cfg.tools}))
+
     # Synthetic calibration for Hang V4 tests only.
     n.cfg.load('cameras')['hang'] = dict(
         validated=True,
@@ -240,6 +247,20 @@ def vision():
 
 def find(n, view='top_view', **kw):
     return n.locate(LocateTools.Request(view_id=view, **kw), LocateTools.Response())
+
+
+def test_table_guard_preview_highlights_original_detection(vision):
+    vision.depth_image = _table_depth(vision.cfg, vision.dets[0].mask)
+    previews = []
+    vision.publish_preview = lambda *args: previews.append(args)
+
+    result = find(vision, 'robot_view', has_capture_posx=True,
+                  capture_posx=[400.0, 0.0, 500.0, 0.0, 180.0, 0.0])
+
+    assert result.success and [target.class_id for target in result.targets] == ['hammer']
+    [(view, _, detections, selected, operation, _)] = previews
+    assert view == 'robot_view' and operation == 'RGB-D GUARD'
+    assert len(detections) == 1 and selected == {id(detections[0])}
 
 
 @pytest.mark.parametrize('view', ['top_view', 'side_view', 'robot_view'])

@@ -1042,13 +1042,18 @@ def test_handed_tool_moved_away_from_drop_spot_is_fetched(node):
     assert node.io.picks[-1].pick_from == 'TABLE'
 
 
-def test_tidy_picks_up_tool_at_drop_spot(node):
+@pytest.mark.parametrize('vision_order', [False, True])
+def test_tidy_picks_up_tool_at_drop_spot(node, vision_order):
     """정리: 놓는 자리(예전 트레이)의 공구도 작업대 공구로 보고 STOW 를 등록한다"""
     tray = node.cfg.poses['tray']
     node.world.set_tool('hammer', ToolLocation.HANDED, 'tray')
+    node.cfg.control['tidy']['vision_order'] = vision_order
+    node.cfg.load('cameras')['table_overlap']['mode'] = 'guard'
     node.io.responses = [_locate_with(_hammer(x=tray[0]))]
+    if vision_order:
+        node.io.responses.append(_above(x=tray[0]))
     out = tidy.run_tidy(TaskContext(node, Job(JobKind.TIDY, 'user', 'admin', {'round': 0})))
-    assert out == (Outcome.PASS, 'stow_queued:1')
+    assert out == (Outcome.PASS, 'stow_queued:hammer' if vision_order else 'stow_queued:1')
     assert node.sched.pending_items(JobKind.STOW) == ['hammer']
 
 

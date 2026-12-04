@@ -71,7 +71,8 @@ export default function WorkFooter({ instruction, context, adminRequested, voice
             <p role="status" className="text-sm text-gray-500">로키가 답변하고 있어요…</p>
           </>}
         </div>
-        {chat.error && <p role="alert" className="mt-2 text-sm text-red-700">{chat.error} 입력한 내용은 유지됩니다.</p>}
+        {/* {chat.saved && !chat.busy && <p role="status" className="mt-2 text-sm text-emerald-700">✓ 채팅이 DB에 저장되었습니다.</p>}
+        {chat.error && <p role="alert" className="mt-2 text-sm text-red-700">{chat.error} 입력한 내용은 유지됩니다.</p>} */}
         <form onSubmit={submit} className="mt-3">
           <label htmlFor="assistant-message" className="sr-only">로키에게 보낼 메시지</label>
           <div className="flex items-end gap-2">

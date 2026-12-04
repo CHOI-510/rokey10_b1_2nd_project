@@ -47,7 +47,7 @@ class HandsTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(status['available'])
                     self.assertEqual(status['observation']['hands'][0]['handedness'],'Right')
                     self.assertIs(app.state.hands_service.rosbridge,bridge)
-                    self.assertEqual(len(bridge._subscriptions),3)
+                    self.assertEqual(len(bridge._subscriptions),5)
                     app.state.hands_service.clock=lambda: app.state.hands_service.valid_until+1
                     status=(await http.get('/api/hands')).json()
                     self.assertFalse(status['available'])
@@ -69,7 +69,7 @@ class HandsTests(unittest.IsolatedAsyncioTestCase):
                     service.receive_frame('ROBOT GRIPPER',message)
                     third=await http.get('/api/cameras/ROBOT%20GRIPPER/frame')
                     self.assertNotEqual(first.headers['x-camera-frame-id'],third.headers['x-camera-frame-id'])
-                    self.assertEqual(len(bridge._subscriptions),3)
+                    self.assertEqual(len(bridge._subscriptions),5)
 
     async def test_fault_and_hand_not_found_voice_stay_separate(self):
         for state,expected in [('model_error','Python'),('camera_waiting','카메라'),('hand_not_found','손이 인식되지')]:

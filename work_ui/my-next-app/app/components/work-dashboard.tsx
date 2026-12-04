@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import CameraPanel from "./camera-panel";
 import WorkFooter from "./work-footer";
+import { useControlStatus } from "../lib/control/use-control-status";
 import { useVoiceSession } from "../lib/voice/use-voice-session";
 
 const steps = [
@@ -29,33 +30,26 @@ function Clock() {
   );
 }
 
-function TaskCard({ stopped, completed }: { stopped: boolean; completed: boolean }) {
-  return (
-    <section aria-labelledby="task-heading" className={`rounded-2xl border-2 p-4 lg:p-5 ${stopped ? "border-red-300 bg-red-50" : "border-amber-300 bg-amber-50"}`}>
-      <h2 id="task-heading" className={`text-sm font-bold tracking-wider ${stopped ? "text-red-700" : "text-amber-800"}`}>지금 하는 일</h2>
-      <div className="mt-4 flex flex-wrap items-center gap-2 lg:mt-3">
-        <p className="text-[24px] font-extrabold leading-tight lg:text-[26px]">{stopped ? "작업이 중지되었어요" : completed ? "조립 작업 완료" : "드라이버 가져오는 중"}</p>
-        <span className="hidden rounded-md bg-amber-200 px-2 py-1 text-xs font-bold text-amber-800 lg:inline-block">{completed ? "DONE" : stopped ? "STOP" : "FETCH"}</span>
-      </div>
-      <ol aria-label="공구 전달 진행 상황" className="mt-4 flex items-center gap-2 text-sm lg:mt-3">
-        <li className="shrink-0 font-bold text-emerald-700">✓ 찾기</li>
-        <li aria-hidden="true" className="h-[3px] flex-1 bg-amber-500" />
-        <li className="shrink-0 font-bold text-amber-700">● 집기</li>
-        <li aria-hidden="true" className={`h-[3px] flex-1 ${completed ? "bg-emerald-500" : "bg-gray-200"}`} />
-        <li className={`shrink-0 ${completed ? "font-bold text-emerald-700" : "text-gray-500"}`}>{completed ? "✓" : "○"} 놓기</li>
-      </ol>
-      <p className="mt-3 border-t border-amber-200 pt-3 text-sm text-gray-500 lg:hidden">다음: 공구 정리 2건 (스패너, 망치)</p>
-    </section>
-  );
+function TaskCard({ title, detail }: { title: string; detail: string }) {
+  return <section aria-labelledby="task-heading" className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 lg:p-5">
+    <h2 id="task-heading" className="text-sm font-bold text-amber-800">지금 하는 일</h2>
+    <p className="mt-3 text-2xl font-extrabold">{title}</p>
+    <p className="mt-3 text-sm text-gray-600">{detail}</p>
+  </section>;
 }
 
 export default function WorkDashboard() {
   const voice = useVoiceSession();
   const [step, setStep] = useState(2);
-  const [stopped, setStopped] = useState(false);
+  const control = useControlStatus();
+  const stopped = control.status?.state === "STOPPED";
+  const toolNames: Record<string, string> = { screwdriver: "드라이버", hammer: "망치", wrench: "스패너", cutter: "커터" };
+  const currentJob = control.status?.has_current_job ? control.status.current_job : null;
+  const taskTitle = !control.online ? "관제 연결 끊김" : stopped ? "작업 중지" : currentJob ? `${toolNames[currentJob.item_id] ?? currentJob.item_id} · ${currentJob.kind}` : "요청 대기 중";
+  const queue = control.online && Array.isArray(control.status?.queue) ? control.status.queue : [];
   const [completed, setCompleted] = useState(false);
   const [adminRequested, setAdminRequested] = useState(false);
-  const instruction = stopped ? "작업을 중지했어요. 작업 상태를 확인한 뒤 다시 시작해 주세요." : completed ? "모든 조립 단계를 마쳤어요. 수고하셨습니다." : "드라이버 먼저 가져다드릴게요. 정리는 그다음에 이어서 할게요.";
+  const instruction = !control.online ? "관제 연결 끊김 (보이는 상태는 옛날 값)" : control.status?.last_announce || "공구 요청을 입력하고 보내기를 눌러 주세요.";
 
   function advanceStep() {
     if (step < 3) setStep(step + 1);
@@ -69,28 +63,27 @@ export default function WorkDashboard() {
         <Clock />
         <span className={`flex items-center gap-2 whitespace-nowrap rounded-full px-3 py-2 text-sm font-bold lg:px-4 lg:text-base ${stopped ? "bg-red-100 text-red-800" : completed ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"}`}>
           <span className={`size-2.5 rounded-full ${stopped ? "bg-red-600" : completed ? "bg-emerald-600" : "bg-amber-700"}`} />
-          {stopped ? "중지됨" : completed ? "완료" : "작업 중"}<span className="hidden xl:inline"> · {stopped ? "STOPPED" : completed ? "DONE" : "BUSY"}</span>
+          {!control.online ? "연결 끊김" : control.status?.state}<span className="hidden xl:inline"> · {control.status?.mode ?? "UNKNOWN"}</span>
         </span>
         <div className="order-last grid w-full grid-cols-2 gap-2.5 lg:order-none lg:ml-auto lg:flex lg:w-auto lg:gap-3">
-          <button type="button" onClick={advanceStep} disabled={stopped || completed} className="min-h-14 rounded-xl bg-blue-600 px-6 text-lg font-bold text-white transition-colors hover:bg-blue-700 disabled:bg-gray-500 lg:min-w-28">{completed ? "완료했어요" : "작업 완료"}</button>
-          <button type="button" onClick={() => setAdminRequested(!adminRequested)} aria-pressed={adminRequested} className="min-h-14 rounded-xl border-2 border-gray-300 bg-white px-4 text-lg font-bold text-gray-900 transition-colors hover:bg-gray-100 lg:min-w-36">{adminRequested ? "호출 취소" : "관리자 호출"}</button>
+          <button type="button" onClick={advanceStep} disabled={!control.online || stopped || completed} className="min-h-14 rounded-xl bg-blue-600 px-6 text-lg font-bold text-white transition-colors hover:bg-blue-700 disabled:bg-gray-500 lg:min-w-28">{completed ? "완료했어요" : "작업 완료"}</button>
+          <button type="button" onClick={() => setAdminRequested(!adminRequested)} disabled={!control.online} aria-pressed={adminRequested} className="min-h-14 rounded-xl border-2 border-gray-300 bg-white px-4 text-lg font-bold text-gray-900 transition-colors hover:bg-gray-100 lg:min-w-36">{adminRequested ? "호출 취소" : "관리자 호출"}</button>
         </div>
         <div className="ml-auto flex shrink-0 items-center lg:ml-0">
-          <button onClick={() => setStopped(!stopped)} aria-label={stopped ? "UI 작업 다시 시작" : "UI 작업 중지"} className={`min-h-14 min-w-[96px] shrink-0 rounded-xl border-[3px] px-4 text-[23px] font-black tracking-wider transition-colors sm:min-w-[120px] lg:min-w-[140px] ${stopped ? "border-emerald-300 bg-emerald-600 hover:bg-emerald-700" : "border-red-300 bg-red-600 hover:bg-red-700"}`}>
-            {stopped ? "재시작" : "STOP"}
-          </button>
+          <button type="button" onClick={() => void control.stop()} aria-label="관제 긴급 정지 요청" className="min-h-14 min-w-[96px] shrink-0 rounded-xl border-[3px] border-red-300 bg-red-600 px-4 text-[23px] font-black tracking-wider text-white hover:bg-red-700 sm:min-w-[120px] lg:min-w-[140px]">STOP</button>
         </div>
       </header>
+      {control.stopError && <p role="alert" className="rounded-xl bg-red-100 p-4 font-bold text-red-800">{control.stopError}</p>}
 
       <div className="grid flex-1 gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1.53fr)_minmax(0,1fr)] lg:grid-rows-[auto_auto_1fr]">
-        <div className="lg:col-start-2 lg:row-start-1"><TaskCard stopped={stopped} completed={completed} /></div>
+        <div className="lg:col-start-2 lg:row-start-1"><TaskCard title={taskTitle} detail={control.online ? control.status?.hold_reason || control.status?.last_announce || "관제 상태 수신 중" : "관제 연결 끊김 (보이는 상태는 옛날 값)"} /></div>
         <CameraPanel stopped={stopped} />
         <section aria-labelledby="queue-heading" className="hidden rounded-2xl bg-white p-5 lg:col-start-2 lg:row-start-2 lg:block">
-          <div className="mb-2 flex justify-between text-sm font-bold text-gray-600"><h2 id="queue-heading">다음 순서</h2><span>대기 2건</span></div>
+          <div className="mb-2 flex justify-between text-sm font-bold text-gray-600"><h2 id="queue-heading">다음 순서</h2><span>대기 {queue.length}건</span></div>
           <ol className="space-y-2">
-            {["스패너", "망치"].map((tool, index) => <li key={tool} className="flex items-center gap-3 text-base"><span className="text-gray-500">{index + 1}</span>공구 정리 · {tool}<span className="ml-auto font-mono text-xs text-gray-500">TIDY</span></li>)}
+            {queue.map((job, index) => <li key={job.job_id} className="flex items-center gap-3 text-base"><span className="text-gray-500">{index + 1}</span>{toolNames[job.item_id] ?? job.item_id}<span className="ml-auto text-xs text-gray-500">{job.kind}</span></li>)}
           </ol>
-          <p className="mt-3 text-xs text-gray-500">↑ 드라이버 요청이 먼저 들어가 정리를 뒤로 미뤘어요</p>
+          {!queue.length && <p className="mt-3 text-sm text-gray-500">대기 중인 작업이 없습니다.</p>}
         </section>
         <section aria-labelledby="assembly-heading" className="flex min-w-0 flex-col rounded-2xl bg-white p-4 lg:col-start-2 lg:row-start-3 lg:p-5">
           <div className="flex items-center justify-between gap-3">

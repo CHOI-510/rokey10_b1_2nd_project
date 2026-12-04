@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import os
+from uuid import uuid4
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -46,6 +47,7 @@ class RosbridgeClient:
         self._socket = None
         self._task: asyncio.Task | None = None
         self._advertised: set[str] = set()
+        self._service_calls: dict[str, asyncio.Future] = {}
 
     async def start(self):
         """백그라운드에서 연결을 시도하며, ROS 연결 여부와 관계없이 앱을 시작한다."""
@@ -125,6 +127,27 @@ class RosbridgeClient:
             except ConnectionClosed:
                 return False
 
+    async def call_service(self, service: str, args: dict, timeout: float = 1.5) -> dict:
+        """요청별 응답을 연결한다. 시간 초과·재연결 시 명령을 자동 재전송하지 않는다."""
+        if service not in {"/work/job_command", "/work/emergency_stop"}:
+            raise ValueError("허용되지 않은 관제 서비스")
+        call_id = f"ui-service:{uuid4()}"
+        future = asyncio.get_running_loop().create_future()
+        try:
+            async with asyncio.timeout(timeout):
+                async with self._lock:
+                    if not self.connected or self._socket is None:
+                        raise ConnectionError("관제 연결 끊김")
+                    self._service_calls[call_id] = future
+                    await self._socket.send(json.dumps({
+                        "op": "call_service", "id": call_id, "service": service, "args": args,
+                    }, ensure_ascii=False))
+                return await future
+        finally:
+            self._service_calls.pop(call_id, None)
+            if not future.done():
+                future.cancel()
+
     async def _send_subscription(self, topic: str, subscription: Subscription):
         await self._socket.send(json.dumps({
             "op": "subscribe", "id": f"ui-topic:{topic}", "topic": topic,
@@ -134,6 +157,15 @@ class RosbridgeClient:
     def _receive(self, raw):
         message = json.loads(raw)
         if not isinstance(message, dict):
+            return
+        if message.get("op") == "service_response":
+            future = self._service_calls.get(message.get("id"))
+            if future is not None and not future.done():
+                values = message.get("values")
+                if message.get("result") is False or not isinstance(values, dict):
+                    future.set_exception(ConnectionError("관제 서비스 응답 오류"))
+                else:
+                    future.set_result(values)
             return
         if message.get("op") == "status" and message.get("level") == "error":
             self.error = str(message.get("msg", "rosbridge subscription error"))[:500]
@@ -172,6 +204,9 @@ class RosbridgeClient:
                 self.error = str(exc)[:500]
                 logger.warning("ROS connection to %s failed: %s", self.settings.url, exc)
             finally:
+                for future in tuple(self._service_calls.values()):
+                    if not future.done():
+                        future.set_exception(ConnectionError("관제 연결 끊김: 접수 여부 미확인"))
                 self.connected = False
                 self._socket = None
                 self._advertised.clear()
