@@ -44,7 +44,7 @@ MediaPipe가 시스템 Python에 설치된 환경에서는 `ros2 run work_hand w
 - 기본값 `reject_multiple:=true`에서는 복수 손 검출 시 좌표를 반환하지 않습니다 (`success=true`, `found=false`, `has_point=false`, reason 제공).
 - 촬영 시각이 0이거나 잘못된 요청은 INVALID_REQUEST로 반환합니다. 응답 stamp는 원본 영상과 같습니다.
 - work_hand는 한 프레임만 처리합니다. 정지 XY 확인이 필요하면 관제에서 별도 합의 후 여러 프레임을 요청해야 합니다. 이 패키지는 카메라를 직접 열거나 이동 요청을 보내지 않습니다.
-- 정밀 XYZ는 LocateHandDepth, 촬영/전달 자세와 Pitch 회전은 HandOff(APPROACH/TRANSFER) 담당입니다. 기존 공통 인터페이스와 다른 패키지는 변경하지 않습니다.
+- 손목 카메라의 정밀 XYZ는 관제가 호출한 비전의 LocateHandDepth가 측정합니다. 촬영 자세 이동과 전달은 관제가 호출한 로봇의 HandOff(APPROACH/TRANSFER)가 담당합니다.
 
 ### 단위 테스트 (ROS 없이)
 
