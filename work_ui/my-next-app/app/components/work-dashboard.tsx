@@ -6,6 +6,7 @@ import WorkFooter from "./work-footer";
 import { useControlStatus } from "../lib/control/use-control-status";
 import { useVoiceSession } from "../lib/voice/use-voice-session";
 import { useAssistantChat } from "../lib/chat/use-assistant-chat";
+import { useResponseSpeech } from "../lib/voice/use-response-speech";
 
 function Clock() {
   const [now, setNow] = useState<Date | null>(null);
@@ -35,12 +36,13 @@ function TaskCard({ title, detail }: { title: string; detail: string }) {
 
 export default function WorkDashboard() {
   const voice = useVoiceSession();
+  const speech = useResponseSpeech(voice.setOutputPlaying);
   const control = useControlStatus();
   const step = Math.max(1, control.status?.step ?? 1);
   const totalSteps = control.status?.total_steps ?? 0;
   const stepTitle = control.status?.step_id || "조립 대기";
   const stopped = control.status?.state === "STOPPED";
-  const chat = useAssistantChat({ step, title: stepTitle, stopped, completed: false });
+  const chat = useAssistantChat({ step, title: stepTitle, stopped, completed: false }, speech);
   const toolNames: Record<string, string> = { screwdriver: "드라이버", hammer: "망치", wrench: "스패너", cutter: "커터" };
   const currentJob = control.status?.has_current_job ? control.status.current_job : null;
   const taskTitle = !control.online ? "관제 연결 끊김" : stopped ? "작업 중지" : currentJob ? `${toolNames[currentJob.item_id] ?? currentJob.item_id} · ${currentJob.kind}` : "요청 대기 중";
@@ -94,6 +96,7 @@ export default function WorkDashboard() {
         canAnswer={control.online && control.status?.allowed_commands?.includes("YES") && control.status?.allowed_commands?.includes("NO")}
         adminRequested={adminRequested}
         voice={voice}
+        speech={speech}
       />
     </main>
   );

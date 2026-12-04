@@ -6,7 +6,7 @@ import type { ChatRequest } from "./protocol";
 export async function createControlFallback(
   input: ChatRequest, command: ControlRequest, result: ControlReply, signal: AbortSignal,
 ): Promise<string | null> {
-  if (command.command !== "TEXT" || result.accepted || result.reason !== "unrecognized_command") return null;
+  if (command.command !== "TEXT" || result.accepted || result.text_result !== "UNRECOGNIZED" || result.reason !== "unrecognized_command") return null;
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new ChatServiceError(503, "관제가 명령을 찾지 못했어요. 일반 대화 응답을 위해 서버의 OPENAI_API_KEY를 설정해 주세요.");
   // 일반 질문에 손 검출을 붙이지 않는다. 제어 권한이 없는 기존 대화 모듈만 사용한다.

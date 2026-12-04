@@ -6,21 +6,24 @@ import { MAX_MESSAGE_LENGTH } from "../lib/chat/protocol";
 import VoiceCommand from "./voice-command";
 import type { VoiceSessionState } from "../lib/voice/use-voice-session";
 import { appendVoiceDraft } from "../lib/voice/voice-draft";
+import type { useResponseSpeech } from "../lib/voice/use-response-speech";
 
 type WorkFooterProps = {
   instruction: string;
   chat: ReturnType<typeof useAssistantChat>;
   adminRequested: boolean;
   voice: VoiceSessionState;
+  speech: ReturnType<typeof useResponseSpeech>;
   confirmQuestion?: string;
   canAnswer?: boolean;
 };
 
-export default function WorkFooter({ instruction, chat, adminRequested, voice, confirmQuestion, canAnswer }: WorkFooterProps) {
+export default function WorkFooter({ instruction, chat, adminRequested, voice, speech, confirmQuestion, canAnswer }: WorkFooterProps) {
   const [draft, setDraft] = useState("");
   const history = useRef<HTMLDivElement>(null);
   const lastVoiceUpdate = useRef(0);
   const { inputUpdates, acknowledgeInput } = voice;
+  const { loading, speaking, error: speechError } = speech;
 
   useEffect(() => {
     if (history.current) history.current.scrollTop = history.current.scrollHeight;
@@ -58,8 +61,14 @@ export default function WorkFooter({ instruction, chat, adminRequested, voice, c
       <section aria-label="로키와 대화" className="mt-4 border-t border-gray-200 pt-4">
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 className="text-sm font-bold text-gray-600">로키와 대화</h2>
-          <button type="button" onClick={chat.clear} disabled={chat.busy || chat.messages.length === 0} className="min-h-9 rounded-lg px-2 text-sm text-gray-500 hover:bg-gray-100 disabled:opacity-40">대화 지우기</button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={chat.clear} disabled={chat.busy || chat.messages.length === 0} className="min-h-9 rounded-lg px-2 text-sm text-gray-500 hover:bg-gray-100 disabled:opacity-40">대화 지우기</button>
+          </div>
         </div>
+        <p className="mb-2 text-xs text-gray-500">로키의 답변은 화면에 표시될 때 한국어 음성으로도 자동 출력됩니다. 재생 중에는 마이크 인식을 잠시 쉬어요.</p>
+        {loading && <p role="status" className="mb-2 text-sm text-gray-500">한국어 음성을 준비하고 있어요…</p>}
+        {speaking && <p role="status" className="mb-2 text-sm text-gray-500">로키가 안내를 읽고 있어요…</p>}
+        {speechError && <p role="status" className="mb-2 text-sm text-amber-800">{speechError}</p>}
         <div ref={history} role="log" aria-label="대화 내역" aria-live="polite" className="max-h-64 space-y-3 overflow-y-auto rounded-xl bg-slate-50 p-3">
           {chat.messages.length === 0 && !chat.busy && <p className="text-sm text-gray-500">“조립 시작”, “드라이버 가져다줘”, “공구 정리해줘”처럼 관제에 요청해 보세요.</p>}
           {chat.messages.map((message, index) => <div key={index} className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}>

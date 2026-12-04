@@ -54,6 +54,12 @@ try {
   const tidyReply = await dispatchCommand('tidy-request', tidy);
   assert.match(describeControlReply(tidyReply, tidy), /공구 정리 요청을 접수/);
   assert.match(describeControlReply(tidyReply, tidy), /실제 정리 완료는 관제 상태/);
+  const textReply = { accepted: false, reply: 'rejected', job_id: '', text_id: 'text-1', text_result: 'UNRECOGNIZED', reason: 'unrecognized_command', command: '' };
+  globalThis.fetch = async (url, options) => {
+    assert.equal(JSON.parse(options.body).command, 'TEXT');
+    return Response.json(textReply);
+  };
+  assert.deepEqual(await dispatchCommand('text-request', createControlRequest('안녕')), textReply);
   globalThis.fetch = async () => { calls++; throw new DOMException('timeout', 'TimeoutError'); };
   const unknown = await dispatchCommand('test-request', parseToolRequest('드라이버 가져와'));
   assert.equal(unknown.reply, 'unknown');

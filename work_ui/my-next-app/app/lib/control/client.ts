@@ -10,7 +10,7 @@ export async function dispatchCommand(requestId: string, command: ControlRequest
     const response = await fetch(controlUrl("/api/command"), {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...command, request_id: requestId }),
-      signal: AbortSignal.timeout(5000), cache: "no-store",
+      signal: AbortSignal.timeout(command.command === "TEXT" ? 16_000 : 5000), cache: "no-store",
     });
     if (!response.ok) return UNKNOWN_REPLY;
     const result = await response.json();

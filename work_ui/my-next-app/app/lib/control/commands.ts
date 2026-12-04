@@ -41,7 +41,7 @@ export function parseToolRequest(text: string): ToolRequest | null {
   return { command: "REQUEST_TOOL", item_id, text };
 }
 
-export type ControlReply = { accepted: boolean; reply: string; job_id: string; reason: string };
+export type ControlReply = { accepted: boolean; reply: string; job_id: string; reason: string; text_result?: string; command?: string; text_id?: string };
 export const UNKNOWN_REPLY: ControlReply = { accepted: false, reply: "unknown", job_id: "", reason: "acknowledgement_unknown" };
 
 export function describeControlReply(result: ControlReply, command?: ControlRequest): string {
@@ -53,6 +53,10 @@ export function describeControlReply(result: ControlReply, command?: ControlRequ
   if (result.accepted) {
     if (result.reply === "parsing") return "관제가 문장을 접수해 해석 중입니다. 아래 관제 안내에서 실행 결과나 확인 질문을 확인해 주세요.";
     if (result.reason === "confirm") return "관제가 확인을 요청했습니다. 아래 관제 질문에 네 또는 아니요로 답해 주세요.";
+    if (result.text_result === "EXECUTED") {
+      const label = result.command && Object.hasOwn(COMMAND_LABELS, result.command) ? COMMAND_LABELS[result.command as CommandName] : "명령";
+      return `관제가 ${label}을 처리했습니다.${result.job_id ? ` 작업 번호: ${result.job_id}.` : ""} 실제 동작 완료 여부는 관제 안내에서 확인해 주세요.`;
+    }
     const completion = command?.command === "TIDY" ? "정리" : command?.command === "REQUEST_TOOL" || !command ? "전달" : "작업";
     return `관제가 ${request}을 접수했습니다.${result.job_id ? ` 작업 번호: ${result.job_id}.` : ""} 실제 ${completion} 완료는 관제 상태에서 확인해 주세요.`;
   }
@@ -61,6 +65,8 @@ export function describeControlReply(result: ControlReply, command?: ControlRequ
     admin_only: "수동 단계 통과는 관리자 관제 화면에서만 할 수 있습니다.",
     command_not_allowed: "관제가 현재 상태에서 이 명령을 허용하지 않습니다. 관제 안내를 확인해 주세요.",
     robot_not_safe: "로봇 안전 상태 때문에 동작 요청을 보내지 않았습니다. 관제 안내를 확인해 주세요.",
+    parser_unavailable: "관제의 문장 해석기가 응답하지 않습니다. 연결 상태를 확인하거나 버튼을 사용해 주세요.",
+    text_ignored: "정지 또는 확인 질문 변경으로 이전 요청이 무시됐습니다. 현재 관제 안내를 확인해 주세요.",
   };
   return reasons[result.reason] ?? `관제가 ${request}을 거절했습니다.${result.reason ? ` 사유: ${result.reason}` : ""}`;
 }

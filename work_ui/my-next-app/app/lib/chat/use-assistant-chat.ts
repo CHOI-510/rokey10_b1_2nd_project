@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { buildChatHistory, MAX_MESSAGE_LENGTH, type ChatMessage, type WorkContext } from "./protocol";
 
-export function useAssistantChat(context: WorkContext) {
+type ResponseSpeech = { speak: (text: string) => void; stop: () => void };
+
+export function useAssistantChat(context: WorkContext, speech: ResponseSpeech) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pendingText, setPendingText] = useState("");
   const [error, setError] = useState("");
@@ -18,6 +20,7 @@ export function useAssistantChat(context: WorkContext) {
     text = text.trim();
     if (request.current || !text) return false;
     if (text.length > MAX_MESSAGE_LENGTH) { setError(`질문은 ${MAX_MESSAGE_LENGTH}자 이내로 입력해 주세요.`); return false; }
+    speech.stop();
     const controller = new AbortController();
     request.current = controller;
     setPendingText(text);
@@ -40,6 +43,9 @@ export function useAssistantChat(context: WorkContext) {
       setSaved(result.saved === true);
       retry.current = null;
       setMessages([...messages, { role: "user", content: text }, { role: "assistant", content: result.text }]);
+      // 화면에 추가하는 바로 그 응답을 즉시 읽는다. 관제 상태 갱신과 분리해 발화가 끊기지 않게 한다.
+      try { speech.speak(result.text); }
+      catch { console.error("[chat:tts] 응답 음성 출력 시작 실패"); }
       return true;
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error && cause.name === "TimeoutError" ? "응답 시간이 초과됐어요. 다시 보내 주세요." : cause instanceof Error ? cause.message : "AI 연결에 실패했어요.");
@@ -52,6 +58,7 @@ export function useAssistantChat(context: WorkContext) {
 
   function clear() {
     if (request.current) return;
+    speech.stop();
     sessionId.current = null;
     retry.current = null;
     setSaved(false);
