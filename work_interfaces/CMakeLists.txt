@@ -31,6 +31,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/CheckVision.srv"
   "srv/SelfCheck.srv"
   "srv/RecoverRobot.srv"
+  "srv/ReleaseGripper.srv"
   "action/MoveTo.action"
   "action/PickPlace.action"
   "action/HandOff.action"

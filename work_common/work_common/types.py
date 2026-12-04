@@ -31,6 +31,8 @@ class Command(StrEnum):
     CANCEL = 'CANCEL'
     STOP = 'STOP'
     RESUME = 'RESUME'
+    HOME = 'HOME'                    # 홈 자세로 (작업이 없고 그리퍼가 비었을 때)
+    RELEASE_GRIPPER = 'RELEASE_GRIPPER'   # 그리퍼만 열기 (멈춰 있을 때도. 쥔 공구는 떨어진다)
     TEXT = 'TEXT'          # 문장 -> 관제가 해석
     YES = 'YES'            # 되물은 것에 대한 답
     NO = 'NO'
@@ -44,6 +46,7 @@ class JobKind(StrEnum):
     FASTEN = 'FASTEN'      # 옵션
     TIDY = 'TIDY'          # 작업대 스캔 -> STOW 여러 개로 분해
     STOW = 'STOW'
+    HOME = 'HOME'
 
 
 class JobReply(StrEnum):
@@ -137,6 +140,7 @@ class Outcome(StrEnum):
 
 # 작을수록 먼저. STOP 은 큐를 거치지 않고 즉시 처리. 우선순위는 여기 한 곳에만 둔다.
 PRIORITY = {
+    JobKind.HOME: 1,
     JobKind.FETCH: 1,
     JobKind.INSPECT: 2,
     JobKind.FASTEN: 2,
