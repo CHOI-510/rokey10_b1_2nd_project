@@ -16,6 +16,7 @@
   이때 RGB를 생략하고 주변 물체의 깊이로 대체하지 않습니다.
 
 실행 전 **비전 노드의 Python**에 MediaPipe가 설치되어 있어야 합니다. 손 검출 노드의 가상환경과
+비전 노드의 Python은 다를 수 있습니다. 기존 launch의 `vision_python` 인자로 MediaPipe와 공구 검출 의존성이
 함께 설치된 Python을 지정할 수 있습니다. launch 파일 자체를 수정할 필요는 없습니다.
 
 모델 경로는 비전 프로세스가 상속받는 `WORK_HAND_MODEL`로 지정합니다. 생략 시 `~/models/hand_landmarker.task`를 사용합니다.
