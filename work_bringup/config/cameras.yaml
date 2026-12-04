@@ -69,7 +69,7 @@ table_overlap:
     image_size_wh:
     - 640
     - 480
-    capture_height_mm: 352.0
+    capture_height_mm: 346.67
     height_tolerance_mm: 5.0
     min_down_cos: 0.9962
     intrinsics_relative_tolerance: 0.01
