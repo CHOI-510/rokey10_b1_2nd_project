@@ -32,8 +32,13 @@ def wrist_transform(capture_posx, T_tcp_cam):
     return transform
 
 
+HAND_DEPTH_MIN_MM = 250.0
+HAND_DEPTH_NEAR_PERCENTILE = 10.0
+HAND_DEPTH_NEAR_BAND_MM = 10.0
+
+
 def palm_xyz(frame, xy, transform, min_z, max_z):
-    """Measure the palm-sized depth surface near the last top-view hand XY."""
+    """Measure the nearest supported palm depth above the camera cutoff."""
     depth = np.asarray(frame.depth, dtype=float)
     if depth.ndim != 2 or depth.shape != frame.color.shape[:2]:
         raise ValueError('aligned depth required')
@@ -56,7 +61,9 @@ def palm_xyz(frame, xy, transform, min_z, max_z):
     if np.any((distance <= 25.) & (base_z > max_z)):
         raise ValueError('hand target obscured by closer depth')
 
-    near = (distance <= 65.) & (base_z > min_z) & (base_z <= max_z)
+    # The cutoff applies only to measurement candidates, never obstacle checks.
+    near = ((z > HAND_DEPTH_MIN_MM) & (distance <= 65.)
+            & (base_z > min_z) & (base_z <= max_z))
     if not near.any():
         raise ValueError('no palm-sized depth surface near top-view XY')
     mask = np.zeros(depth.shape, dtype=np.uint8)
@@ -73,11 +80,26 @@ def palm_xyz(frame, xy, transform, min_z, max_z):
     indices = np.flatnonzero(supported)
     if np.unique(labels[rows[indices], cols[indices]]).size != 1:
         raise ValueError('multiple depth candidates near top-view XY')
-    i = indices[np.argmin(distance[indices])]
+    # A low percentile avoids choosing an isolated minimum-depth pixel.
+    near_depth = float(np.percentile(z[indices], HAND_DEPTH_NEAR_PERCENTILE))
+    lower = near_depth - HAND_DEPTH_NEAR_BAND_MM
+    upper = near_depth + HAND_DEPTH_NEAR_BAND_MM
+    band = indices[(z[indices] >= lower) & (z[indices] <= upper)]
+    band_mask = np.zeros(depth.shape, dtype=np.uint8)
+    in_band = near & (z >= lower) & (z <= upper)
+    band_mask[rows[in_band], cols[in_band]] = 1
+    counts = cv2.boxFilter(band_mask, cv2.CV_32F, (7, 7),
+                           normalize=False, borderType=cv2.BORDER_CONSTANT)
+    band = band[counts[rows[band], cols[band]] >= 30]
+    if not band.size:
+        raise ValueError('no supported near-depth band')
+    i = band[np.argmin(distance[band])]
     row, col = rows[i], cols[i]
     label = labels[row, col]
     window = np.s_[max(0, row - 3):row + 4, max(0, col - 3):col + 4]
-    depths = depth_mm[window][labels[window] == label]
+    local_depth = depth_mm[window]
+    depths = local_depth[(labels[window] == label)
+                         & (local_depth >= lower) & (local_depth <= upper)]
     if depths.size < 30 or np.ptp(depths) > 35.:
         raise ValueError('insufficient or discontinuous palm depth')
     point = g.transform(transform, g.deproject(col, row, float(np.median(depths)), K))
