@@ -82,3 +82,13 @@ def test_ring_noise_inside_bbox_outside_opening():
     m = major.copy(); m[240, 412] = True
     with pytest.raises(HangMeasurementError, match='near estimated ring opening'):
         repair_mask(m, np.zeros_like(m), 'ring', RING_ARGS)
+
+
+def test_pin_inside_filled_ring_interior():
+    # Filled silhouette overlap alone is not proof of material occlusion.
+    m = pin()
+    other = np.zeros_like(m); other[1:45, 25:90] = True
+    # Top corridor reaches y=2: move the Pin lower to keep it away from the rim.
+    m = np.zeros_like(m); m[25:85, 50:61] = True
+    out, uv, mode = repair_mask(m, other, 'pin', PIN_ARGS)
+    assert mode == 'NONE' and tuple(uv) == (55, 25) and np.array_equal(out, m)
