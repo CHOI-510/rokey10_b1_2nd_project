@@ -159,6 +159,32 @@ def test_rgb_palm_keeps_foreground_check_inside_hand():
                  palm_masks=[palm_mask(np.s_[65:135, 65:135])])
 
 
+@pytest.mark.parametrize('foreground', ['single_pixel', 'thin_ring'])
+def test_rgb_palm_accepts_supported_palm_behind_sparse_foreground(foreground):
+    sample = frame([(np.s_[50:150, 50:150], 320)])
+    if foreground == 'single_pixel':
+        sample.depth[100, 100] = 225
+    else:
+        y, x = np.indices(sample.depth.shape)
+        radius_sq = (x - 103)**2 + (y - 100)**2
+        rim = (radius_sq >= 13**2) & (radius_sq <= 16**2)
+        sample.depth[rim] = 225
+
+    point = palm_xyz(sample, POSE[:2], TRANSFORM, TABLE + 80, 236,
+                     palm_masks=[palm_mask(np.s_[50:150, 50:150])])
+    assert point[2] == pytest.approx(180.)
+
+
+def test_rgb_palm_rejects_ring_without_supported_palm_depth():
+    sample = frame()
+    y, x = np.indices(sample.depth.shape)
+    radius_sq = (x - 103)**2 + (y - 100)**2
+    sample.depth[(radius_sq >= 13**2) & (radius_sq <= 16**2)] = 225
+    with pytest.raises(ValueError, match='no palm-sized'):
+        palm_xyz(sample, POSE[:2], TRANSFORM, TABLE + 80, 236,
+                 palm_masks=[palm_mask(np.s_[65:135, 65:135])])
+
+
 def test_rgb_palm_missing_never_falls_back_to_depth_only():
     sample = frame([(np.s_[65:135, 65:135], 320)])
     with pytest.raises(ValueError, match='no RGB palm'):
