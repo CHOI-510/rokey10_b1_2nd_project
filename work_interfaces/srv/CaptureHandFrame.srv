@@ -1,0 +1,12 @@
+# 정렬된 손목 RGB-D 한 쌍을 비전에 보관하고 무손실 RGB를 관제에 반환한다.
+string job_id
+string view_id
+int64 after_ns           # last accepted capture stamp (or motion completion for first capture)
+int64 settled_at_ns      # actual APPROACH completion; fixed across this sequence
+---
+bool success
+int32 error_code
+string reason
+string origin
+string frame_token
+sensor_msgs/CompressedImage image

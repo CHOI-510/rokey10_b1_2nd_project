@@ -14,6 +14,7 @@ from work_interfaces.msg import GraspTarget
 from work_interfaces.srv import CaptureImage, InspectBoard, JudgeAssembly, LocateHand, LocateHandDepth, LocateHang, LocateTools
 
 from ..clients import CallError
+from .hand_frames import locate_hand_depth_real
 from ..startup import POINT_POSES
 
 ROBOT_WAIT_S = 2.0
@@ -139,6 +140,9 @@ class TaskContext:
         hold('handoff: 정지한 손 XY를 확보하지 못했습니다')
 
     def locate_hand_depth(self, xy, pose):
+        if self.node.mode == 'real':
+            return locate_hand_depth_real(self, xy, pose, hold)
+        # Fake mode uses its original simulated service directly.
         reply = self._call(names.LOCATE_HAND_DEPTH, LocateHandDepth.Request(
             job_id=self.job.job_id, view_id='robot_view', xy_mm=xy, capture_posx=pose))
         self._need_real(reply.origin, '손 XYZ')

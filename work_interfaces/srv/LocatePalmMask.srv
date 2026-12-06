@@ -1,0 +1,20 @@
+# 관제가 전달한 한 장의 RGB만 검출한다. 다른 카메라/Depth를 사용하지 않는다.
+string job_id
+string view_id
+string frame_token
+sensor_msgs/CompressedImage image
+---
+bool success
+int32 error_code
+string reason
+string origin
+string frame_token
+builtin_interfaces/Time stamp
+uint8 NO_HAND=0
+uint8 SINGLE_HAND=1
+uint8 MULTIPLE_HANDS=2
+uint8 INVALID_PALM=3
+uint8 palm_status
+float64[2] center_uv # single palm: mean of landmarks 0,5,9,13,17
+# SINGLE_HAND만 1개 마스크, 다른 상태는 빈 목록.
+sensor_msgs/CompressedImage[] palm_masks

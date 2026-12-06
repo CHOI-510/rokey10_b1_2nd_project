@@ -232,7 +232,6 @@ def build(a):
                         prefix=a['handoff_python'] or None, parameters=[hand_params]))
     if a['vision']:
         out.append(Node(package='work_vision', executable='vision_node', output='screen',
-                        additional_env={'WORK_HAND_MODEL': a['handoff_model']} if a['handoff_model'] else None,
                         prefix=a['vision_python'] or None, parameters=[{
                             **real, **camera, 'tool_model': a['tool_model'], 'hang_model': a['hang_model'],
                             'vision_preview': a['vision_preview'],

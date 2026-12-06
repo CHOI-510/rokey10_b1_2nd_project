@@ -1,18 +1,9 @@
-"""LocateHandDepth: synchronized wrist RGB-D, no robot commands or inter-node calls."""
+"""Pure wrist RGB-D geometry; MediaPipe inference belongs to work_hand."""
 import math
-import os
-import threading
-import time
-from pathlib import Path
 
 import cv2
 import numpy as np
 from work_common import geometry as g
-from work_common.errors import ErrorCode
-from work_common.types import Origin
-from work_common.stamps import to_ns
-from .cameras import FrameError
-from .hand_mask import RgbPalmDetector
 
 
 def finite(value, n):
@@ -157,95 +148,3 @@ def stable_xyz(samples, tolerance=10., duration=.5, minimum=3):
         return None
     # Return the actual latest observed point, not a synthetic point with a misleading stamp.
     return p[-1]
-
-
-class HandDepth:
-    def __init__(self, node, palm_detector=None):
-        self.node = node
-        self.lock = threading.Lock()
-        self.palm_detector = palm_detector
-        self.model_path = os.getenv('WORK_HAND_MODEL', str(Path.home()/'models'/'hand_landmarker.task'))
-        robot = node.cfg.load('robot')
-        table = robot['table']
-        handoff = robot.get('handoff') or {}
-        table_z = float(node.cfg.cameras['top_view']['table_z_mm'])
-        # Use the same hand-specific height limit as work_robot, not the tool height limit.
-        min_hand = float(handoff.get('min_hand_above_table_mm', 10.))
-        if not math.isfinite(min_hand) or min_hand <= 0:
-            raise ValueError('invalid minimum hand height above table')
-        self.min_z = table_z + min_hand
-        self.tool_gap = float(handoff.get('tool_below_mm', table['grasp_dz_mm'])) + float(handoff.get('min_gap_mm', 60.))
-        if not math.isfinite(self.min_z) or not math.isfinite(self.tool_gap) or self.tool_gap <= 0:
-            raise ValueError('invalid hand depth height limits')
-
-    def locate(self, req, res):
-        n = self.node
-        res.origin = Origin.REAL.value
-        def fail(code, msg):
-            res.success, res.error_code, res.reason = False, int(code), msg
-            return res
-        if req.view_id != 'robot_view' or not req.job_id:
-            return fail(ErrorCode.INVALID_REQUEST, 'robot_view and job_id required')
-        try:
-            xy = finite(req.xy_mm, 2)
-            pose = finite(req.capture_posx, 6)
-            geo = n.geometry.get(req.view_id)
-            if geo is None or not hasattr(geo,'T_tcp_cam'):
-                return fail(ErrorCode.NO_CALIBRATION,'hand-eye calibration required')
-            transform = wrist_transform(pose, geo.T_tcp_cam)
-            max_z = pose[2] - self.tool_gap
-            if max_z <= self.min_z:
-                raise ValueError('capture pose leaves no hand depth height range')
-        except ValueError as e:
-            return fail(ErrorCode.INVALID_REQUEST,str(e))
-        if not self.lock.acquire(blocking=False):
-            return fail(ErrorCode.INVALID_REQUEST,'hand depth request already active')
-        try:
-            # 깊이 요청이 있을 때만 모델을 연다. 초기화 실패 시 깊이만으로 손을 추정하지 않는다.
-            if self.palm_detector is None:
-                try:
-                    self.palm_detector = RgbPalmDetector(self.model_path)
-                except (ImportError, OSError, ValueError, RuntimeError) as error:
-                    return fail(ErrorCode.NOT_IMPLEMENTED, f'손목 RGB 손 검출 초기화 실패: {error}')
-            # Existing contract asks for a stable measurement; one service call, bounded internal sampling.
-            after = n.get_clock().now().nanoseconds + int(n.settle_s*1e9)
-            deadline = time.monotonic() + 5.0
-            samples = []
-            last_error = ''
-            while time.monotonic() < deadline:
-                try:
-                    frame = n.hub.wait(req.view_id, after, min(n.frame_timeout_s, max(.01,deadline-time.monotonic())), True)
-                except FrameError as e:
-                    if last_error and e.code == ErrorCode.STALE_FRAME and time.monotonic() >= deadline:
-                        break
-                    return fail(e.code,e.reason)
-                stamp = to_ns(frame.header.stamp)
-                if stamp < after:
-                    return fail(ErrorCode.STALE_FRAME,'old RGB-D frame')
-                after = stamp + 1
-                try:
-                    palm_masks = self.palm_detector.detect(frame.color)
-                    p = palm_xyz(frame, xy, transform, self.min_z, max_z, palm_masks=palm_masks)
-                except RuntimeError as e:
-                    return fail(ErrorCode.INTERNAL, f'손목 RGB 손 검출 실패: {e}')
-                except (ValueError, cv2.error) as e:
-                    samples.clear(); last_error = str(e); continue
-                if samples and (stamp-samples[-1][0] > 1_000_000_000 or any(np.linalg.norm(p-q)>10 for _,q in samples)):
-                    samples.clear()
-                samples.append((stamp,p))
-                samples = [s for s in samples if stamp-s[0] <= 2_000_000_000]
-                result = stable_xyz(samples)
-                if result is not None and time.monotonic() <= deadline:
-                    res.success, res.error_code = True, int(ErrorCode.OK)
-                    res.point_mm = result.tolist(); res.stamp = frame.header.stamp
-                    return res
-            return fail(ErrorCode.NO_DEPTH, 'no stable palm RGB-D: ' + (last_error or 'insufficient stable frames'))
-        finally:
-            self.lock.release()
-
-    def close(self):
-        """서비스 콜백 종료 후 노드를 정리할 때 모델을 닫는다."""
-        with self.lock:
-            if self.palm_detector is not None:
-                self.palm_detector.close()
-                self.palm_detector = None

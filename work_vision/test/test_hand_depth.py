@@ -1,17 +1,19 @@
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 import pytest
 
 pytest.importorskip('rclpy')
 from std_msgs.msg import Header
+from sensor_msgs.msg import CompressedImage
 from work_common.config import Config
 from work_common.errors import ErrorCode
 from work_common import geometry
-from work_interfaces.srv import LocateHandDepth
-from work_vision.cameras import Frame, FrameError
-from work_vision.hand_depth import HandDepth, palm_xyz, wrist_transform
+from work_interfaces.srv import CaptureHandFrame, MeasureHandFrame, LocateHandDepth
+from work_vision.cameras import Frame
+from work_vision.hand_depth import palm_xyz, wrist_transform
+from work_vision.hand_frames import HandFrames
 
 
 TABLE = 27.2
@@ -57,45 +59,40 @@ def test_wrist_transform_rejects_horizontal_camera():
         wrist_transform([*POSE[:3], 0., 90., 0.], HAND_EYE)
 
 
-def locate_from(frames, detector='synthetic'):
+def capture_sample(sample):
+    clock = SimpleNamespace(nanoseconds=1_000_000_000)
     def wait(view, after, timeout, depth):
         assert view == 'robot_view' and depth
-        try:
-            return next(frames)
-        except StopIteration:
-            raise FrameError(ErrorCode.NO_DEPTH, 'no more test frames') from None
-
+        clock.nanoseconds = 1_200_000_000
+        return sample
     cfg = Config()
     cfg.cameras['top_view']['table_z_mm'] = TABLE
     vision = SimpleNamespace(
         cfg=cfg, geometry={'robot_view': SimpleNamespace(T_tcp_cam=HAND_EYE)},
         settle_s=.05, frame_timeout_s=1.,
-        get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=10**9)),
+        get_clock=lambda: SimpleNamespace(now=lambda: clock),
         hub=SimpleNamespace(wait=wait),
+        tool_det=SimpleNamespace(ready=True, run=lambda image: []),
     )
-    request = LocateHandDepth.Request(view_id='robot_view', job_id='handoff', xy_mm=POSE[:2], capture_posx=POSE)
-    if detector == 'synthetic':
-        detector = SimpleNamespace(detect=lambda image: [np.ones(image.shape[:2], dtype=bool)])
-    return HandDepth(vision, palm_detector=detector).locate(request, LocateHandDepth.Response())
+    service = HandFrames(vision)
+    result = service.capture(CaptureHandFrame.Request(view_id='robot_view', job_id='handoff'),
+                             CaptureHandFrame.Response())
+    assert result.success
+    return service, result, clock
 
 
-def test_depth_service_returns_latest_stable_point_and_stamp():
-    frames = (frame([(np.s_[68:132, 68:132], 320)], stamp)
-              for stamp in (1_100_000_000, 1_350_000_000, 1_600_000_000))
-    result = locate_from(frames)
-
-    assert result.success and result.origin == 'REAL'
-    assert (result.stamp.sec, result.stamp.nanosec) == (1, 600_000_000)
-    np.testing.assert_allclose(result.point_mm, [450., -180., 180.])
+def measure_request(picture, masks):
+    return MeasureHandFrame.Request(view_id='robot_view', job_id='handoff',
+                                    frame_token=picture.frame_token, stamp=picture.image.header.stamp,
+                                    xy_mm=POSE[:2], capture_posx=POSE, palm_status=int(bool(masks)),
+                                    center_uv=[100., 100.], palm_masks=masks)
 
 
-def test_depth_service_does_not_return_a_point_for_moving_hand():
-    frames = (frame([(np.s_[68:132, 68:132], depth)], stamp)
-              for stamp, depth in ((1_100_000_000, 320), (1_350_000_000, 300), (1_600_000_000, 320)))
-    result = locate_from(frames)
+def mask_message(picture, mask):
+    ok, png = cv2.imencode('.png', mask.astype(np.uint8)*255)
+    assert ok
+    return CompressedImage(header=picture.image.header, format='png', data=png.tobytes())
 
-    assert not result.success and result.error_code == ErrorCode.NO_DEPTH
-    assert result.stamp.sec == result.stamp.nanosec == 0
 
 # Near-depth handoff regression tests.
 def test_near_depth_ignores_cutoff_pixels_outside_obstacle_radius():
@@ -212,40 +209,50 @@ def test_rgb_mask_requires_alignment_and_boolean_values(mask):
         palm_xyz(frame(), POSE[:2], TRANSFORM, TABLE+80, 236, palm_masks=[mask])
 
 
-def test_rgb_depth_service_samples_same_frame_and_preserves_stamp():
-    images = []
-    mask = palm_mask(np.s_[60:140, 50:128])
-    def detect(image):
-        images.append(image)
-        return [mask]
-    samples = [frame([(np.s_[60:140, 50:128], 320), (np.s_[90:110, 132:145], 225)], stamp)
-               for stamp in (1_100_000_000, 1_350_000_000, 1_600_000_000)]
-    result = locate_from(iter(samples), SimpleNamespace(detect=detect))
-    assert result.success
-    assert all(image is sample.color for image, sample in zip(images, samples))
-    assert len(images) == 3
-    assert (result.stamp.sec, result.stamp.nanosec) == (1, 600_000_000)
+def test_cached_rgb_depth_and_mask_use_same_frame_and_stamp():
+    sample = frame([(np.s_[60:140, 50:128], 320), (np.s_[90:110, 132:145], 225)])
+    service, picture, _ = capture_sample(sample)
+    decoded = cv2.imdecode(np.frombuffer(bytes(picture.image.data), np.uint8), cv2.IMREAD_COLOR)
+    np.testing.assert_array_equal(decoded, sample.color)
+    mask = mask_message(picture, palm_mask(np.s_[60:140, 50:128]))
+    req = measure_request(picture, [mask])
+    result = service.measure(req, MeasureHandFrame.Response())
+    assert result.success and result.valid and result.origin == 'REAL'
+    assert result.stamp == picture.image.header.stamp
     np.testing.assert_allclose(result.point_mm, [450., -180., 180.])
+    replay = service.measure(req, MeasureHandFrame.Response())
+    assert not replay.success and replay.error_code == ErrorCode.STALE_FRAME
 
 
-def test_rgb_initialization_failure_is_reported_without_depth_fallback():
-    with patch('work_vision.hand_depth.RgbPalmDetector', side_effect=ImportError('mediapipe 없음')):
-        result = locate_from(iter(()), None)
-    assert not result.success
-    assert result.error_code == ErrorCode.NOT_IMPLEMENTED
-    assert 'mediapipe' in result.reason
+@pytest.mark.parametrize('failure', ['wrong_job', 'wrong_token', 'wrong_stamp', 'expired'])
+def test_cached_frame_rejects_mismatch_or_expiry(failure):
+    service, picture, clock = capture_sample(frame())
+    req = measure_request(picture, [])
+    if failure == 'wrong_job':
+        req.job_id = 'other'
+    elif failure == 'wrong_token':
+        req.frame_token = 'other'
+    elif failure == 'wrong_stamp':
+        req.stamp.sec += 1
+    else:
+        clock.nanoseconds += 2_000_000_000
+    result = service.measure(req, MeasureHandFrame.Response())
+    assert not result.success and result.error_code == ErrorCode.STALE_FRAME
 
 
-def test_rgb_inference_failure_is_not_no_hand():
-    detector = Mock()
-    detector.detect.side_effect = RuntimeError('추론 오류')
-    result = locate_from(iter([frame()]), detector)
-    assert not result.success
-    assert result.error_code == ErrorCode.INTERNAL
+def test_empty_masks_do_not_fall_back_to_depth_only():
+    service, picture, _ = capture_sample(frame([(np.s_[65:135, 65:135], 320)]))
+    result = service.measure(measure_request(picture, []), MeasureHandFrame.Response())
+    assert result.success and not result.valid
+    assert 'PALM_NOT_DETECTED' in result.reason
+    final = service.locate(LocateHandDepth.Request(view_id='robot_view', job_id='handoff',
+                           xy_mm=POSE[:2], capture_posx=POSE), LocateHandDepth.Response())
+    assert not final.success and final.error_code == ErrorCode.NO_DEPTH
+    assert 'PALM_NOT_DETECTED' in final.reason
 
 
-def test_rgb_service_no_hand_returns_no_depth():
-    result = locate_from(iter([frame()]), SimpleNamespace(detect=lambda image: []))
-    assert not result.success
-    assert result.error_code == ErrorCode.NO_DEPTH
-
+def test_bad_mask_shape_is_protocol_error():
+    service, picture, _ = capture_sample(frame())
+    mask = mask_message(picture, np.ones((20, 20), dtype=bool))
+    result = service.measure(measure_request(picture, [mask]), MeasureHandFrame.Response())
+    assert not result.success and result.error_code == ErrorCode.INVALID_REQUEST

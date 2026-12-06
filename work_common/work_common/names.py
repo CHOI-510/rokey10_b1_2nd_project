@@ -24,6 +24,9 @@ ASSEMBLY_STAGE = '/work/assembly/stage'
 LOCATE_HAND = '/work/hands/locate'           # 작업자 손 찾기 (실험 기능, launch hands:=true)
 LOCATE_HAND_XY = '/work/hand/locate'
 LOCATE_HAND_DEPTH = '/work/vision/locate_hand_depth'
+CAPTURE_HAND_FRAME = '/work/vision/capture_hand_frame'
+LOCATE_PALM_MASK = '/work/hand/locate_palm_mask'
+MEASURE_HAND_FRAME = '/work/vision/measure_hand_frame'
 HANDOFF = '/work/robot/handoff'
 
 

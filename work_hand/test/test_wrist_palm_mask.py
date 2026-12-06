@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from work_vision.hand_mask import palm_polygon
+from work_hand.hand_mask import palm_polygon
 
 
 def landmarks():

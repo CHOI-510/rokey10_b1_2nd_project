@@ -1,0 +1,19 @@
+# CaptureHandFrame의 같은 RGB-D와 LocatePalmMask의 결과를 1회 결합한다.
+string job_id
+string view_id
+string frame_token
+builtin_interfaces/Time stamp
+float64[2] xy_mm
+float64[6] capture_posx
+uint8 palm_status
+float64[2] center_uv
+sensor_msgs/CompressedImage[] palm_masks
+---
+bool success
+int32 error_code
+string reason
+string origin
+bool valid
+bool stable # vision has three stable samples; final LocateHandDepth still required
+builtin_interfaces/Time stamp
+float64[3] point_mm

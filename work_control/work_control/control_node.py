@@ -35,7 +35,8 @@ from work_interfaces.action import HandOff, MoveTo, PickPlace
 from work_interfaces.msg import ControlStatus, HookState, JobInfo, RobotState, TaskResult, TextResult, ToolState
 from work_interfaces.srv import (CaptureImage, CheckVision, EmergencyStop, InspectBoard, JobCommand,
                                  JudgeAssembly, LocateHand, LocateHandDepth, LocateHang, LocateTools,
-                                 ParseCommand, RecoverRobot, ReleaseGripper, SelfCheck)
+                                 ParseCommand, RecoverRobot, ReleaseGripper, SelfCheck,
+                                 CaptureHandFrame, LocatePalmMask, MeasureHandFrame)
 
 from .clients import CallError, Clients
 from .preflight import Preflight, failed, passed
@@ -145,6 +146,10 @@ class ControlNode(WorkNode):
         if self.handoff_enabled:
             self.io.add_service(LocateHand, names.LOCATE_HAND_XY)
             self.io.add_service(LocateHandDepth, names.LOCATE_HAND_DEPTH)
+            if self.mode == 'real':
+                self.io.add_service(CaptureHandFrame, names.CAPTURE_HAND_FRAME)
+                self.io.add_service(LocatePalmMask, names.LOCATE_PALM_MASK)
+                self.io.add_service(MeasureHandFrame, names.MEASURE_HAND_FRAME)
             self.io.add_action(HandOff, names.HANDOFF)
 
         self.create_subscription(RobotState, names.ROBOT_STATE, self._on_robot_state, EVENT_QOS,

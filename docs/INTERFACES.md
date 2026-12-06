@@ -71,7 +71,10 @@
 | `/work/vision/inspect_board` | `InspectBoard` | 비전 | 카메라 → `HookState[]` (점유·공구 종류·side_view 좌표 `point_mm`) |
 | `/work/vision/capture_image` | `CaptureImage` | 비전 | 카메라 → 요청 이후에 찍힌 사진 1장 |
 | `/work/hand/locate` | `LocateHand` | 손 | 탑뷰 사진 → 손바닥 중심 픽셀과 base XY(mm) |
-| `/work/vision/locate_hand_depth` | `LocateHandDepth` | 비전 | 탑뷰 XY와 접근 완료 TCP → 새 손목 RGB-D의 base XYZ(mm) 및 촬영 시각 |
+| `/work/vision/locate_hand_depth` | `LocateHandDepth` | 비전 | 동일 작업·XY·TCP의 안정된 XYZ 최종 확정, NO_DEPTH 사유 반환 |
+| `/work/vision/capture_hand_frame` | `CaptureHandFrame` | 비전 | 새 정렬 RGB-D 보관 → RGB PNG 및 1회용 토큰 |
+| `/work/hand/locate_palm_mask` | `LocatePalmMask` | 손 | RGB PNG → 같은 토큰·시각의 검출 상태·손바닥 중심·이진 PNG |
+| `/work/vision/measure_hand_frame` | `MeasureHandFrame` | 비전 | 토큰·시각·마스크·XY·TCP → 같은 RGB-D의 XYZ 표본 |
 | `/work/assembly/judge` | `JudgeAssembly` | 조립 판단 | 제품·단계 ID·사진 → `PASS` / `FAIL` / `UNSURE` + 할 말 |
 | `/work/robot/move_to` | `MoveTo` | 로봇 | 자세 이름 → `reached_posx`. `'board'` + `point_mm` 이면 그 공구 앞 자세를 로봇이 계산 |
 | `/work/robot/pick_place` | `PickPlace` | 로봇 | 공구를 집어서 놓기 |
