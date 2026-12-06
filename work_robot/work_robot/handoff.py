@@ -5,6 +5,7 @@ from work_common.geometry import posx_to_matrix
 from work_common.stamps import to_ns
 from work_common.types import RobotGrip, RobotMotion, RobotSafety
 from work_interfaces.action import HandOff
+from .correction import ZCorrection
 from .motion import HandoffDescentError, MotionError
 from .handoff_math import rotation, scan_pose, transfer_poses, workspace_check
 import math
@@ -47,6 +48,10 @@ class Handoff:
         self.min_gap = float(param('handoff_min_gap_mm', 'min_gap_mm', 60.))   # 측정 때 공구 바닥 ~ 손 최소 간격
         self.xy_tol = float(param('handoff_xy_tol_mm', 'xy_tol_mm', 100.))    # 잰 손 xy ~ 카메라 중심
         self.contact_n = float(param('handoff_contact_n', 'contact_n', 5.))    # 내려가다 이만큼 외력 변화면 멈춤
+        # 마지막 하강 z 보정 (시험용): none | direct | ppo. goal.plan_point_mm 이 있을 때만 쓰인다.
+        self.zcorr = ZCorrection(str(param('handoff_z_correction', 'z_correction', 'none')),
+                                 str(param('handoff_z_model', 'z_model', '')), float(param('handoff_z_limit_mm', 'z_limit_mm', 15.)))
+        if self.zcorr.note: node.event(f'handoff: {self.zcorr.note}', stage='HANDOFF_PLAN')
 
     def _scan_shift(self):
         """측정 자세 TCP = 손 xy - 이 값 (base, mm). 손목 depth 로 잰 손은 TCP xy + 이 값 근처여야 한다 (xy_tol_mm).
@@ -178,10 +183,16 @@ class Handoff:
             stamp=to_ns(goal.stamp); age=n.get_clock().now().nanoseconds-stamp
             if stamp<=0 or not 0<=age<=2_000_000_000: self.fail('손 측정값이 오래됨 (2초 넘음)')
             n._numbers('hand point',goal.point_mm,3)
+            point=goal.point_mm
+            if len(goal.plan_point_mm)==3:
+                point=self.zcorr.point(goal.plan_point_mm,goal.point_mm)
+                if point[2]!=goal.point_mm[2]:
+                    n.event(f'handoff: 손 z 보정 ({self.zcorr.mode}) 잰 값 {goal.point_mm[2]:.1f} -> {point[2]:.1f} (처음 {goal.plan_point_mm[2]:.1f})',
+                            stage='HANDOFF_PLAN',job_id=goal.job_id)
             table_z=float((n.cfg.cameras.get('top_view') or {}).get('table_z_mm') or 0.)
             cam=self._scan_shift()
             try:
-                over,down=transfer_poses(goal.point_mm,actual,cam,table_z,self.tool_below,self.clearance,
+                over,down=transfer_poses(point,actual,cam,table_z,self.tool_below,self.clearance,
                                          self.min_gap,self.xy_tol,n.workspace,min_hand_above_table_mm=self.min_hand)
             except ValueError as e: self.fail(str(e))
             kind,home=n._pose('home')

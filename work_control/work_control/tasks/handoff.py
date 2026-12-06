@@ -35,9 +35,13 @@ def deliver(ctx, tool, source, target, hook):
             if not all(math.isfinite(value) for value in approach.reached_posx):
                 hold('handoff: 도착 자세가 유효하지 않습니다')
             hand = ctx.locate_hand_depth(xy, list(approach.reached_posx))
+            plan = []
+            if _hand_depth_samples(ctx) >= 2:      # 시험용: 처음 잰 손 좌표를 plan 으로, 한 번 더 잰 값을 최근 값으로 (로봇이 z 변화를 제한)
+                plan = list(hand.point_mm)
+                hand = ctx.locate_hand_depth(xy, list(approach.reached_posx))
             ctx.announce('공구를 내밀게요. 손잡이를 잡아 주세요.')
             result = ctx.handoff_action(goal(phase=goal.TRANSFER, job_id=ctx.job.job_id, tool_id=tool,
-                                             point_mm=list(hand.point_mm), stamp=hand.stamp), holding=True)
+                                             point_mm=list(hand.point_mm), plan_point_mm=plan, stamp=hand.stamp), holding=True)
             ctx.check_stop()
             if result.success and result.received:
                 ctx.world.set_tool(tool, ToolLocation.HANDED)
@@ -56,6 +60,14 @@ def deliver(ctx, tool, source, target, hook):
     except CallError as error:
         _left_holding(ctx, tool)
         hold(str(error), pause=True)
+
+
+def _hand_depth_samples(ctx):
+    """control.yaml handoff.hand_depth_samples (기본 1 = 한 번만 잼). 2 면 전달 직전에 한 번 더 잰다."""
+    try:
+        return int(((ctx.cfg.control.get('handoff') or {}).get('hand_depth_samples')) or 1)
+    except (TypeError, ValueError):
+        return 1
 
 
 def _left_holding(ctx, tool):

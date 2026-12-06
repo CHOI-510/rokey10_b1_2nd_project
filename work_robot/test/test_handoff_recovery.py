@@ -127,3 +127,18 @@ def test_failed_home_recovery_does_not_allow_retry_or_release():
     assert not result.success and not result.received
     assert result.error_code == ErrorCode.MOTION_FAILED and handoff.session is None
     assert all(call[0] != 'release' for call in motion.calls)
+
+
+def test_z_correction_limits_jump_from_plan_point():
+    from work_robot.correction import ZCorrection
+    downs = []
+    for mode in ('none', 'direct'):
+        motion, handoff = build_handoff()
+        motion.fail_descent = False
+        handoff.zcorr = ZCorrection(mode, limit_mm=15.)
+        g = transfer()
+        g.request.point_mm = [455., -170., 80.]            # 최근 잰 손 z
+        g.request.plan_point_mm = [455., -170., 40.]       # 처음 잰 손 z (40 mm 차이)
+        assert handoff.execute(g).received
+        downs.append(next(c[1][2] for c in motion.calls if c[0] == 'handoff_down'))
+    assert abs((downs[0] - downs[1]) - 25.) < 1e-6        # direct: 40 -> 15 로 제한, 목표가 25 mm 낮아짐
