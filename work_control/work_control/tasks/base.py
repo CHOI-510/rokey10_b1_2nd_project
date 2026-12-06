@@ -307,7 +307,8 @@ class TaskContext:
         self.node.at_pose = (key, posx, self.io.settled_at)
         return posx
 
-    def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None, hang=None, hook_mm=None):
+    def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None, hang=None, hook_mm=None,
+                   hang_plan=None):
         """pick_from: HOOK / TABLE / HAND, place_to: TRAY / HOOK / HANG_VIEW
         target: 잡을 점 (TABLE: table_refine 손목 depth, HOOK: hook_refine 손목 depth), hook_mm: 걸 후크 위치 (HANG_VIEW)
         hang: LocateHang 응답 (HAND -> HOOK 일 때). 반환: PickPlace 결과 (HANG_VIEW 면 reached_posx 를 씀)"""
@@ -325,6 +326,8 @@ class TaskContext:
             goal.target = GraspTarget()
         if hang is not None:
             goal.has_hang, goal.ring_mm, goal.pin_mm = True, list(hang.ring_mm), list(hang.pin_mm)
+            if hang_plan is not None:        # 시험용: 같은 자세에서 처음 잰 값 (로봇이 y, z 변화를 제한)
+                goal.plan_ring_mm, goal.plan_pin_mm = list(hang_plan.ring_mm), list(hang_plan.pin_mm)
         if hook_mm is not None:
             goal.hook_mm = [float(v) for v in hook_mm]
         try:

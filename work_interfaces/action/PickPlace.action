@@ -17,6 +17,9 @@ float64[3] hook_mm               # place_to == HANG_VIEW: 걸 후크 위치 (Ins
 bool       has_hang             # HAND -> HOOK 이면 필수
 float64[3] ring_mm              # LocateHang 결과 그대로 (base, mm)
 float64[3] pin_mm
+# (선택, 시험용) 같은 촬영 자세에서 처음 잰 LocateHang 결과. 비어 있으면 보정 없음 (ring_mm/pin_mm 이 최근 값)
+float64[] plan_ring_mm
+float64[] plan_pin_mm
 ---
 bool    success
 int32   error_code

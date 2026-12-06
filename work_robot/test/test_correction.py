@@ -1,6 +1,11 @@
+import os
+
+import numpy as np
+import pytest
+
 import math
 
-from work_robot.correction import ZCorrection
+from work_robot.correction import HangCorrection, ZCorrection
 
 
 def test_none_does_nothing():
@@ -27,3 +32,53 @@ def test_ppo_without_model_falls_back_to_direct():
     c = ZCorrection('ppo', model_path='/nonexistent/ppo.zip')
     assert c.mode == 'direct' and c.note
     assert c.offset(40.) == 15.
+
+
+ACTIONS = np.array([(0, 0), (0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)], dtype=np.float32)
+REAL_Q = os.path.expanduser('~/Downloads/협동2/rokey2_hang_rl_handoff/models/q_learning_100mm_hook_eval2000.npz')
+
+
+def _toy_table(path):
+    """각 격자에서 |offset + 4 * action| 이 가장 작아지는 행동을 고르는 표 (시뮬레이션 부호 규칙과 같음)."""
+    values = np.zeros((7, 17, 17, 9), dtype=np.float32)
+    for y in range(17):
+        for z in range(17):
+            for a, act in enumerate(ACTIONS):
+                values[:, y, z, a] = -np.hypot((y - 8) + act[0], (z - 8) + act[1])
+    np.savez_compressed(path, values=values, actions=ACTIONS)
+
+
+def test_hang_none_returns_latest():
+    assert HangCorrection('none').yz([1., 1.], [5., -3.]) == [5., -3.]
+
+
+def test_hang_direct_limits_jump_from_plan():
+    c = HangCorrection('direct', limit_mm=6.)
+    assert c.yz([2., 0.], [5., -3.]) == [5., -3.]               # 한계 안: 최근 값
+    assert c.yz([2., 0.], [20., -20.]) == [8., -6.]             # 처음 값 ± 6
+    assert c.yz([], [20., -20.]) == [20., -20.]                  # plan 없음
+
+
+def test_hang_qtable_without_model_falls_back():
+    c = HangCorrection('qtable', model_path='/nonexistent.npz')
+    assert c.mode == 'direct' and c.note
+
+
+def test_hang_qtable_moves_tool_toward_measured_offset(tmp_path):
+    path = tmp_path / 'toy.npz'
+    _toy_table(path)
+    c = HangCorrection('qtable', str(path), limit_mm=100.)
+    dy, dz = c.yz([], [12., -8.])                               # 공구를 +12, -8 옮겨야 함 (4 mm 격자)
+    assert abs(dy - 12.) <= 2. and abs(dz + 8.) <= 2.
+    assert c.yz([], [0., 0.]) == [0., 0.]
+
+
+@pytest.mark.skipif(not os.path.exists(REAL_Q), reason='팀원 Q-table 없음')
+def test_hang_qtable_with_team_model():
+    c = HangCorrection('qtable', REAL_Q, limit_mm=100.)
+    assert c.mode == 'qtable'
+    rng = np.random.default_rng(0)
+    for d in rng.uniform(-12., 12., size=(200, 2)):
+        out = c.yz([], list(d))
+        assert abs(out[0] - d[0]) <= 2.5 and abs(out[1] - d[1]) <= 2.5, (d, out)     # 4 mm 격자라 직접 보정보다 최대 2 mm 거칠다
+    assert c.yz([], [20., -15.]) == [20., -15.]                                    # 학습 범위(±12 mm) 밖은 직접 보정

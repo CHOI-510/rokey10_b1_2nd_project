@@ -137,7 +137,10 @@ def run_stow(ctx):
         ctx.world.set_tool(tool, ToolLocation.UNKNOWN)
         ctx.announce(f'{hook} 걸쇠를 확인하지 못했어요. 로봇이 공구를 들고 있으니 확인해 주세요.')
         hold(f'pin_not_at_hook:{hook} ({off:.0f}mm)', pause=True)
-    ctx.pick_place(tool, 'HAND', 'HOOK', hook, hang=hang)
+    plan = None
+    if int(ctx.cfg.control['tidy'].get('hang_samples') or 1) >= 2:     # 시험용: 같은 자세에서 한 번 더 재서 처음 값을 plan 으로
+        plan, hang = hang, ctx.locate_hang(hook, held.reached_posx)
+    ctx.pick_place(tool, 'HAND', 'HOOK', hook, hang=hang, hang_plan=plan)
     hooks = ctx.inspect_board(after_motion=True)
     if not any(h.hook_id == hook and h.occupied and h.class_id == tool for h in hooks):
         ctx.world.set_tool(tool, ToolLocation.UNKNOWN)

@@ -1432,3 +1432,12 @@ def test_handoff_second_hand_depth_sends_plan_point(node):
     node.io.call, node.io.run = call, run
     handoff.deliver(TaskContext(node, Job(JobKind.FETCH, 'hammer')), 'hammer', 'TABLE', _hammer(), '')
     assert sent == [([450., -170., 177.], [450., -170., 181.])]
+
+
+def test_stow_second_hang_measurement_is_sent_as_latest_with_plan(node):
+    node.cfg.control['tidy']['hang_samples'] = 2
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _above(), _hang(), _hang(off=(3.0, 2.0)), _board(H01='hammer')]
+    assert tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))[0] == Outcome.PASS
+    second = node.io.picks[1]
+    assert list(second.plan_pin_mm) == [790.0, 100.0, 400.0] and list(second.pin_mm) == [790.0, 103.0, 402.0]
+    assert len(node.io.requests) == 6                                   # 보드 · 공구 · 공구 · LocateHang 두 번 · 보드
