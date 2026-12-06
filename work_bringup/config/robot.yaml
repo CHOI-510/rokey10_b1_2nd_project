@@ -114,7 +114,8 @@ moveit:
     board_half_width_mm: 277.5
     board_center_y_mm: -8.5
     board_height_mm: 555
-    mat_size_mm: [515, 515]   # 매트 중심 = poses.yaml tray 의 x, y
+    mat_size_mm: [515, 515]
+    mat_center_xy_mm: [487.06, 7.69]  # BASE XY, 기존 충돌체 위치 유지; 전달 자세와 독립
     mat_thick_mm: 20
     operator_zone_y_mm: -321  # 이보다 -y 는 작업자 구역 (계획이 피해 감)
     operator_zone_depth_mm: 1000

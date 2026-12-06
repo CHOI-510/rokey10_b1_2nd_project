@@ -62,10 +62,11 @@ def scene_boxes(scene, front_x_mm, tray_posx=None):
     if scene.get('operator_zone_y_mm') is not None:
         edge, depth, hgt = (float(scene[k]) for k in ('operator_zone_y_mm', 'operator_zone_depth_mm', 'operator_zone_height_mm'))
         boxes.append(('operator_zone', (x1 - x0 + 400.0, depth, hgt), ((x0 + x1) / 2, edge - depth / 2, desk - 50.0 + hgt / 2)))
-    if tray_posx and scene.get('mat_size_mm'):
+    mat_center = scene.get('mat_center_xy_mm', tray_posx)
+    if mat_center is not None and scene.get('mat_size_mm'):
         sx, sy = (float(v) for v in scene['mat_size_mm'])
         mt = float(scene['mat_thick_mm'])
-        boxes.append(('mat', (sx, sy, mt), (float(tray_posx[0]), float(tray_posx[1]), desk + mt / 2)))
+        boxes.append(('mat', (sx, sy, mt), (float(mat_center[0]), float(mat_center[1]), desk + mt / 2)))
     return boxes
 
 

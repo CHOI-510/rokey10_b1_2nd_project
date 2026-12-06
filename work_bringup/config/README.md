@@ -38,7 +38,7 @@
 | `robot.yaml grip.<공구>.command_mm` | ⚠️ | 잡을 때 보내는 폭 = 폭 − 10. 실제로 잡아 보고 조정 | — |
 | `calib/robot_view_hand_eye.yaml` | ⚠️ | 통합 후 비전 좌표와 티칭 자세를 2~3곳 비교 | — |
 
-이미 채운 값: `workspace_mm`, `poses.yaml tray`, `grip`(폭·벌림·힘), `board.view_x_mm`(700, 손목 depth 측정 위치), `board.abc_deg`(⚠️ 설정 `[0, 90, 90]`, 판을 향함), `board.approach_mm`(100, 잡으러 들어가는 거리), `board.lift_mm`(30),
+이미 채운 값: `workspace_mm`, `poses.yaml tray`(선택형 기존 전달 자세), `robot.yaml moveit.scene.mat_center_xy_mm`(매트 충돌체 중심), `grip`(폭·벌림·힘), `board.view_x_mm`(700, 손목 depth 측정 위치), `board.abc_deg`(⚠️ 설정 `[0, 90, 90]`, 판을 향함), `board.approach_mm`(100, 잡으러 들어가는 거리), `board.lift_mm`(30),
 `gripper.host`(192.168.1.1, 툴체인저 Modbus TCP, port 502), `tcp_name`·`tcp_z_mm`(Pegboard_RG2_v1, 208.4), `tool_weight_name`·`tool_weight_kg`·`tool_cog_mm`(Tool Weight, 1.53 kg, [13.52, 79.74, 0.12] mm, 1차 펜던트 값 · 같은 장착). TCP · 툴은 goal 마다 확인하고 다르면 다시 건다
 
 > **왜 `hang_view` 가 필요한가:** 걸 때 로봇은 공구를 쥔 채 후크 앞으로 가서 손목 카메라로 고리·걸쇠를 본다.
@@ -98,7 +98,7 @@
 ---
 
 ## 관제
-채울 값 없음. `tidy.pin_match_mm`(60): 손목으로 잰 걸쇠가 `board.yaml` 후크 위치와 y, z 로 이만큼 안이어야 그 후크에 건다 (후크 간격보다 작게). 바꿀 때만: `fetch.trays`(칸을 늘리면 `poses.yaml` 에 같은 이름 자세 추가), `views`(과정별 카메라), `timeouts_s`.
+채울 값 없음. `tidy.pin_match_mm`(60): 손목으로 잰 걸쇠가 `board.yaml` 후크 위치와 y, z 로 이만큼 안이어야 그 후크에 건다 (후크 간격보다 작게). 바꿀 때만: `fetch.trays`(기존 매트 전달 옵션에만 사용), `views`(과정별 카메라), `timeouts_s`.
 
 ### MoveIt (`moveit.launch.py`, 계획 전용)
 - 로봇 노드(DsrMotion)가 큰 이동 경로를 `/dsr01/move_action` 으로 계획하고 DSR `movej` 로 실행한다. move_group 은 궤적을 실행하지 않는다.
@@ -145,7 +145,6 @@
 | `control.yaml vision.min_confidence` (비전 검출용) | `cameras.yaml min_confidence` (관제 기준은 `control.yaml` 에 그대로) |
 | `control.yaml fetch.refine_with_wrist` | 없음. 꺼낼 때는 항상 `views.hook_refine`(손목 depth)으로 잡을 점을 잰다 |
 | `control.yaml views.table_refine`, `poses.yaml view_table` | 없음. 위/아래를 모르는 공구는 비전이 결과에서 빼고, 정리하지 않는다 (자주 생기면 예외 처리 추가) |
-| `poses.yaml tray_2` | 없음. 칸을 늘리면 `fetch.trays` 와 자세 추가 |
 | `tools.yaml spanner` | 없음. 공구 모델이 4종. 음성 '스패너' 는 `wrench` |
 
 ## 바뀐 인터페이스
