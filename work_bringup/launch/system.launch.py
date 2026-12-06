@@ -276,14 +276,23 @@ def summary(a):
     return f'[work] mode={a["mode"]}  {parts}  {robot}voice={"켬" if a["voice"] else "끔"}  camera={a["camera_mode"]}'
 
 
-def setup(context):
-    a = read_args(dict(context.launch_configurations))
+def system_actions(given):
+    a = read_args(given)
     return [LogInfo(msg=summary(a)), *build(a)]
 
 
+def setup(context):
+    return system_actions(dict(context.launch_configurations))
+
+
+def declare_system_arguments(defaults=None):
+    defaults = defaults or {}
+    return [
+        DeclareLaunchArgument(name, default_value=defaults.get(name, default),
+                              description=text + (f' ({" | ".join(choices)})' if choices else ''))
+        for name, (default, choices, text) in ARGS.items()
+    ]
+
+
 def generate_launch_description():
-    return LaunchDescription([
-        *[DeclareLaunchArgument(name, default_value=default,
-                                description=text + (f' ({" | ".join(choices)})' if choices else ''))
-          for name, (default, choices, text) in ARGS.items()],
-        OpaqueFunction(function=setup)])
+    return LaunchDescription([*declare_system_arguments(), OpaqueFunction(function=setup)])
