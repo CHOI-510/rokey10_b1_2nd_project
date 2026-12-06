@@ -38,6 +38,8 @@ def wrist_transform(capture_posx, T_tcp_cam):
 HAND_DEPTH_MIN_MM = 250.0
 HAND_DEPTH_NEAR_PERCENTILE = 10.0
 HAND_DEPTH_NEAR_BAND_MM = 10.0
+HAND_DEPTH_SUPPORT_WINDOW = (7, 7)
+HAND_DEPTH_SUPPORT_MIN = 30
 
 
 def palm_xyz(frame, xy, transform, min_z, max_z, *, palm_masks=None):
@@ -79,10 +81,23 @@ def palm_xyz(frame, xy, transform, min_z, max_z, *, palm_masks=None):
                              else 'no RGB palm near top-view XY')
         in_palm = matching[0]
 
-    # 손 영역 밖의 공구 때문에 측정 전체를 거부하지 않는다. 실제 손 영역을 가리는
-    # 가까운 깊이 검사는 유지하며, RGB 정보가 없을 때는 기존 검사 범위를 유지한다.
-    if np.any(in_palm & (distance <= 25.) & (base_z > max_z)):
-        raise ValueError('hand target obscured by closer depth')
+    # Without RGB, retain the original conservative check. With a matched
+    # palm mask, require dense foreground support; a thin rim or isolated
+    # depth return may overlap the mask without obscuring the palm surface.
+    closer = in_palm & (distance <= 25.) & (base_z > max_z)
+    if closer.any():
+        if palm_masks is None:
+            raise ValueError('hand target obscured by closer depth')
+        close_rows, close_cols = rows[closer], cols[closer]
+        close_rows = close_rows - close_rows.min()
+        close_cols = close_cols - close_cols.min()
+        foreground = np.zeros((close_rows.max() + 1, close_cols.max() + 1), dtype=np.uint8)
+        foreground[close_rows, close_cols] = 1
+        # Use the same local sample support as the valid palm depth band.
+        support = cv2.boxFilter(foreground, cv2.CV_32F, HAND_DEPTH_SUPPORT_WINDOW, normalize=False,
+                                borderType=cv2.BORDER_CONSTANT)
+        if np.any(support[close_rows, close_cols] >= HAND_DEPTH_SUPPORT_MIN):
+            raise ValueError('hand target obscured by closer depth')
 
     # 최소 촬영 거리와 높이 범위는 손 영역을 얻은 뒤에도 완화하지 않는다.
     near = (in_palm & (z > HAND_DEPTH_MIN_MM) & (distance <= 65.)
@@ -111,9 +126,9 @@ def palm_xyz(frame, xy, transform, min_z, max_z, *, palm_masks=None):
     band_mask = np.zeros(depth.shape, dtype=np.uint8)
     in_band = near & (z >= lower) & (z <= upper)
     band_mask[rows[in_band], cols[in_band]] = 1
-    counts = cv2.boxFilter(band_mask, cv2.CV_32F, (7, 7),
+    counts = cv2.boxFilter(band_mask, cv2.CV_32F, HAND_DEPTH_SUPPORT_WINDOW,
                            normalize=False, borderType=cv2.BORDER_CONSTANT)
-    band = band[counts[rows[band], cols[band]] >= 30]
+    band = band[counts[rows[band], cols[band]] >= HAND_DEPTH_SUPPORT_MIN]
     if not band.size:
         raise ValueError('no supported near-depth band')
     i = band[np.argmin(distance[band])]
@@ -123,7 +138,7 @@ def palm_xyz(frame, xy, transform, min_z, max_z, *, palm_masks=None):
     local_depth = depth_mm[window]
     depths = local_depth[(labels[window] == label)
                          & (local_depth >= lower) & (local_depth <= upper)]
-    if depths.size < 30 or np.ptp(depths) > 35.:
+    if depths.size < HAND_DEPTH_SUPPORT_MIN or np.ptp(depths) > 35.:
         raise ValueError('insufficient or discontinuous palm depth')
     point = g.transform(transform, g.deproject(col, row, float(np.median(depths)), K))
     if not min_z < point[2] <= max_z:

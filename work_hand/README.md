@@ -3,6 +3,21 @@
 관제가 넘긴 탑뷰 사진과 기존 FastAPI의 사이드·손목 사진을 MediaPipe로 검사하고 결과를 통합하는 ROS 2 노드입니다.
 접근용 XY(mm)는 보정된 탑뷰의 손바닥 중심으로만 계산합니다. 기존 `work_hands`를 import하거나 실행하지 않습니다.
 
+### 독립 모델 준비
+
+`work_hand`와 `work_vision`의 기본 모델은 `~/models/hand_landmarker.task`입니다.
+기존 모델 파일을 이 위치에 복사하거나 공식 MediaPipe 모델을 설치합니다.
+저장소에는 모델 바이너리를 포함하지 않습니다.
+
+```bash
+mkdir -p "$HOME/models"
+curl -fL https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task -o "$HOME/models/hand_landmarker.task"
+```
+
+모델 경로 우선순위는 `model_path` (통합 launch의 `handoff_model`) > `WORK_HAND_MODEL` > 기본 경로입니다.
+통합 launch에서는 `handoff_model`을 손목 RGB-D 검출에도 전달합니다.
+FastAPI 영상 공급과 ROS 서비스 의존성은 그대로 유지합니다.
+
 ```text
 관제 CaptureImage → 탑뷰 사진 ───────────┐
 기존 FastAPI → 사이드·손목 최신 JPEG ───┤
