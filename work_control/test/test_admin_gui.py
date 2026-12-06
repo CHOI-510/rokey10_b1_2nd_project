@@ -84,28 +84,86 @@ def test_status_message_has_fields_used_by_gui():
     assert hasattr(s, 'step_id') and hasattr(s, 'last_verdict') and hasattr(s, 'hold_reason')
 
 
-def test_camera_overview_draws_three_raw_feeds_and_switches_the_primary_detection(gui):
+def test_live_camera_swaps_with_thumbnail_and_detection_updates_independently(gui):
     selected = ['robot_view']
     now = time.monotonic()
     camera_names = [name for name, _ in ag.VIEWS]
-    frame = NS(header=NS(stamp=NS(sec=1200)))
+    frame = NS(header=NS(stamp=NS(sec=1200, nanosec=0)))
     received = {(name, 'raw'): (NS(name=name), now) for name in camera_names}
-    received.update({('top_view', 'detection'): (frame, now)})
+    received['top_view', 'detection'] = (frame, now)
     received['side_view', 'raw'] = (NS(name='side_view'), now - 3.0)
     gui.node.take_frame = lambda key: received.pop(key, None)
-    raw = {name: [] for name in camera_names}
-    gui.raw_tiles = {name: NS(draw=lambda view, image: raw[view].append(image)) for name in camera_names}
-    detections = []
-    gui.detection_tile = NS(draw=lambda view, image: detections.append((view, image)))
+    live, raw, detections = [], [[], []], []
+    gui.live_tile = NS(draw=lambda *args: live.append(args))
+    gui.live_title = Widget()
+    gui.raw_tiles = [NS(draw=lambda *args, index=index: raw[index].append(args)) for index in range(2)]
+    gui.thumbnail_titles = [Widget(), Widget()]
+    gui.detection_tile = NS(draw=lambda *args: detections.append(args))
     gui.detection_title, gui.video_info = Widget(), Widget()
-    gui.view, gui.preview_frames = NS(get=lambda: selected[0]), {}
+    gui.view = NS(get=lambda: selected[0], set=lambda view: selected.__setitem__(0, view))
+    gui.preview_frames = {}
 
     gui._draw_video()
-    assert detections[-1] == ('robot_view', None)
-    assert [raw[name][-1][0].name for name in ('robot_view', 'top_view')] == ['robot_view', 'top_view']
-    assert raw['side_view'] == [None]
-    selected[0] = 'top_view'
-    gui._draw_video()
+    assert live[-1][0] == 'robot_view' and live[-1][1][0].name == 'robot_view'
+    assert raw[0][-1][0] == 'top_view' and raw[0][-1][1][0].name == 'top_view'
+    assert raw[1][-1] == ('side_view', None)
     assert detections[-1] == ('top_view', (frame, now))
-    assert gui.detection_title.options['text'] == '작업대 · 마지막 비전 판정'
-    assert all(len(history) == 2 for history in raw.values())
+    gui._select_thumbnail(0)
+    assert live[-1][0] == 'top_view' and raw[0][-1][0] == 'robot_view'
+    assert detections[-1] == ('top_view', (frame, now))
+
+
+def test_wider_window_allocates_width_to_sidebar_at_fixed_height():
+    assert ag.camera_column_width(1100, 650) == ag.camera_column_width(1600, 650)
+    assert ag.camera_column_width(1100, 850) > ag.camera_column_width(1100, 650)
+
+
+def test_operator_layout_with_real_tk_widgets():
+    try:
+        root = ag.tk.Tk()
+    except ag.tk.TclError as exc:
+        pytest.skip(str(exc))
+
+    node = NS(preview=True, cfg=NS(tools={}), take_frame=lambda key: None)
+    try:
+        app = ag.AdminGui(root, node, queue.Queue())
+        def settle_layout():
+            # A mapped X11 window can deliver its configure event after update() returns.
+            deadline = time.monotonic() + 0.20
+            while time.monotonic() < deadline:
+                root.update()
+                time.sleep(0.01)
+
+        root.geometry('1100x720')
+        settle_layout()
+        camera_width = app.video_card.winfo_width()
+        tabs = app.log.master.master
+        sidebar_width = app.task_card.winfo_width()
+        assert app.live_tile.frame.winfo_height() > app.raw_tiles[0].frame.winfo_height()
+        assert app.task_card.winfo_y() < app.detection_card.winfo_y() < tabs.master.master.winfo_y()
+        assert abs(app.live_tile.frame.winfo_width() / app.live_tile.frame.winfo_height()
+                   - ag.CAMERA_ASPECT) < 0.03
+
+        root.geometry('1350x720')
+        settle_layout()
+        assert app.video_card.winfo_width() == camera_width
+        assert app.task_card.winfo_width() > sidebar_width
+        tabs.select(app.log.master)
+        root.update()
+        assert app.log.cget('wrap') == 'char'
+        app._on_event(NS(job_id='', node='test', stage='VISION', level='INFO', msg='긴 로그 ' * 100))
+        root.update()
+        assert app.log.get('1.0', 'end-1c').count('긴 로그') == 100
+        assert int(app.log.count('1.0', 'end-1c', 'displaylines')[0]) > 1
+        root.geometry('720x520')
+        tabs.select(app.operation_canvas.master)
+        settle_layout()
+        canvas = app.operation_canvas
+        canvas.yview_moveto(1)
+        root.update()
+        last = app.buttons['CONFIRM_STEP']
+        button_end = last.master.winfo_y() + last.winfo_y() + last.winfo_height()
+        assert canvas.yview()[1] == 1.0
+        assert button_end <= canvas.canvasy(canvas.winfo_height())
+    finally:
+        root.destroy()
