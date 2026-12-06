@@ -4,7 +4,26 @@ import numpy as np
 
 from .hang_geometry import HangCalibrationError, HangMeasurementError
 
-RING_CONF_MARGIN = 0.05  # trial: 5 percentage points; area dominance remains mandatory
+# Maximum size of one detached component and combined detached area ratio.
+NOISE_LIMITS = {'ring': (50, .005), 'pin': (4, .02)}
+
+
+def components(mask):
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    areas = stats[1:, cv2.CC_STAT_AREA].astype(int)
+    order = np.argsort(-areas, kind='stable')
+    return labels, [int(i)+1 for i in order], [int(areas[i]) for i in order]
+
+
+def noise_size(areas, name):
+    limit, ratio_limit = NOISE_LIMITS[name]
+    largest = max(areas[1:])
+    ratio = sum(areas[1:]) / sum(areas)
+    return largest <= limit and ratio <= ratio_limit, largest, limit, ratio, ratio_limit
+
+
+def touches_edge(mask):
+    return mask[[0, -1], :].any() or mask[:, [0, -1]].any()
 
 
 def selection_roi(value, shape):
@@ -21,7 +40,7 @@ def selection_roi(value, shape):
     return x0, y0, x1, y1
 
 
-def select(detections, name, shape, min_area, min_conf, dominance=1., *, roi=None, log=lambda _: None):
+def ranked_candidates(detections, name, shape, min_area, min_conf, *, roi=None, log=lambda _: None):
     """Filter by centroid only; preserve original mask and selection rules."""
     roi = selection_roi(roi, shape)
     h, w = shape
@@ -32,10 +51,15 @@ def select(detections, name, shape, min_area, min_conf, dominance=1., *, roi=Non
         m = np.asarray(d.mask)
         if m.shape != shape or m.dtype != bool:
             raise HangMeasurementError(f'{name}: invalid mask shape or type')
+        if touches_edge(m):
+            labels, ids, areas = components(m)
+            if len(areas) < 2 or not noise_size(areas, name)[0]:
+                continue
+            m = labels == ids[0]
+            if touches_edge(m):
+                continue
         ys, xs = np.nonzero(m)
         if len(xs) < min_area:
-            continue
-        if xs.min() == 0 or ys.min() == 0 or xs.max() == w - 1 or ys.max() == h - 1:
             continue
         u, v = float(xs.mean()), float(ys.mean())
         inside = roi is None or (roi[0] <= u < roi[2] and roi[1] <= v < roi[3])
@@ -49,25 +73,21 @@ def select(detections, name, shape, min_area, min_conf, dominance=1., *, roi=Non
         log(f'ROI 결과 | {name} 유효 후보 {len(candidates)}개')
     if not candidates:
         raise HangMeasurementError(f'{name}: no valid candidate')
-    if name == 'ring':
-        candidates.sort(key=lambda x: (x[0], x[2].confidence), reverse=True)
-        if len(candidates)>1 and candidates[0][0] < dominance*candidates[1][0]:
+    return sorted(candidates, key=lambda c: -c[0] if name == 'ring' else c[1])
+
+
+def select(detections, name, shape, min_area, min_conf, dominance=1., *, roi=None, log=lambda _: None):
+    candidates = ranked_candidates(detections, name, shape, min_area, min_conf, roi=roi, log=log)
+    if len(candidates) > 1:
+        first, second = candidates[:2]
+        if name == 'ring' and first[0] < dominance * second[0]:
             raise HangMeasurementError('ring: ambiguous candidates')
-        # Confidence is class evidence, not identity. Keep the area guard above.
-        if len(candidates) > 1:
-            best_conf = candidates[0][2].confidence
-            conf_gap = max(x[2].confidence for x in candidates[1:]) - best_conf
-            log(f'ring 후보 | 면적 비율 {candidates[0][0]/candidates[1][0]:.2f} | '
-                f'신뢰도 차이 {conf_gap*100:+.3f}%p | 허용 {RING_CONF_MARGIN*100:.1f}%p')
-            if conf_gap > RING_CONF_MARGIN + 1e-12:
-                raise HangMeasurementError('ring: area and confidence disagree')
-    else:
-        candidates.sort(key=lambda x: x[1])
-        if len(candidates)>1 and np.isclose(candidates[0][1],candidates[1][1],atol=1.,rtol=0.):
+        if name == 'pin' and np.isclose(first[1], second[1], atol=1., rtol=0):
             raise HangMeasurementError('pin: ambiguous central candidates')
+    area, _, detection = candidates[0]
     if roi is not None:
-        log(f'ROI 선택 | {name} | 면적 {candidates[0][0]} px | 신뢰도 {candidates[0][2].confidence:.1%}')
-    return candidates[0][2]
+        log(f'ROI 선택 | {name} | 면적 {area} px | 신뢰도 {detection.confidence:.1%}')
+    return detection
 
 
 def single_component(mask):
@@ -77,7 +97,7 @@ def single_component(mask):
     return labels == 1
 
 
-def ring_center(mask, edge_margin_px, min_radius_px):
+def ring_center(mask, edge_margin_px, min_radius_px, *, known_single=False):
     """채워진 외곽 라벨의 내접원. 재질 폭+오차 여유만큼 경계를 제외한다.
 
     RGB에서 실제 개구부를 분할한 것이 아니므로 내부 가림은 별도 검증 필요.
@@ -86,7 +106,9 @@ def ring_center(mask, edge_margin_px, min_radius_px):
     if not xs.size:
         raise HangMeasurementError('ring: empty mask')
     x0, x1, y0, y1 = xs.min(), xs.max()+1, ys.min(), ys.max()+1
-    m = single_component(mask[y0:y1, x0:x1])
+    m = mask[y0:y1, x0:x1]
+    if not known_single:
+        m = single_component(m)
     # This model must label the filled outer silhouette. Reject holes instead of
     # accidentally selecting material as the opening.
     contours, hierarchy = cv2.findContours(m.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
@@ -94,21 +116,25 @@ def ring_center(mask, edge_margin_px, min_radius_px):
         raise HangMeasurementError('ring: unexpected hole in filled silhouette')
     m = np.pad(m, 1)
     dist = cv2.distanceTransform(m.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-    radius = float(dist.max()) - edge_margin_px
-    if radius < min_radius_px:
+    peak = float(dist.max())
+    if peak - edge_margin_px < min_radius_px:
         raise HangMeasurementError('ring: insufficient estimated opening')
-    _, _, _, uv = cv2.minMaxLoc(dist)
-    return np.asarray(uv, dtype=float) + [x0-1, y0-1]
+    # An elongated opening can have many equal maxima. Use a supported peak
+    # pixel nearest their center instead of the first pixel in scan order.
+    peaks = np.argwhere(dist == peak)
+    nearest = np.argmin(np.sum((peaks - peaks.mean(axis=0)) ** 2, axis=1))
+    dy, dx = peaks[nearest]
+    return np.array([x0 + dx - 1, y0 + dy - 1], dtype=float)
 
 
-def pin_tip(mask, top_fraction, row_support_fraction, min_consecutive_rows=1):
+def pin_tip(mask, top_fraction, row_support_fraction, min_consecutive_rows=1, *, known_single=False):
     """영상 위쪽이 자유단이라는 티칭 조건. 얇은 이상 돌출 행 제외 후 상단 X 중앙값."""
-    m = single_component(mask)
+    m = mask if known_single else single_component(mask)
     ys, _ = np.nonzero(m)
     counts = m.sum(axis=1)
-    supported = np.flatnonzero(counts >= max(1, np.ceil(counts.max() * row_support_fraction)))
-    if not len(supported):
-        raise HangMeasurementError('pin: no supported top row')
+    # A short wide artifact must not set the support threshold for the whole Pin.
+    width = np.percentile(counts[ys.min():ys.max() + 1], 90)
+    supported = np.flatnonzero(counts >= max(1, np.ceil(width * row_support_fraction)))
     # 한 행의 돌출 노이즈를 거르기 위해 연속 지지 행을 요구한다.
     runs = np.split(supported, np.flatnonzero(np.diff(supported) != 1) + 1)
     run = next((r for r in runs if len(r) >= min_consecutive_rows), None)
@@ -118,8 +144,6 @@ def pin_tip(mask, top_fraction, row_support_fraction, min_consecutive_rows=1):
     bottom = min(m.shape[0] - 1, top + max(1, int(np.ceil((ys.max() - top + 1) * top_fraction))) - 1)
     yy, xx = np.nonzero(m[top:bottom + 1])
     keep = np.isin(yy + top, run)
-    if not keep.any():
-        raise HangMeasurementError('pin: empty top band')
     u = float(np.median(xx[keep]))
     # Use a supported pixel on the actual top row, not a point outside the mask.
     row = np.flatnonzero(m[top])

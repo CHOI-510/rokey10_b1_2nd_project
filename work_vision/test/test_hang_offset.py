@@ -139,3 +139,52 @@ def test_yaml_overrides_defaults_and_ready_flag():
     assert CONFIG['pin']['protrusion_mm'] == 100.0                      # 기본값은 바뀌지 않음
     assert not hang_ready(_Cfg({'validated': True}))
     assert hang_ready(_Cfg({'validated': True, 'rectified_rgb': True}))
+
+
+def test_target_hook_wins_over_nearer_image_center():
+    a, d = fixture()
+    decoy = np.zeros_like(d, dtype=bool)
+    decoy[42:62, 56:65] = True
+    a[0].append(SimpleNamespace(class_id='pin', mask=decoy, confidence=.99))
+    assert run(a, d).pin_uv == (60, 42)
+    result = analyze_hang(*a, depth=d, depth_scale_m=.001,
+                          hook_mm=[66, -90, 300], pin_match_mm=60)
+    assert result.pin_uv == (82, 20)
+
+
+def test_two_plausible_hook_candidates_are_rejected():
+    a, d = fixture()
+    a[0].append(a[0][1])
+    with pytest.raises(HangMeasurementError, match='ambiguous requested hook'):
+        analyze_hang(*a, depth=d, depth_scale_m=.001,
+                     hook_mm=[66, -90, 300], pin_match_mm=60)
+
+
+def test_invalid_competing_ring_does_not_block_valid_ring():
+    a, d = fixture()
+    y, x = np.indices(d.shape)
+    r = (x - 65)**2 + (y - 62)**2
+    invalid = (r <= 12**2) & (r >= 4**2)
+    a[0].append(SimpleNamespace(class_id='ring', mask=invalid, confidence=.99))
+    assert run(a, d).ring_uv == (30, 40)
+
+
+def test_board_reference_enforces_calibrated_tolerance():
+    a, d = fixture()
+    a[-1]['board']['reference_tolerance_mm'] = 8
+    with pytest.raises(BoardDepthError, match='outside calibrated reference'):
+        analyze_hang(*a, depth=d, depth_scale_m=.001,
+                     hook_mm=[66, -90, 325], pin_match_mm=60)
+
+
+def test_pin_tip_survives_an_isolated_wide_row():
+    mask = np.zeros((80, 100), dtype=bool)
+    mask[8:55, 45:50] = True
+    mask[50, 33:60] = True
+    assert pin_tip(mask, .1, .3, 3)[1] == 8
+
+
+def test_ring_plateau_uses_centered_peak():
+    mask = np.zeros((90, 100), dtype=bool)
+    mask[20:41, 24:65] = True
+    assert tuple(ring_center(mask, 0, 5)) == (44, 30)

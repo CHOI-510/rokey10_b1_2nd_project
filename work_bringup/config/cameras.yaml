@@ -52,6 +52,7 @@ table_overlap:
         high_px: 14190.75
         samples: 21
       wrench:
+        min_loss_fraction: 0.06
         median_px: 15071.0
         low_px: 14117.2375
         high_px: 16400.0
@@ -75,7 +76,7 @@ table_overlap:
     intrinsics_relative_tolerance: 0.01
     min_loss_fraction: 0.07
     near_px: 4
-    contact_px: 1
+    contact_px: 2
     max_shared_fraction: 0.07
     min_mask_px: 50
     min_confidence: 0.5
@@ -113,7 +114,8 @@ hang:
     point_mm: [0.0, 0.0, 16.6]
     normal: [0.0, 0.0, 1.0]
   ring: {min_area_px: 30, area_dominance_ratio: 2.0, edge_margin_px: 0, min_opening_radius_px: 5}
-  pin: {min_area_px: 20, top_fraction: 0.1, row_support_fraction: 0.3, min_consecutive_rows: 3,
-        protrusion_mm: 100.0}   # protrusion_mm: 판 면에서 걸쇠 끝까지 (임시값: 실측 필요)
+  pin: {min_area_px: 20, top_fraction: 0.1, row_support_fraction: 0.3, min_consecutive_rows: 3, match_tie_mm: 1.0,
+        protrusion_mm: 100.0}   # 실측값 100 mm: 타공판 표면에서 걸쇠 끝까지
+  # reference_tolerance_mm: null이면 기준면 오차를 기록하고, 실측 허용값 지정 시 초과를 거절한다.
   board: {normal_base: [1.0, 0.0, 0.0], bbox_margin_px: 60, stride_px: 4, mask_margin_px: 5, histogram_bin_mm: 5.0,
-          min_samples: 30, min_valid_ratio: 0.30, max_spread_mm: 8.0, min_span_px: 20, min_plane_ratio: 0.50}
+          min_samples: 30, min_valid_ratio: 0.30, max_spread_mm: 8.0, min_span_px: 20, min_plane_ratio: 0.50, reference_tolerance_mm: null}
