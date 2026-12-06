@@ -44,7 +44,7 @@
 |---|---|---|
 | `robot` | O | 로봇 Action 서버, 관제 시작 뒤 측정한 RobotState 가 `STOPPED`+`EMPTY`+`safety` 정상, **로봇이 이 관제의 heartbeat 를 듣는지**(`RobotState.control_id` 왕복), 끝나지 않은 goal, 로봇 자체 점검(`/work/robot/check`, `success=false` 면 이유가 비어도 FAIL). **실제 로봇은 `safety` 를 못 읽으면(`UNKNOWN`·빈 값) FAIL**, 새 동작도 시작하지 않는다 |
 | `board_check` | O | 후크 확인 카메라 영상, 공구 모델, 후크 영역(`hook_rois`). `board.yaml` 후크 **전부**에 영역이 있어야 한다 (빠진 후크 이름을 알려 줌) |
-| `table_scan` | O | 작업대 카메라 영상, 공구 모델, 좌표 보정값, 트레이 영역(하나 이상. 놓는 자세가 비어 있으면 FAIL) |
+| `table_scan` | O | 작업대 카메라 영상, 공구 모델, 좌표 보정값 |
 | `hook_refine` | - | 손목 카메라 영상·depth·보정값. 없으면 타공판에서 꺼내지 못함 (WARN. 꺼내기 전에 알리고 HOLD) |
 | `hang_check` | - | 손목 카메라 영상·depth·보정값, 걸기 모델(`ring`·`pin`). 없으면 정리(걸기)를 못 함 (WARN) |
 | `assembly` | - | 조립 판단 자체 점검(API 키, 정답 사진), 조립 사진 카메라. FAIL 이면 `START_ASSEMBLY` 만 막힌다 |
@@ -78,7 +78,7 @@
 | `/work/assembly/judge` | `JudgeAssembly` | 조립 판단 | 제품·단계 ID·사진 → `PASS` / `FAIL` / `UNSURE` + 할 말 |
 | `/work/robot/move_to` | `MoveTo` | 로봇 | 자세 이름 → `reached_posx`. `'board'` + `point_mm` 이면 그 공구 앞 자세를 로봇이 계산 |
 | `/work/robot/pick_place` | `PickPlace` | 로봇 | 공구를 집어서 놓기 |
-| `/work/robot/handoff` | `HandOff` | 로봇 | 공구를 집고 HOME → 측정 자세 → 전달·인수 확인·복귀 |
+| `/work/robot/handoff` | `HandOff` | 로봇 | PICK_HOME → APPROACH → TRANSFER 단계별 호출. `received`는 해제 및 복귀 완료(실제 사람 파지 여부 검출 아님) |
 | `/work/vision/check` | `CheckVision` | 비전 | 카메라별 영상·depth·보정값·ROI (점검용, 검출 안 함) |
 | `/work/robot/check` · `/work/assembly/check` | `SelfCheck` | 로봇 · 조립 판단 | 움직이지 않는 자체 점검 → `problems` / `warnings` |
 | `/work/robot/recover` | `RecoverRobot` | 로봇 | `SAFE_OFF`(서보 꺼짐)일 때만 서보를 다시 켠다. 움직이지 않음. 관제가 RESUME 때만 부름 |
@@ -90,8 +90,8 @@
 
 | PickPlace | pick_from | place_to | target / hang |
 |---|---|---|---|
-| 타공판 공구 건네기 | HOOK | TRAY (`place_id` = 설정된 놓는 자리) | target 필수 (`hook_refine` 에서 손목 depth 로 잰 잡을 점) |
-| 작업대 공구 건네기 | TABLE | TRAY (`place_id` = 설정된 놓는 자리) | target 필수 |
+| 구형 호환: 타공판 공구 매트 전달 | HOOK | TRAY (별도 사용자 설정) | target 필수 (`hook_refine` 손목 depth) |
+| 구형 호환: 작업대 공구 매트 전달 | TABLE | TRAY (별도 사용자 설정) | target 필수 |
 | 정리 1단계: 집어서 쥔 채 걸기 촬영 자세로 | TABLE | HANG_VIEW (`place_id` = 후크) | target 필수, `heading_known=true`, `hook_mm` = 빈 후크의 `HookState.point_mm`. 결과 `reached_posx` |
 | 정리 2단계: 쥔 공구를 건다 | HAND | HOOK (`place_id` = 후크) | `has_hang` + `ring_mm`·`pin_mm` (LocateHang 그대로) |
 
@@ -102,11 +102,11 @@
 걸기 보정(`pin - ring`)과 경로 계획은 로봇이 한다. 재측정을 켜면 관제가 두 측정의 걸쇠 위치를 각각 확인하고 첫 값을 `plan_ring_mm`·`plan_pin_mm`로 보낸다.
 기본 `vision_order: true`에서는 손목 정밀 측정에서 방향이 확인된 후보만 `STOW`로 등록한다. 후보가 없으면 `TIDY`가 `vision_order_no_eligible_target`으로 HOLD한다.
 
-트레이에서 바로 집는 동작은 없다. 작업자가 다 쓴 공구를 작업대에 놓으면 정리한다.
-- **놓는 자리:** `control.yaml fetch.trays` 중 `poses.yaml` 자세가 있는 첫 칸에 놓는다. **트레이 칸 점유 규칙은 없앴다** (차 있어도 멈추지 않음, 놓는 자리의 공구도 비전이 다른 공구처럼 찾는다 → 정리 대상). `LocateTools.tray_occupied`·`CheckVision.tray_areas_set` 필드는 호환용으로 남아 있고 쓰지 않는다. 방금 건넨 공구가 놓는 자리에서 `fetch.handed_radius_mm` 안에 있으면 다시 집지 않는다. `handoff:=true`인 경우 직접 공구 요청은 손 전달 순서를 따른다.
+작업자가 다 쓴 공구를 작업대에 놓으면 정리한다. 기본 공구 전달은 HandOff이며, 기본 설정에는 구형 매트 전달 자세가 없다.
+- **구형 호환:** 별도 사용자 설정에서 `fetch.trays`와 같은 이름의 자세를 명시한 경우에만 매트 전달을 지원한다. 기본 설정에는 두 키와 `handed_radius_mm`이 없다. `handoff:=false`이면 기본 FETCH는 파지 전에 HOLD한다. `LocateTools.tray_occupied`·`CheckVision.tray_areas_set`은 ROS 인터페이스 호환 필드로 유지한다.
   놓는 자세가 비어 있는(null) 칸은 선택하지 않는다.
 - **후크:** 어느 공구든 빈 후크 아무 데나(`board.yaml hooks` 순서로 첫 빈 후크) 건다. side_view 는 어느 후크가 비었는지·무슨 공구가 걸렸는지만 보고, 후크 위치는 `board.yaml` 고정값을 `HookState.point_mm` 으로 준다. 위치가 없는 후크로는 꺼내거나 걸지 않는다.
-- **타공판에서 꺼내기:** 관제가 먼저 `MoveTo('board')`(그 후크 위치의 y, z + x = `robot.yaml board.view_x_mm`, 노드가 계산. 손목 depth 측정 위치)로 보내고, 비전이 손목 RealSense depth 로 잡을 점(3D)을 잰다(`hook_refine`). 그 점을 `PickPlace(HOOK → TRAY).target` 으로 보내면 로봇은 들어가 잡고 빼기만 한다. **카메라는 비전, 로봇은 동작만.**
+- **타공판에서 꺼내기:** `MoveTo(board)` → 손목 RealSense depth 파지점(`hook_refine`) → `HandOff(PICK_HOME)` → 손 위치 측정 → `APPROACH` → `TRANSFER`. 카메라 처리는 비전·손 노드, 움직임은 로봇이 담당한다.
 - **걸기 촬영 자세:** `PickPlace(TABLE → HANG_VIEW)` 의 `hook_mm` + `robot.yaml hang_view` 로 로봇이 계산한다 (티칭 자세 없음).
 - **움직이기 전 실패:** `MoveTo`·`PickPlace` 결과의 `motion_started=false`(설정·좌표 검사에서 실패)는 로봇이 움직이지 않은 것이므로 관제를 멈추지 않고 그 작업만 HOLD 한다.
 
@@ -202,7 +202,7 @@
 - **잡을 때 머리가 손목 카메라 반대쪽(TCP −Y)을 향한다** (RG2 손가락은 TCP X 로 벌어지므로 로봇은 TCP +X 를 `yaw_deg` − 90° 로 맞춘다, `robot.yaml table.yaw_offset_deg`). 그래서 집은 뒤 고리는 항상 카메라 쪽이고, 걸기 자세(`hang_view`, TCP +Y = 위)에서 고리가 위로 오는 고정 동작이다.
 - **`point_mm` 의 z:** 손목 카메라는 depth 로 잰 공구 표면, 고정 카메라(top_view)는 작업대 윗면(`table_z_mm`). 잡는 높이는 로봇이 정한다.
 - **posx·`capture_posx`·핸드아이는 모두 로봇에 설정한 같은 TCP 기준이다.** 플랜지 기준 핸드아이는 `T_tcp_cam = inv(T_flange_tcp) @ T_flange_cam` 으로 바꿔서 넣는다.
-- 트레이 점유로 놓는 자리를 선택하지 않습니다. 방금 건넨 공구는 `fetch.handed_radius_mm` 판정 범위 안에서 재파지를 제한합니다.
+- 기본 직접 전달은 트레이 점유를 사용하지 않습니다. 정리는 작업대에서 다시 검출한 공구를 대상으로 합니다.
 - 그리퍼 값은 `robot.yaml grip.<공구>`: `width_mm`(잡는 부분 폭 = 잡았을 때 측정되는 폭), `open_mm`(다가가기 전 벌림, 폭 + 20), `command_mm`(보내는 폭, 공구보다 좁게), `force_n`.
 - 비전은 잡을 점과 방향만 주고(PCA, `grasp_offset_mm` 은 null 유지), 접근 자세·TCP 오프셋·높이는 로봇이 정한다.
 - 좌표가 NaN 이거나 작업영역 밖이면 움직이지 않는다 (`robot.yaml workspace_mm`). MoveIt을 쓰는 큰 이동은 설정된 계획 장면과 관절 한계를 적용합니다.
@@ -224,7 +224,7 @@
 - 카메라를 바꾸면 필요한 값도 채운다. 사진은 추가 설정이 없고, 후크 확인은 `cameras.yaml <카메라>.hook_rois`(후크 위치는 `board.yaml` 고정값),
   공구 좌표는 그 카메라의 보정값(고정: `homography` + `table_z_mm`, 손목: `hand_eye`)이 필요하다. 없으면 `NO_CALIBRATION`.
 - 고정 카메라의 공구 좌표는 작업대 평면 기준이라 작업대가 보여야 한다. 조립 사진의 카메라를 바꾸면 정답 사진도 다시 찍는다.
-- 없는 카메라·자세, 자세 없는 손목 카메라, 설정끼리 이름이 안 맞는 것(recipe 의 공구, `robot.yaml grip`·`cameras.yaml tools` 의 공구, `hook_rois` 의 후크, `fetch.trays` ↔ 자세)은 관제가 시작할 때 오류로 알린다.
+- 없는 카메라·자세, 자세 없는 손목 카메라, 설정끼리 이름이 안 맞는 것(recipe 의 공구, `robot.yaml grip`·`cameras.yaml tools` 의 공구, `hook_rois` 의 후크, 명시된 구형 `fetch.trays` ↔ 자세)은 관제가 시작할 때 오류로 알린다.
 - **영상 받는 방법은 launch 의 `camera_mode`(real / udp / topic)로 고른다** ([README](../README.md)). 토픽은 `work_common/camera_topics.py` 한 곳에서 정하고 비전과 관제 모니터가 같은 방식을 쓴다.
   udp 는 `/camera_udp/<카메라>/image_raw` 로 따로 나오고 **Depth 가 없다** (손목 공구 좌표는 `NO_DEPTH`). 시각은 받은 시각이라 2.5초를 더 기다린다 (`cameras.yaml udp.settle_s`).
 - 구독은 `CAMERA_QOS`(BEST_EFFORT), 해상도는 학습과 같은 640×480.

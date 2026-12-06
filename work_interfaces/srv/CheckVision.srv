@@ -8,5 +8,5 @@ string origin                # FAKE / REAL
 builtin_interfaces/Time stamp
 bool   model_ready           # 공구 모델이 올라와 있다
 bool   hang_model_ready      # 걸기 모델(ring·pin)이 올라와 있다 (hang_check)
-bool   tray_areas_set        # 트레이 칸 영역이 하나 이상 있다 (poses.yaml 놓는 자세 ± cameras.yaml tray_half_mm)
+bool   tray_areas_set        # 구형 인터페이스 호환 필드, 항상 true; 점검에 사용하지 않음
 work_interfaces/ViewCheck[] views

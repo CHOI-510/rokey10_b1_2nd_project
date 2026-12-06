@@ -485,6 +485,8 @@ class RobotNode(WorkNode):
             if tool is None or (goal.pick_from, goal.place_to) not in self.COMBOS:
                 raise MotionError('CHECK', f'{goal.tool_id} {goal.pick_from}->{goal.place_to}',
                                   ErrorCode.INVALID_REQUEST)
+            if goal.place_to == 'TRAY' and not self.cfg.control['fetch'].get('trays'):
+                raise MotionError('CHECK', 'legacy tray delivery is not configured', ErrorCode.INVALID_REQUEST)
             grip = self.cfg.grip(goal.tool_id)
             command, width, force, opened = self._numbers(
                 f'robot.yaml grip.{goal.tool_id} 의 {", ".join(GRIP_KEYS)}', [grip.get(k) for k in GRIP_KEYS], 4)

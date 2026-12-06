@@ -209,7 +209,7 @@ class TaskContext:
     def drop_place(self):
         """공구를 놓는 자리 = control.yaml fetch.trays 중 놓는 자세(poses.yaml)가 있는 첫 칸.
         트레이 칸 점유 규칙은 없앴다: 차 있는지 보지 않고 놓는다 (나중에 손 위치로 건네기로 바뀔 자리)."""
-        for t in self.cfg.control['fetch']['trays']:
+        for t in self.cfg.control['fetch'].get('trays', ()):
             if self.cfg.poses.get(t):
                 return t
         self.announce('공구를 놓을 자리가 정해지지 않았어요.')
@@ -249,7 +249,7 @@ class TaskContext:
     def at_drop_place(self, target):
         """target 이 놓는 자리(poses.yaml) x, y 에서 fetch.handed_radius_mm 안인지. 방금 건넨 공구를 다시 집지 않기 위해."""
         r = self.cfg.control['fetch'].get('handed_radius_mm') or 0
-        for t in self.cfg.control['fetch']['trays']:
+        for t in self.cfg.control['fetch'].get('trays', ()):
             p = self.cfg.poses.get(t)
             if p and r > 0 and math.hypot(target.point_mm[0] - p[0], target.point_mm[1] - p[1]) <= r:
                 return True

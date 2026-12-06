@@ -74,8 +74,8 @@ ros2 run work_control cli release                # 그리퍼만 열기 (멈춰 �
 ## 로그 읽기
 launch 콘솔과 관제 모니터 로그 창에 `[단계] 내용 (job=..)` 으로 나온다. 관제가 파트에 보낸 요청과 결과는 `[CALL]` 한 줄씩:
 ```
-[CALL] -> robot/pick_place tool=hammer pick_from=TABLE place_to=TRAY target=... (job=f2)
-[CALL] <- robot/pick_place OK 18.4s motion_started=True (job=f2)
+[CALL] -> robot/handoff tool=hammer phase=PICK_HOME (job=f2)
+[CALL] <- robot/handoff OK 18.4s motion_started=True (job=f2)
 [CALL] <- vision/locate_hang FAIL NO_CALIBRATION 'hang settings not validated / RGB geometry not verified' 0.1s (job=s3)
 ```
 - `->` 보냄, `<-` 결과 · 걸린 시간. 이름은 `파트/서비스` (`robot/check`, `vision/check` 처럼 같은 이름이 있어서). 실패는 WARN 에 에러 코드(`work_common/errors.py`)와 파트가 적은 이유.
@@ -85,7 +85,7 @@ launch 콘솔과 관제 모니터 로그 창에 `[단계] 내용 (job=..)` 으�
 ## 설정 (`work_bringup/config`)
 | 파일 | 관제가 읽는 것 |
 |---|---|
-| `control.yaml` | `startup`(auto_ready · wait_s), `fetch`(trays), `tidy`(pin_match_mm), `views`(과정별 카메라 · 촬영 자세), `assembly`(auto_fetch_tools · auto_tidy_after · stay_in_view · max_attempts), `vision.min_confidence`, `timeouts_s` |
+| `control.yaml` | `startup`(auto_ready · wait_s), `fetch`(verify_board_after), `tidy`(pin_match_mm), `views`(과정별 카메라 · 촬영 자세), `assembly`(auto_fetch_tools · auto_tidy_after · stay_in_view · max_attempts), `vision.min_confidence`, `timeouts_s` |
 | `recipe.yaml` | 조립 단계 (`id`, 안내 `guide`, 필요한 공구 `tools`). 판단 기준 · 정답 사진은 `work_assembly/config/criteria.yaml` 에 같은 id |
 | `voice.yaml` | `keywords.STOP` 정지 말 (TEXT 에 들어 있으면 해석을 기다리지 않고 바로 STOP) |
 | `poses.yaml` · `board.yaml` · `tools.yaml` | 쓰는 자세 이름, 후크 위치, 공구 이름 (점검 · world) |
@@ -112,7 +112,7 @@ cd ~/cobot2_ws/src/work_project && python3 -m pytest -q work_control/test work_f
 
 ## 손 전달 통합
 
-공용 launch의 기본값 또는 `system.launch.py handoff:=true`로 켜면 음성·GUI·CLI의 직접 공구 요청(`REQUEST_TOOL`)이 손 전달로 실행됩니다. 관제는 기존 FETCH 큐, 타공판·작업대 공구 탐색, 파지점 측정, STOP·복구를 사용합니다. 기본 실행과 조립 단계의 자동 공구 요청은 트레이로 전달합니다.
+공용 launch 기본값 또는 `system.launch.py handoff:=true`에서 직접 공구 요청과 활성화한 자동 FETCH는 손 전달로 실행됩니다. 일반 런치의 `handoff:=false`는 기본 설정에서 FETCH를 파지 전에 HOLD합니다. 구형 매트 전달은 별도 사용자 설정으로만 호환 지원합니다. 기존 FETCH 큐, 탐색, STOP·복구는 유지합니다.
 
 | 순서 | 담당 | ROS 2 계약 |
 |---|---|---|
@@ -121,7 +121,7 @@ cd ~/cobot2_ws/src/work_project && python3 -m pytest -q work_control/test work_f
 | 3. HOME 이후 탑뷰 사진에서 손 XY 계산 | 관제 → 비전·손 | `/work/vision/capture_image` → `/work/hand/locate` (`LocateHand`). 입력 사진과 같은 촬영 시각 및 성공·손 검출·펴짐·좌표 플래그 확인 |
 | 4. 공구를 쥔 채 손목 촬영 자세로 접근 | 관제 → 로봇 | `HandOff(APPROACH)`에 base XY(mm)를 전달. 결과의 실제 TCP 자세 `reached_posx`를 다음 단계에 사용 |
 | 5. 손목 RGB-D로 손 XYZ 확정 | 관제 → 비전·손·비전 | `CaptureHandFrame` → `LocatePalmMask` → `MeasureHandFrame` 반복. 동일 프레임 토큰·시각 및 3표본/0.5초/10mm 안정성 검증 → 기존 LocateHandDepth로 최종 확정 |
-| 6. 공구 전달·인수 확인·복귀 | 관제 → 로봇 | `HandOff(TRANSFER)`에 XYZ와 촬영 시각 전달. 로봇은 손·경로가 여전히 유효한지 확인하고 인수를 확인한 뒤 그리퍼를 열고 복귀. 관제는 성공과 `received=true` 이후에만 전달 완료를 기록 |
+| 6. 공구 전달·복귀 | 관제 → 로봇 | `HandOff(TRANSFER)`에 XYZ와 촬영 시각 전달. 좌표·경로 검증, 공구 내밀기, 그리퍼 해제 및 복귀. `received=true`는 그리퍼 해제·복귀 완료이며 사람의 실제 파지 여부를 독립 검출한 값이 아니다. |
 
 각 단계는 같은 `job_id`로 연결합니다. 단계별 센서 유효성 및 로봇 작업영역 판단은 해당 노드가 맡습니다. 실기에서 여러 PC를 쓰면 카메라와 ROS 노드의 시각을 동기화하세요. 새 서비스나 Action이 연결되지 않으면 시작 점검의 `handoff`에 표시되고 손 전달 요청은 파지 전에 종료됩니다. HOME 이후 측정이나 전달이 실패하면 관제는 다음 작업을 멈추고 기존 복구 절차를 사용합니다.
 

@@ -120,7 +120,7 @@ ros2 pkg prefix dsr_common2
 ros2 pkg prefix work_bringup
 
 ros2 launch work_bringup system.launch.py \
-  mode:=fake robot:=false bringup:=false moveit:=false \
+  mode:=fake robot:=false bringup:=false moveit:=false handoff:=true \
   camera_mode:=topic gui:=true
 ```
 

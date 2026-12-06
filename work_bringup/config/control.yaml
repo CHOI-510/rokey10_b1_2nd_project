@@ -3,9 +3,7 @@ startup:
   auto_ready: true             # 시작 점검(preflight)의 필수 항목이 모두 통과하면 바로 READY. false 면 통과해도 사람이 RESUME
   wait_s: 20.0                 # 시작 직후 다른 노드가 뜨기를 기다리며 점검을 다시 해 보는 시간
 fetch:
-  verify_board_after: true     # 꺼낸 뒤 board_check 카메라로 후크 비었는지 확인
-  trays: [tray]                # 기존 매트 전달 옵션(handoff 비활성화 시). poses.yaml 자세 이름
-  handed_radius_mm: 150        # 방금 건넨 공구가 놓는 자리에서 이만큼 안에 있으면 다시 집지 않고 '이미 있어요' (0 이면 끔)
+  verify_board_after: true     # 직접 전달 뒤 후크가 비었는지 확인; 구형 매트 전달은 별도 사용자 설정에만 허용
 tidy:
   vision_order: true         # REVIEW: enable only after ordered vision response is validated
   max_rounds: 2                # 정리 후 재스캔 횟수 (공구는 빈 후크 아무 데나 건다)
@@ -15,13 +13,13 @@ views:                         # 과정별 카메라와 촬영 전에 이동할 
   # 고정 카메라에도 pose 를 쓰면 로봇이 화면을 가리지 않게 비켜 준다. 좌표·후크 확인은 그 카메라의 보정값·ROI 도 필요
   # home: 두 고정 카메라 시야 밖 자세. 로봇 팔이 후크·작업대를 가려 확인이 틀리지 않게 먼저 비킨다 (이미 home 이면 움직이지 않음)
   board_check:  {view: side_view, pose: home}            # 후크 점유·공구 종류 (cameras.yaml side_view.hook_rois)
-  table_scan:   {view: top_view, pose: home}             # 작업대 공구 찾기 (놓는 자리의 공구 포함)
+  table_scan:   {view: top_view, pose: home}             # 작업대 공구 찾기
   table_refine: {view: robot_view, pose: table}          # 작업대에서 집기 전: table_scan 으로 찾은 공구 위(로봇이 그 좌표 + robot.yaml table.view_* 로 계산)에서 손목 depth 로 잡을 점
   hook_refine:  {view: robot_view, pose: board}          # 타공판에서 꺼내기 전: 그 후크 앞(로봇이 board.yaml 후크 위치 + robot.yaml board 로 계산)에서 손목 depth 로 잡을 점
   hang_check:   {view: robot_view}                       # 걸기 직전 고리·걸쇠. 자세는 로봇이 후크 좌표로 계산 (PickPlace HANG_VIEW 가 쥔 채 이동)
   assembly:     {view: robot_view, pose: view_assembly}  # 조립 확인 사진 (GPT-4o)
 assembly:
-  auto_fetch_tools: false      # 꺼 둠: 지금 조립은 공구가 필요 없음 (확인만). 켜면 recipe.yaml steps[].tools 를 단계마다 가져다 줌
+  auto_fetch_tools: false      # 현재 조립은 자동 공구 요청 없음. 켜면 활성 전달 모드의 FETCH 사용
   auto_tidy_after: true        # 조립 완료 후 자동 정리
   stay_in_view: true           # 조립 중에는 조립 촬영 자세에서 지켜본다. 공구 건네기·정리를 마치면 그 자세로 돌아감
   max_attempts: 3              # 연속으로 이만큼 통과 못 하면 관제 화면에서 사람이 확인하고 넘길 수 있음

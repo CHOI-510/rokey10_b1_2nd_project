@@ -36,7 +36,7 @@ def _tool(class_id, reverse=False):
 TOOLS = [('hammer', 'narrow', (21, 179)),
          ('wrench', 'narrow', (21, 174)),
          ('screwdriver', 'wide', (21, 109)),
-         ('cutter', 'wide', (65, 95))]
+         ('cutter', 'wide', (94, 101))]
 
 
 # 기존 테스트 보존: class_id 및 공구별 파지 규칙 검증
@@ -60,6 +60,8 @@ def test_tool_grasp_and_heading(class_id, handle_end, grasp_range, reverse):
     assert 0 <= x < mask.shape[1] and 0 <= y < mask.shape[0] and mask[y, x]
     original_x = mask.shape[1] - 1 - ax.grasp[0] if reverse else ax.grasp[0]
     assert grasp_range[0] <= original_x <= grasp_range[1]
+    if class_id == 'cutter':
+        assert original_x == pytest.approx(20 + .65 * 119, abs=3.0)
 
 
 def test_mirror_preserves_grasp():

@@ -83,7 +83,7 @@ class FakeWorld(WorkNode):
 
         # 가상 세계 상태: 공구를 tools.yaml 순서로 후크에 하나씩 걸고, 후크보다 많은 공구는 작업대에 둔다
         self.hooks = {h: '' for h in self.cfg.hooks}
-        self.table, self.tray = {}, {t: '' for t in self.cfg.control['fetch']['trays']}   # 트레이 칸 -> 공구
+        self.table, self.tray = {}, {t: '' for t in self.cfg.control['fetch'].get('trays', ())}   # 트레이 칸 -> 공구
         for i, tool in enumerate(self.cfg.tools):
             if i < len(self.hooks):
                 self.hooks[self.cfg.hooks[i]] = tool
@@ -100,6 +100,7 @@ class FakeWorld(WorkNode):
             self.table['cutter'] = (350.0, 120.0)
         self.capture_count = 0
         self.handoff_job = ''
+        self.handed_tools = set()  # 직접 건넨 공구; 작업자가 사용 후 내려놓는 것으로 모사
 
         # 내 파트만 진짜로 붙일 때 해당 쪽 fake 를 끈다 (launch: vision:=true / robot:=true / assembly:=true)
         provide_vision = self.declare_parameter('provide_vision', True).value
@@ -302,6 +303,10 @@ class FakeWorld(WorkNode):
         return (float(p[0]), float(p[1]))
 
     def _worker_puts_down_tray_tools(self):
+        for tool in sorted(getattr(self, 'handed_tools', ())):
+            self.table.setdefault(tool, (380.0 + 40 * len(self.table), -60.0))
+        if hasattr(self, 'handed_tools'):
+            self.handed_tools.clear()
         for slot, tool in self.tray.items():
             if tool:
                 self.table.setdefault(tool, (380.0 + 40 * len(self.table), -60.0))
@@ -502,6 +507,8 @@ class FakeWorld(WorkNode):
         def on_stage(stage, res):
             if (g.pick_from, g.place_to) not in combos:
                 return ErrorCode.INVALID_REQUEST, f'{g.pick_from}->{g.place_to}'
+            if g.place_to == 'TRAY' and g.place_id not in self.tray:
+                return ErrorCode.INVALID_REQUEST, 'legacy tray delivery is not configured'
             if stage == 'APPROACH' and g.place_to == 'HANG_VIEW' and not (g.has_target and g.target.heading_known):
                 return ErrorCode.MOTION_FAILED, 'heading unknown'
             if stage == 'APPROACH' and g.pick_from in ('HOOK', 'TABLE') and not g.has_target:
@@ -584,6 +591,8 @@ class FakeWorld(WorkNode):
             elif stage == 'WAIT_RECEIPT' and self.scenario == 'hand_not_received':
                 return ErrorCode.TIMEOUT, 'fake: 인수 확인 없음'
             elif stage == 'RELEASE':
+                self.handed_tools = getattr(self, 'handed_tools', set())
+                self.handed_tools.add(g.tool_id)
                 self.held, res.received = '', True
             return None
 

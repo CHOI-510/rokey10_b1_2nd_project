@@ -69,8 +69,8 @@ def _names(cfg):
     if not cfg.hooks:
         out.append('board.yaml hooks 가 비었음')
     trays = cfg.control['fetch'].get('trays') or []
-    if not trays:
-        out.append('control.yaml fetch.trays 가 비었음')
+    if 'trays' in cfg.control['fetch'] and not trays:
+        out.append('명시한 구형 전달 설정 control.yaml fetch.trays 가 비었음')
     out += [f'control.yaml fetch.trays: 자세 {t!r} 가 poses.yaml 에 없음' for t in trays if t not in poses]
     for name, part in (('robot.yaml grip', cfg.load('robot').get('grip') or {}),
                        ('cameras.yaml tools', cfg.load('cameras').get('tools') or {})):

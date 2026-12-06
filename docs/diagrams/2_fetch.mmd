@@ -10,21 +10,18 @@ sequenceDiagram
   C->>V: 타공판 또는 작업대에서 공구 확인
   C->>R: 손목 촬영 자세로 이동
   C->>V: LocateTools로 파지점 재측정
-  alt 트레이 전달
-    C->>R: PickPlace(HOOK 또는 TABLE → TRAY)
-  else 직접 손 전달 활성화
-    C->>R: HandOff(PICK_HOME)
-    C->>V: CaptureImage(top_view)
-    C->>H: LocateHand
-    H-->>C: 접근용 XY
-    C->>R: HandOff(APPROACH)
-    loop 손목 RGB-D 표본 확인
-      C->>V: CaptureHandFrame
-      C->>H: LocatePalmMask
-      C->>V: MeasureHandFrame
-    end
-    C->>V: LocateHandDepth
-    C->>R: HandOff(TRANSFER, XYZ·촬영 시각)
+  Note over C,R: handoff 비활성화 시 기본 FETCH는 파지 전에 HOLD
+  C->>R: HandOff(PICK_HOME)
+  C->>V: CaptureImage(top_view)
+  C->>H: LocateHand
+  H-->>C: 접근용 XY
+  C->>R: HandOff(APPROACH)
+  loop 손목 RGB-D 표본 확인
+    C->>V: CaptureHandFrame
+    C->>H: LocatePalmMask
+    C->>V: MeasureHandFrame
   end
+  C->>V: LocateHandDepth
+  C->>R: HandOff(TRANSFER, XYZ·촬영 시각)
   R-->>C: 결과
   C-->>W: 완료 또는 실패 이유 안내

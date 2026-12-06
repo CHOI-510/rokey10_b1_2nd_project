@@ -25,7 +25,7 @@ RGB PNG를 `work_hand`의 `LocatePalmMask`에 전달한 뒤 같은 토큰과 촬
 | 서비스 | 쓰는 곳 | 내가 채울 것 |
 |---|---|---|
 | `InspectBoard` → `HookState[]` | 후크에 공구가 있는지, 무슨 공구인지, 그 후크의 고정 위치(`board.yaml`)를 붙여 준다 | 검출 모델, `cameras.yaml side_view.hook_rois`. 후크 위치는 `board.yaml` (위치가 없거나 종류를 모르면 `has_point=false`) |
-| `LocateTools` → `GraspTarget[]` | 작업대 공구의 잡을 점·방향 (건네기, 정리. 놓는 자리의 공구 포함), **타공판 공구 앞에서 손목 depth 로 잡을 점 (꺼내기)** | 검출 모델, 축 계산, 보정값 (`tray_occupied` 는 항상 빈 값) |
+| `LocateTools` → `GraspTarget[]` | 작업대 공구의 잡을 점·방향 (직접 전달 및 정리), **타공판 공구 앞에서 손목 depth 로 잡을 점 (꺼내기)** | 검출 모델, 축 계산, 보정값 (`tray_occupied` 는 항상 빈 값) |
 | `LocateHang` → `ring_mm`, `pin_mm` | 정리할 때 걸기 직전. 로봇이 공구를 쥔 채 그 후크 앞 촬영 자세(후크 좌표 + `robot.yaml hang_view`)에 와 있다 | 걸기 모델(`hang_model`: `ring`, `pin`), 손목 핸드아이 |
 | `CaptureImage` → 사진 1장 | 조립 확인 사진 (판정 백엔드는 work_assembly 담당) | 없음 (이미 됨) |
 | `CheckVision` | 관제 시작 점검 (영상·depth·보정값·ROI) | 없음 (노드가 함) |
@@ -150,7 +150,7 @@ PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/
 - 응답은 **8초 안에** (`control.yaml timeouts_s.service`). UDP 는 영상을 기다리는 데만 최대 4초.
 - **요청 이후에 찍힌 프레임만** 쓴다 (로봇이 움직이던 때 영상 금지). 노드의 `_frame()` 이 해 준다. 직접 구독해서 최신 프레임을 꺼내 쓰지 않는다.
 - 해상도는 학습과 같은 640×480. 구독 QoS 는 `CAMERA_QOS`(BEST_EFFORT).
-- **트레이 안의 공구는 잡을 대상이 아니다** (작업자가 쓰는 중). 노드가 빼 준다.
+- 작업대의 공구는 다시 탐색·검증한 후 파지 후보로 제공한다. 기본 설정에 트레이 점유 규칙은 없다.
 - 같은 종류 공구는 하나라고 가정한다. 여러 개면 관제가 confidence 높은 것만 쓴다.
 - 실패는 이유와 함께: `NO_FRAME`, `NO_DEPTH`, `NO_CALIBRATION`, `VIEW_NOT_SUPPORTED` (노드가 코드를 붙인다).
 - 로그: 실패는 노드가 남긴다(`_fail`). **성공도 한 줄 남긴다** — 무엇을 몇 개 찾았는지, 신뢰도, 좌표, 처리 시간.
@@ -194,7 +194,7 @@ PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/
 
 - InspectBoard: 후크별 상태, 종류, 신뢰도, 고정 좌표.
 - LocateTools: 반환된 공구 개수, 종류, 신뢰도,
-  파지점, yaw, 트레이 점유.
+  파지점, yaw 및 검출 결과. `tray_occupied`는 항상 빈 호환 필드.
 - LocateHang: 검출 개수, ring_mm, pin_mm, 신뢰도.
 - CaptureImage: 해상도, JPEG 크기.
 

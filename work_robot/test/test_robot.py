@@ -85,6 +85,7 @@ def node():
     n.cfg.load('robot')['grip']['hammer'].update(width_mm=25.0, command_mm=20.0)
     n.cfg.load('robot')['hang_view'] = {'offset_mm': [-250.0, 0.0, 0.0], 'abc_deg': POSE[3:]}
     n.cfg.poses['tray'] = POSE
+    n.cfg.control['fetch']['trays'] = ['tray']  # explicit compatibility fixture
     n.workspace, n.grip_tol, n.max_width = {'x': [200, 700], 'y': [-400, 400], 'z': [20, 700]}, 6, 110
     n.watch, n.lost, n.stop_at, n.goal_seq = ControlWatch(1.0), '', 0.0, 0
     n.lost_code, n.safety, n.safety_detail = ErrorCode.CONTROL_LOST, RobotSafety.NORMAL, 'STANDBY'
@@ -548,3 +549,9 @@ def test_hang_correction_off_by_default(node):
     node.do_pick_place(pick(**hang_goal(plan_ring_mm=RING, plan_pin_mm=[402.0, 40.0, 305.0])))
     used_ring, used_pin = [a for n, a in node.motion.args if n == 'hang'][-1][1:3]
     assert list(used_pin) == PIN and list(used_ring) == RING
+
+
+def test_unconfigured_legacy_delivery_is_rejected_before_motion(node):
+    node.cfg.control['fetch'].pop('trays')
+    res = node.do_pick_place(pick())
+    assert not res.success and res.failed_stage == 'CHECK' and not node.motion.calls

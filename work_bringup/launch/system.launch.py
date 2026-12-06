@@ -21,7 +21,7 @@ ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설�
     'vision': ('auto', AUTO, '실제 비전'),
     'robot': ('auto', AUTO, '실제 로봇'),
     'assembly': ('auto', AUTO, '실제 조립 판단 서비스'),
-    'handoff': ('false', BOOL, '직접 공구 요청을 손 전달로 실행'),
+    'handoff': ('false', BOOL, '손 전달 활성화; false이면 기본 설정에서 FETCH HOLD'),
     'handoff_hand': ('false', BOOL, '탑뷰 손 검출 work_hand를 여기서 실행'),
     'handoff_model': ('', None, 'MediaPipe hand_landmarker.task 경로 (빈 값이면 WORK_HAND_MODEL)'),
     'handoff_python': ('', None, 'work_hand 가상환경 Python 경로'),

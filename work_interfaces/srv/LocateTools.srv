@@ -1,4 +1,4 @@
-# 공구 위치 찾기. 어떤 카메라든 가능 (과정별 카메라는 control.yaml views). 트레이 안 공구는 targets 에서 뺀다
+# 공구 위치 찾기. 어떤 카메라든 가능 (과정별 카메라는 control.yaml views). 작업대 전체에서 파지 후보를 찾는다
 string     job_id
 string     view_id
 string[]   class_filter      # 비우면 전부
@@ -11,4 +11,4 @@ string reason
 string origin                # FAKE / REAL
 builtin_interfaces/Time stamp
 work_interfaces/GraspTarget[] targets
-string[] tray_occupied       # 공구가 들어 있는 트레이 칸 ID (board.yaml tray_areas_mm[].id). class_filter 와 상관없이 전부
+string[] tray_occupied       # 구형 인터페이스 호환 필드, 항상 빈 값

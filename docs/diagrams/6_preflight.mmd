@@ -14,8 +14,8 @@ sequenceDiagram
   R-->>C: problems · warnings (success=false 면 problems 가 비어도 FAIL)
   Note over C: 실제 로봇인데 safety 가 UNKNOWN·빈 값이면 robot FAIL
   C->>V: /work/vision/check (CheckVision: 쓰는 카메라들)
-  V-->>C: 카메라별 영상 · depth · 보정값 · ROI 개수 · 모델 · 트레이 영역
-  Note over C: board_check: 후크 4개 모두 ROI 가 있어야 OK · table_scan: 트레이 영역이 하나 이상
+  V-->>C: 카메라별 영상 · depth · 보정값 · ROI 개수 · 모델
+  Note over C: board_check: 후크 4개 모두 ROI 가 있어야 OK · table_scan: 작업대 영상 · 모델 · 좌표 보정값
   C->>A: /work/assembly/check (SelfCheck, API 는 부르지 않음)
   A-->>C: API 키 · 정답 사진
   Note over C: 필수(robot · board_check · table_scan) 실패면 startup.wait_s 동안 1초마다 다시

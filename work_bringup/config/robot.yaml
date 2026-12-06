@@ -43,9 +43,9 @@ grip:
   hammer:      {width_mm: 20.0, open_mm: 50.0, command_mm: 10.0,  force_n: 40}   # 2026-12-04 30 -> 40 N (RG2 최대 40)
   wrench:      {width_mm: 26.0, open_mm: 56.0, command_mm: 16.0, force_n: 40}   # 2026-12-04 30 -> 40 N (RG2 최대 40)
   cutter:      {width_mm: 37.0, open_mm: 67.0, command_mm: 27.0, force_n: 40}   # 2026-12-04 30 -> 40 N (RG2 최대 40)
-# 타공판에서 꺼내기 (HOOK -> TRAY)
+# 타공판에서 꺼내기 (HandOff PICK_HOME; 구형 호환 PickPlace도 같은 파지 동작 사용)
 #   1) MoveTo('board'): 그 후크 위치(board.yaml)의 y, z, x = view_x_mm, 방향 abc_deg -> 비전이 손목 depth 로 잡을 점을 잰다
-#   2) PickPlace: 그 점 앞 approach_mm 에서 들어가 잡고 lift_mm 들어 올려 뺀다 (1 의 측정 위치와는 별개)
+#   2) 측정점 앞 approach_mm 에서 들어가 잡고 lift_mm 들어 올려 뺀다
 board:
   view_x_mm: 700              # 손목 카메라 depth 측정 위치 (base x). x 450 은 후크 z 350 에서 두산 자기 충돌(알람 9012)로 멈춤 (가상 2026-12-03)
   view_z_mm: 267              # depth 측정 높이 (base z) 고정 (2026-12-03 287 -> 267, 3축 최대 약 119). y 는 후크(공구)마다 board.yaml 값. null 이면 후크 z
@@ -66,7 +66,7 @@ board:
 hang_view:
   offset_mm: [-112.0, 0.0, -120.0]  # Hang capture pose X700 Z380 (2026-12-04 z 325 -> 350 -> 380)
   abc_deg: [0.0, 90.0, 90.0]   # board.abc_deg 와 같게 (카메라가 그리퍼 위). 저속 확인
-# 매트에 놓기 (DsrMotion 만 읽음, core_project 실물 시험값). 놓기 자세는 poses.yaml tray
+# 구형 매트 전달 호환 모션 설정; release_delay_s는 정리·손 전달의 그리퍼 해제에도 사용
 place:
   clear_mm: 100               # 놓기 자세 위 이 높이에서 그리퍼를 아래로 돌린 뒤 수직으로 내려간다
   slow_mm: 5                  # 놓기 자세 이만큼 위부터 slow_vel 로

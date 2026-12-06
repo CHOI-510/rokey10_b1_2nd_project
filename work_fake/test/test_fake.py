@@ -180,3 +180,10 @@ def test_handoff_retry_scenarios_keep_tool_and_return_home(world, scenario, deli
         assert list(res.reached_posx) == w.FAKE_HOME_POSX
         assert w.held == 'hammer' and w.pose == 'home' and w.free_at == float('inf')
     assert delivered_on is None
+
+
+def test_directly_handed_tool_returns_to_table_for_tidy(world):
+    world.handed_tools = {'hammer'}
+    world.hooks['H01'] = ''
+    world._worker_puts_down_tray_tools()
+    assert 'hammer' in world.table and not world.handed_tools
