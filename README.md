@@ -44,7 +44,7 @@
 |---|---|
 | 음성·웹 명령 | Whisper 음성 인식, 문장 해석(GPT-4o 선택), 버튼 및 CLI를 공통 관제 명령으로 연결 |
 | 공구 탐색 | 탑뷰 공구 검출, 사이드뷰 후크 점유 및 종류 확인, 손목 RGB-D 정밀 재측정 |
-| 공구 전달 | 타공판 또는 작업대의 공구를 파지해 트레이 또는 작업자의 손으로 전달 |
+| 공구 전달 | 타공판 또는 작업대의 공구를 파지해 작업자의 손으로 직접 전달 |
 | 직접 손 전달 | MediaPipe 손 검출, 탑뷰 XY, 손목 RGB-D와 동일 프레임 마스크 기반 XYZ 추정 |
 | 조립 보조 | 조립 단계 안내, 사진 판정(PASS/FAIL/UNSURE), 다음 단계 진행 및 재확인 |
 | 공구 정리 | 방향이 확인된 공구를 선별하고 빈 후크를 찾아 고리와 걸쇠 위치를 측정한 후 거치 |
@@ -71,15 +71,15 @@
 
 ### 3-1. 전체 시스템 구성
 
-![전체 시스템 구성도](docs/diagrams/0_overview.png)
+![전체 시스템 구성도](docs/readme_assets/arch_overview.svg)
 
 관제는 작업 순서와 상태를 관리하고, 비전·로봇·조립 판정은 공통 ROS 2 계약으로 호출됩니다. 각 파트는 다른 파트의 내부 구현에 의존하지 않으며, 카메라 구독·로그 발행·웹 기록 조회 등은 예외입니다.
 
-![HW SW 아키텍처](docs/diagrams/8_hw_sw.png)
+![HW SW 아키텍처](docs/readme_assets/arch_hw_sw.svg)
 
 ### 3-2. ROS 2 노드 구성
 
-![ROS 2 노드 구성도](docs/diagrams/7_nodes.png)
+![ROS 2 노드 구성도](docs/readme_assets/arch_nodes.svg)
 
 | 계층 | 책임 |
 |---|---|
@@ -95,7 +95,7 @@
 
 ### 4-1. 관제 상태 머신
 
-![관제 상태도](docs/diagrams/1_state.png)
+![관제 상태도](docs/readme_assets/flow_state.svg)
 
 | 상태 | 의미 |
 |---|---|
@@ -109,11 +109,11 @@
 
 ### 4-2. 공구 전달 (FETCH)
 
-![공구 전달 흐름](docs/readme_assets/fetch.png)
+![공구 전달 흐름](docs/readme_assets/flow_fetch.svg)
 
 1. 작업자 요청을 접수하고 후크 또는 작업대에서 공구를 찾습니다.
 2. 손목 카메라로 실제 파지점을 다시 측정합니다.
-3. 트레이 전달은 `PickPlace`를, 직접 전달은 `HandOff`를 사용합니다.
+3. 파지부터 전달까지 `HandOff` Action 하나로 처리합니다.
 4. 직접 전달은 PICK_HOME → 탑뷰 손 위치 → APPROACH → 손목 RGB-D 표본 검증 → TRANSFER 순서로 처리합니다.
 5. 결과와 실패 원인을 기록합니다. `received`는 사람의 실제 파지 성공을 독립적으로 검출한 값이 아닙니다.
 
@@ -121,7 +121,7 @@
 
 ### 4-3. 공구 정리 (TIDY / STOW)
 
-![공구 정리 흐름](docs/readme_assets/tidy.png)
+![공구 정리 흐름](docs/readme_assets/flow_tidy.svg)
 
 탑뷰에서 후보를 찾고 손목 RGB-D로 방향과 파지점을 확인합니다. 기본 `vision_order: true`에서는 적합한 후보를 한 번에 하나씩 등록합니다. 빈 후크를 확인한 뒤 공구를 쥔 채 걸기 촬영 자세로 이동하고 `LocateHang`으로 고리와 걸쇠를 측정합니다. 두 위치를 기반으로 보정·거치하고 후크 상태를 재확인합니다. 측정 실패·대상 후크 불일치 시 임의로 계속 움직이지 않습니다.
 
@@ -129,7 +129,7 @@
 
 ### 4-4. 조립 단계 판정 (INSPECT)
 
-![조립 보조 흐름](docs/readme_assets/assembly.png)
+![조립 보조 흐름](docs/readme_assets/flow_assembly.svg)
 
 기본 판정 백엔드는 SmolVLM2이며 YOLO 및 GPT-4o도 선택할 수 있습니다. 관제가 손목 사진과 기대 단계 ID를 전달하고 판정 결과를 받아 단계를 진행합니다. FAIL/UNSURE는 같은 단계에서 재확인합니다. 연속 3회 통과하지 못하면 관리자 GUI에서 직접 확인 후 통과시킬 수 있으며 MANUAL로 기록합니다. STOP 이후 도착한 판정은 폐기합니다.
 
