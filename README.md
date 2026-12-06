@@ -178,3 +178,23 @@ PYTHONPATH=work_common:work_control:work_vision:work_assembly:work_voice:work_ro
 ```
 
 웹 테스트는 [Next.js](work_ui/my-next-app/README.md#검증)와 [FastAPI](work_ui/fast_api/README.md#검증)를 참고합니다.
+
+## 👥 팀 구성과 역할
+
+| 역할 | 담당 | 주요 업무 | 담당 및 참여 패키지 |
+|---|---|---|---|
+| 관제·통합 (팀장) | 최은정 | 시스템 설계, 작업 스케줄링, 안전 관리, 관리자 GUI, 개발 인프라 구축, 시스템 통합 및 검증 | `work_control`, `work_interfaces`, `work_common`, `work_bringup`, `work_fake`, `work_database` |
+| 로봇 제어 | 송현석 | 로봇·그리퍼 제어, MoveIt 경로 계획, 공구 파지·전달·거치 | `work_robot` |
+| 강화학습·VLM | 정수현 | MuJoCo 기반 강화학습, 공구 전달·거치 정책, SmolVLM2 조립 단계 판정 | `work_assembly`, `work_robot` |
+| DB·웹 UI·음성 | 이승재 | 작업자 웹 UI, FastAPI, STT·LLM, 데이터베이스 및 손 인식 연동 | `work_database`, `work_ui`, `work_voice`, `work_hand` |
+| 비전·3D 인식 | 김창균 | 공구 검출·분할, 카메라 보정, RGB-D 기반 위치 추정, 손 인식 | `work_vision`, `work_hand` |
+
+### 협업 방식
+
+- 기능 중심의 역할 분담 및 병렬 개발
+- 공통 ROS 2 인터페이스를 기반으로 각 기능의 독립적인 구현
+- 로봇 제어, 데이터베이스, 손 인식 등 교차 기능에 대한 공동 개발
+- 기능별 브랜치와 Pull Request 기반의 변경 사항 검토 및 통합
+- Fake·부분 실물·전체 실물 환경을 활용한 단계별 검증
+
+※ 담당 패키지는 주도 개발 및 공동 개발에 참여한 범위를 의미하며, 패키지별 독점적인 소유권을 의미하지 않습니다.
