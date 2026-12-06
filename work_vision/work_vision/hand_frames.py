@@ -13,7 +13,7 @@ from work_common.stamps import to_ns
 from work_common.types import Origin
 from .cameras import FrameError
 from .hand_depth import finite, palm_xyz, wrist_transform, stable_xyz
-from .hand_surface import validate_surface, exclude_tool_masks
+from .hand_surface import CENTER_RADIUS_PX, validate_surface, exclude_tool_masks
 
 MAX_FRAME_AGE_S = 1.5
 
@@ -42,6 +42,30 @@ def decode_masks(messages, frame):
             raise ValueError('aligned binary palm PNG required')
         masks.append(mask == 255)
     return masks
+
+
+def draw_hand_preview(color, masks, center, ok, status, title, radius=CENTER_RADIUS_PX):
+    """MediaPipe palm mask + center + depth verdict over the wrist RGB frame (BGR)."""
+    image = np.ascontiguousarray(color, dtype=np.uint8).copy()
+    tint = (60, 200, 60) if ok else (40, 40, 230)          # BGR: green accepted, red rejected
+    for mask in masks:
+        mask = np.asarray(mask, dtype=bool)
+        if mask.shape != image.shape[:2]:
+            continue
+        layer = image.copy()
+        layer[mask] = tint
+        image = cv2.addWeighted(layer, .35, image, .65, 0)
+        contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(image, contours, -1, tint, 2)
+    if center is not None and np.all(np.isfinite(center)):
+        u, v = (int(round(float(c))) for c in center[:2])
+        cv2.circle(image, (u, v), int(radius), (0, 220, 255), 1)   # validate_surface central disk
+        cv2.drawMarker(image, (u, v), (0, 220, 255), cv2.MARKER_CROSS, 14, 2)
+    cv2.rectangle(image, (0, 0), (image.shape[1], 46), (0, 0, 0), -1)   # readable text bar
+    for i, line in enumerate((title, status)):
+        cv2.putText(image, line, (6, 18 + 20*i), cv2.FONT_HERSHEY_SIMPLEX, .5,
+                    (255, 255, 255) if i == 0 else tint, 1, cv2.LINE_AA)
+    return image
 
 
 class HandFrames:
@@ -144,6 +168,7 @@ class HandFrames:
         res.origin = Origin.REAL.value
         if not self.lock.acquire(blocking=False):
             return self.fail(res, ErrorCode.INVALID_REQUEST, 'hand frame request already active')
+        preview = {}
         try:
             saved = self.pending
             if (saved is None or not req.frame_token or req.frame_token != saved.token
@@ -151,6 +176,7 @@ class HandFrames:
                 return self.frame_failure(res, ErrorCode.STALE_FRAME, 'INSUFFICIENT_DEPTH: unknown, replaced or consumed hand frame token', req.job_id)
             self.pending = None  # consume before all further validation (including invalid masks)
             frame = saved.frame
+            preview["frame"] = frame
             stamp = to_ns(frame.header.stamp)
             if (to_ns(req.stamp) != stamp or not 0 <= req.stamp.nanosec < 1_000_000_000
                     or time.monotonic() - saved.saved_at > MAX_FRAME_AGE_S or not self.fresh(frame)):
@@ -166,6 +192,7 @@ class HandFrames:
                 if max_z <= self.min_z:
                     raise ValueError('capture pose leaves no hand depth height range')
                 masks = decode_masks(req.palm_masks, frame)
+                preview["masks"] = masks
                 session = self.session
                 if session is None or session["key"][:2] != (req.job_id, req.view_id):
                     raise ValueError("measurement session mismatch")
@@ -186,6 +213,7 @@ class HandFrames:
                 return reject({0: "PALM_NOT_DETECTED", 2: "MULTIPLE_HANDS", 3: "INVALID_PALM"}[req.palm_status])
             try:
                 center = finite(req.center_uv, 2)
+                preview["center"] = center
                 mask = validate_surface(frame, masks[0], center, transform, self.min_z, max_z)
                 # Keep the original closer-depth guard on the unmodified palm first.
                 point = palm_xyz(frame, xy, transform, self.min_z, max_z, palm_masks=[mask])
@@ -229,7 +257,31 @@ class HandFrames:
             res.point_mm = point.tolist()
             return res
         finally:
+            if preview.get("frame") is not None:
+                self.publish_preview(req, res, preview)
             self.lock.release()
+
+    def publish_preview(self, req, res, preview):
+        """Show the MediaPipe palm result on the GUI's last-vision panel. Never affects the measurement."""
+        publisher = getattr(self.node, 'preview_publishers', {}).get(req.view_id)
+        if publisher is None:
+            return
+        try:
+            ok = bool(res.success and getattr(res, 'valid', False))
+            if ok:
+                x, y, z = (float(v) for v in res.point_mm)
+                status = f'OK xyz=[{x:.0f}, {y:.0f}, {z:.0f}]' + (' stable' if res.stable else '')
+            else:
+                status = (res.reason or 'rejected')[:70]
+            frame = preview["frame"]
+            title = f'HANDOFF palm | {req.view_id} | {req.job_id or "-"}'
+            image = draw_hand_preview(frame.color, preview.get("masks", []), preview.get("center"),
+                                      ok, status, title)
+            done, jpg = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            if done:
+                publisher.publish(CompressedImage(header=frame.header, format='jpeg', data=jpg.tobytes()))
+        except Exception as error:  # preview only: never break handoff
+            self.node.get_logger().warning(f'hand preview failed: {error}')
 
     def log(self, reason, job_id):
         if hasattr(self.node, 'event'):
