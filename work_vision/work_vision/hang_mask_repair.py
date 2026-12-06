@@ -10,6 +10,7 @@ PIN_RING_BOUNDARY_PX = 5  # trial native-image pixels, not measured material thi
 KERNELS = (3, 5)
 MAX_ADDED_RATIO = .05
 MAX_CENTER_SHIFT = 2.
+RING_MIN_MAJOR_RATIO = .90  # trial; repair only, not ROI selection
 
 
 
@@ -62,11 +63,18 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None, ot
         return m, uv, 'NONE'
     total = sum(areas)
     major = labels == ids[0]
-    # A: class-specific tiny islands; never discard a potential upper Pin tip.
-    eligible, noise_px, max_noise_px, noise_ratio, max_noise_ratio = noise_size(areas, name)
-    log(f'{name} Case A | 최대 분리 성분 {noise_px}/{max_noise_px}px | '
-        f'전체 노이즈 {noise_ratio:.4%}/{max_noise_ratio:.4%} | '
-        f'면적 조건 {"통과" if eligible else "실패"}')
+    # A: Ring uses relative dominance; Pin keeps its strict existing limits.
+    if name == 'ring':
+        major_ratio = areas[0] / total
+        eligible = major_ratio >= RING_MIN_MAJOR_RATIO
+        log(f'{name} Case A | 주 연결 성분 {major_ratio:.4%}/{RING_MIN_MAJOR_RATIO:.4%} | '
+            f'분리 면적 {total - areas[0]}px | 전체 노이즈 {(total - areas[0]) / total:.4%} | '
+            f'면적 조건 {"통과" if eligible else "실패"}')
+    else:
+        eligible, noise_px, max_noise_px, noise_ratio, max_noise_ratio = noise_size(areas, name)
+        log(f'{name} Case A | 최대 분리 성분 {noise_px}/{max_noise_px}px | '
+            f'전체 노이즈 {noise_ratio:.4%}/{max_noise_ratio:.4%} | '
+            f'면적 조건 {"통과" if eligible else "실패"}')
     if eligible:
         uv = reference(major)
         removed = m & ~major
@@ -114,13 +122,19 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None, ot
         closed=cv2.morphologyEx(m.astype(np.uint8),cv2.MORPH_CLOSE,kernel)>0
         candidate=m|closed  # original pixels are never removed by closing
         added=candidate & ~m
-        if not added.any() or int(added.sum())/total > MAX_ADDED_RATIO:
+        added_count = int(added.sum())
+        added_ratio = added_count / total
+        if not added_count or added_ratio > MAX_ADDED_RATIO:
+            log(f'{name} Case B/C | kernel={size} | reject: added={added_count}px ratio={added_ratio:.4%}')
             continue
-        if len(components(candidate)[2]) != 1:
+        component_count = len(components(candidate)[2])
+        if component_count != 1:
+            log(f'{name} Case B/C | kernel={size} | reject: components={component_count}')
             continue
         try:
             uv = reference(candidate)
-        except HangMeasurementError:
+        except HangMeasurementError as e:
+            log(f'{name} Case B/C | kernel={size} | reject: {e}')
             continue
         if name == 'pin':
             # Exact preservation of the observed tip, and no bridge in its top band.
@@ -128,17 +142,21 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None, ot
                 continue
             pin_visible(uv)
         else:
-            if np.linalg.norm(uv-baseline)>MAX_CENTER_SHIFT:
+            shift = float(np.linalg.norm(uv-baseline))
+            if shift > MAX_CENTER_SHIFT:
+                log(f'{name} Case B/C | kernel={size} | reject: center shift={shift:.2f}px')
                 continue
             # A bridge near the estimated opening is unsafe. Preserve its support.
             dist=cv2.distanceTransform(np.pad(major.astype(np.uint8),1),cv2.DIST_L2,cv2.DIST_MASK_PRECISE)[1:-1,1:-1]
             x,y=map(int,np.rint(baseline)); radius=float(dist[y,x])
             yy,xx=np.nonzero(added)
             if np.min(np.hypot(xx-x,yy-y)) <= radius+2:
+                log(f'{name} Case B/C | kernel={size} | reject: opening protection')
                 continue
             # A reconstructed point must stay within the observed major component.
             x,y=map(int,np.rint(uv))
             if not major[y,x]:
+                log(f'{name} Case B/C | kernel={size} | reject: center outside major component')
                 continue
         mode='C' if (added & other).any() else 'B'
         log(f'{name} mode={mode} kernel={size} added={int(added.sum())} uv={uv.tolist()} overlap={int((added & other).sum())}')
