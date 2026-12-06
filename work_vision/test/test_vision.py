@@ -249,6 +249,23 @@ def find(n, view='top_view', **kw):
     return n.locate(LocateTools.Request(view_id=view, **kw), LocateTools.Response())
 
 
+def test_table_guard_preview_highlights_accepted_mask_and_grasp(vision):
+    vision.depth_image = _table_depth(vision.cfg, vision.dets[0].mask)
+    previews = []
+    vision.publish_preview = lambda *args, **kwargs: previews.append((args, kwargs))
+
+    result = find(vision, 'robot_view', has_capture_posx=True,
+                  capture_posx=[400.0, 0.0, 500.0, 0.0, 180.0, 0.0])
+
+    assert result.success and [target.class_id for target in result.targets] == ['hammer']
+    [((view, _, detections, selected, operation, _), options)] = previews
+    assert view == 'robot_view' and operation == 'RGB-D GUARD'
+    assert len(detections) == 1 and selected == {id(detections[0])}
+    [(pixel, label, axis, _heading)] = options['marks']
+    assert len(pixel) == len(axis) == 2
+    assert label == 'hammer grasp'
+
+
 @pytest.mark.parametrize('view', ['top_view', 'side_view', 'robot_view'])
 def test_all_services_work_with_every_camera(vision, view):
     wrist = view == 'robot_view'

@@ -104,6 +104,12 @@ cd ~/cobot2_ws/src/work_project && python3 -m pytest -q work_control/test work_f
 - STOP 확인과 goal 전송은 `clients.py` 의 gate lock 안에서만. task 에서 Action 을 직접 보내지 않는다.
 - 메시지 · 토픽 이름 · 설정 키를 바꾸면 모든 파트에 알린다 ([CONTRIBUTING.md](../CONTRIBUTING.md)).
 
+## 관리자 영상과 HOME 이동
+
+- 관리자 GUI는 큰 화면에 선택한 카메라의 마지막 YOLO 검출 영상, 그 아래에 세 카메라의 실시간 원본을 함께 표시합니다. 원본을 누르면 큰 화면의 카메라가 바뀝니다. 검출 영상은 비전 서비스가 사용한 프레임에 마스크를 표시해 발행합니다. 발행을 끌 때는 `vision_preview:=false`를 사용합니다.
+- **홈 이동** 버튼 또는 문장 명령 **홈으로 가**로 HOME을 요청합니다. 문장 요청은 관제의 확인 질문에 **네**로 답하면 진행됩니다. 관제는 작업과 점검이 끝났고 로봇이 정지 상태이며 그리퍼가 비어 있을 때 기존 `MoveTo`로 실행합니다.
+- 문장 명령은 먼저 키워드를 검사하고 애매하면 `llm.yaml`의 GPT-4o에 해석을 요청합니다. ROS 음성 인식 결과도 관제의 같은 텍스트 명령 경로로 들어옵니다.
+
 ## 손 전달 통합
 
 `system.launch.py handoff:=true`로 켜면 음성·GUI·CLI의 직접 공구 요청(`REQUEST_TOOL`)이 손 전달로 실행됩니다. 관제는 기존 FETCH 큐, 타공판·작업대 공구 탐색, 파지점 측정, STOP·복구를 사용합니다. 기본 실행과 조립 단계의 자동 공구 요청은 트레이로 전달합니다.
@@ -138,3 +144,11 @@ ros2 launch work_bringup system.launch.py mode:=fake handoff:=true gui:=false vo
 # 다른 터미널에서 실행
 ros2 run work_control cli request 드라이버
 ```
+
+
+관리자 GUI의 큰 패널은 선택한 카메라의 마지막 비전 판정 프레임을 표시한다.
+작은 타일은 원본 영상이다. `gui:=true vision_preview:=true`로 시작하면
+공구·타공판 마스크, 파지 후보의 PCA 축과 파지 픽셀, 검증이 끝난 걸기 검사에서
+링 중심과 훅 핀 끝을 확인할 수 있다. 촬영 시각과 작업 ID는 판정 프레임에 연결된다.
+이동 줄에는 현재 작업에서 요청한 목표와 수신한 Action 단계가 표시된다.
+전체 로봇 경로를 투영하거나 별도 연속 추론을 실행하지 않는다.

@@ -345,6 +345,17 @@ class TaskContext:
         return self._run(names.HANDOFF, goal, self.t['pick_place'], return_failure=retry_code)
 
     def _run(self, name, goal, timeout, *, return_failure=None):
+        if isinstance(goal, MoveTo.Goal):
+            point = f' · 기준점 {list(goal.point_mm)} mm' if goal.has_point else ''
+            self.event(f'이동 요청: {goal.pose_name}{point}', stage='MOTION_GOAL')
+        elif isinstance(goal, PickPlace.Goal):
+            details = [f'{goal.tool_id}: {goal.pick_from} → {goal.place_to} {goal.place_id}']
+            if goal.has_target:
+                details.append(f'파지 목표 {list(goal.target.point_mm)} mm')
+            if goal.has_hang:
+                details.append(f'링 {list(goal.ring_mm)} / 훅 {list(goal.pin_mm)} mm')
+            self.event(' · '.join(details), stage='MOTION_GOAL')
+
         def feedback(msg):
             fb = msg.feedback
             if getattr(fb, 'log_msg', ''):

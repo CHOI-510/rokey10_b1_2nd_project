@@ -54,6 +54,7 @@ ARGS = {    # 이름: (기본값, 쓸 수 있는 값 (None 이면 자유), 설�
     'config_dir': ('default', None, '설정 폴더'),
     'db': ('true', BOOL, '결과 저장'),
     'gui': ('true', BOOL, '관제 모니터'),
+    'vision_preview': ('true', BOOL, '관제 모니터용 YOLO 검출 프레임 발행'),
     'rosbridge': ('true', BOOL, '웹 작업자 화면용 rosbridge WebSocket (rosbridge_server 필요, 없으면 건너뜀)'),
     'rosbridge_port': ('9090', None, 'rosbridge WebSocket 포트'),
 }
@@ -233,6 +234,7 @@ def build(a):
         out.append(Node(package='work_vision', executable='vision_node', output='screen',
                         prefix=a['vision_python'] or None, parameters=[{
                             **real, **camera, 'tool_model': a['tool_model'], 'hang_model': a['hang_model'],
+                            'vision_preview': a['vision_preview'],
                             'device': ParameterValue(a['vision_device'], value_type=str),
                         }]))
     if a['robot']:
