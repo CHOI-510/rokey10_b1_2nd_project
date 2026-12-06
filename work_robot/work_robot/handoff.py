@@ -9,6 +9,7 @@ from .correction import ZCorrection
 from .motion import HandoffDescentError, MotionError
 from .handoff_math import rotation, scan_pose, transfer_poses, workspace_check
 import math
+import os
 import time
 import numpy as np
 
@@ -49,7 +50,7 @@ class Handoff:
         self.xy_tol = float(param('handoff_xy_tol_mm', 'xy_tol_mm', 100.))    # 잰 손 xy ~ 카메라 중심
         self.contact_n = float(param('handoff_contact_n', 'contact_n', 5.))    # 내려가다 이만큼 외력 변화면 멈춤
         # 마지막 하강 z 보정 (시험용): none | direct | ppo. goal.plan_point_mm 이 있을 때만 쓰인다.
-        self.zcorr = ZCorrection(str(param('handoff_z_correction', 'z_correction', 'none')),
+        self.zcorr = ZCorrection(str(param('handoff_z_correction', 'z_correction', os.environ.get('WORK_RL_HANDOFF', 'none'))),
                                  str(param('handoff_z_model', 'z_model', '')), float(param('handoff_z_limit_mm', 'z_limit_mm', 15.)))
         if self.zcorr.note: node.event(f'리인포스(손 전달): {self.zcorr.note}', stage='REINFORCE')
 

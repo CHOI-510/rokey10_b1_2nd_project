@@ -11,6 +11,7 @@ STOW: 빈 후크 고르기(아무 빈 후크, board.yaml 위치가 있는 것) -
       LocateHang 이 실패하면 공구를 쥔 채 멈추고(pause) 작업자에게 알린다.
 STOW 사이사이에 FETCH 가 끼어들 수 있다 (scheduler 규칙)."""
 import math
+import os
 
 from work_common.types import JobKind, Outcome, ToolLocation
 
@@ -138,7 +139,7 @@ def run_stow(ctx):
         ctx.announce(f'{hook} 걸쇠를 확인하지 못했어요. 로봇이 공구를 들고 있으니 확인해 주세요.')
         hold(f'pin_not_at_hook:{hook} ({off:.0f}mm)', pause=True)
     plan = None
-    if int(ctx.cfg.control['tidy'].get('hang_samples') or 1) >= 2:     # 시험용: 같은 자세에서 한 번 더 재서 처음 값을 plan 으로
+    if int(os.environ.get('WORK_RL_SAMPLES') or ctx.cfg.control['tidy'].get('hang_samples') or 1) >= 2:     # 시험용: 같은 자세에서 한 번 더 재서 처음 값을 plan 으로
         plan, hang = hang, ctx.locate_hang(hook, held.reached_posx, stage='REINFORCE', prefix='리인포스 2차 측정: ')
     ctx.pick_place(tool, 'HAND', 'HOOK', hook, hang=hang, hang_plan=plan)
     hooks = ctx.inspect_board(after_motion=True)

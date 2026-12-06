@@ -68,7 +68,7 @@ class RobotNode(WorkNode):
                          ActionServer(self, PickPlace, names.PICK_PLACE, self.do_pick_place, **kw)]
         self.handoff = Handoff(self)
         # 걸기 y, z 보정 (시험용, 기본 꺼짐): none | direct | qtable. PickPlace(HAND -> HOOK) 에 plan_ring_mm/plan_pin_mm 이 있을 때만 쓰인다
-        self.hang_corr = HangCorrection(str(self.declare_parameter('hang_correction', 'none').value),
+        self.hang_corr = HangCorrection(str(self.declare_parameter('hang_correction', os.environ.get('WORK_RL_HANG', 'none')).value),
                                         str(self.declare_parameter('hang_model', '').value),
                                         float(self.declare_parameter('hang_limit_mm', 6.0).value))
         if self.hang_corr.note:

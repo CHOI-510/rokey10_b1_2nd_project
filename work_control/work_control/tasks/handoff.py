@@ -1,5 +1,6 @@
 """Run the hand delivery sequence inside the current FETCH job."""
 import math
+import os
 
 from work_common.errors import ErrorCode
 from work_common.types import ToolLocation
@@ -66,7 +67,7 @@ def deliver(ctx, tool, source, target, hook):
 def _hand_depth_samples(ctx):
     """control.yaml handoff.hand_depth_samples (기본 1 = 한 번만 잼). 2 면 전달 직전에 한 번 더 잰다."""
     try:
-        return int(((ctx.cfg.control.get('handoff') or {}).get('hand_depth_samples')) or 1)
+        return int(os.environ.get('WORK_RL_SAMPLES') or ((ctx.cfg.control.get('handoff') or {}).get('hand_depth_samples')) or 1)
     except (TypeError, ValueError):
         return 1
 

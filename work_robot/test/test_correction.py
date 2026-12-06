@@ -65,23 +65,27 @@ def test_hang_qtable_without_model_falls_back():
     assert c.mode == 'direct' and c.note
 
 
-def test_hang_qtable_moves_tool_toward_measured_offset(tmp_path):
+def test_hang_qtable_applies_policy_to_deviation_from_plan(tmp_path):
     path = tmp_path / 'toy.npz'
     _toy_table(path)
     c = HangCorrection('qtable', str(path), limit_mm=100.)
-    dy, dz = c.yz([], [12., -8.])                               # 공구를 +12, -8 옮겨야 함 (4 mm 격자)
-    assert abs(dy - 12.) <= 2. and abs(dz + 8.) <= 2.
-    assert c.yz([], [0., 0.]) == [0., 0.]
+    plan = [-12., 31.]                                          # 처음 잰 d: 촬영 자세에서 후크까지 옮길 전체 양 (수십 mm)
+    dy, dz = c.yz(plan, [-9., 28.])                              # 최근 값이 (+3, -3) 어긋남 -> 4 mm 격자로 풀어 plan 에 더함
+    assert abs(dy - (-9.)) <= 2. and abs(dz - 28.) <= 2.
+    assert c.yz(plan, plan) == plan
+    assert c.yz([], [12., -8.]) == [12., -8.]                    # plan 없음 -> 정책을 쓰지 않고 최근 값
 
 
 def test_hang_qtable_with_team_model():
     c = HangCorrection('qtable', limit_mm=100.)                 # 모델 경로 없이 -> 함께 들어 있는 기본 모델
     assert c.mode == 'qtable'
     rng = np.random.default_rng(0)
-    for d in rng.uniform(-12., 12., size=(200, 2)):
-        out = c.yz([], list(d))
-        assert abs(out[0] - d[0]) <= 2.5 and abs(out[1] - d[1]) <= 2.5, (d, out)     # 4 mm 격자라 직접 보정보다 최대 2 mm 거칠다
-    assert c.yz([], [20., -15.]) == [20., -15.]                                    # 학습 범위(±12 mm) 밖은 직접 보정
+    plan = [-12., 31.]
+    for dev in rng.uniform(-12., 12., size=(200, 2)):
+        out = c.yz(plan, [plan[0] + dev[0], plan[1] + dev[1]])
+        assert abs(out[0] - plan[0] - dev[0]) <= 2.5 and abs(out[1] - plan[1] - dev[1]) <= 2.5, (dev, out)
+    far = [plan[0] + 20., plan[1] - 15.]
+    assert c.yz(plan, far) == c._guard(plan, far)                 # 학습 범위(±12 mm) 밖은 직접 보정
 
 
 def test_bundled_models_exist():

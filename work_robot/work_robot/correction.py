@@ -99,6 +99,10 @@ class HangCorrection:
         if self.mode == 'none':
             return latest
         used = self._guard(plan_yz, latest) if len(plan_yz) == 2 else latest
-        if self.mode == 'qtable' and max(abs(v) for v in used) <= self.TRAINED_MM:
-            return self._policy(used)
+        if self.mode == 'qtable' and len(plan_yz) == 2:
+            # 정책 입력은 "목표에서 벗어난 작은 오차" (±12 mm) 다. d 자체는 촬영 자세에서 후크까지 옮길 전체 양(수십 mm)이라
+            # 처음 값(plan) 에서 벗어난 양만 정책에 넣고, 처음 값에 더한다.
+            delta = [u - float(p) for u, p in zip(used, plan_yz)]
+            if max(abs(v) for v in delta) <= self.TRAINED_MM:
+                return [float(p) + m for p, m in zip(plan_yz, self._policy(delta))]
         return used
