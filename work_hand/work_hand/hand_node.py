@@ -45,7 +45,8 @@ class WorkHand(Node):
         self.fetch_pool = None
         try:
             config_dir = self.declare_parameter('config_dir', '').value
-            model_path = self.declare_parameter('model_path', os.getenv('WORK_HAND_MODEL', '')).value
+            model_path = self.declare_parameter('model_path', '').value
+            model_path = model_path or os.getenv('WORK_HAND_MODEL') or str(Path.home() / 'models' / 'hand_landmarker.task')
             self.image_width = self.declare_parameter('image_width', 640).value
             self.image_height = self.declare_parameter('image_height', 480).value
             min_hand = self.declare_parameter('min_hand_confidence', 0.5).value

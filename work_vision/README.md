@@ -16,14 +16,15 @@
   이때 RGB를 생략하고 주변 물체의 깊이로 대체하지 않습니다.
 
 실행 전 **비전 노드의 Python**에 MediaPipe가 설치되어 있어야 합니다. 손 검출 노드의 가상환경과
-비전 노드의 Python은 다를 수 있습니다. 기존 launch의 `vision_python` 인자로 MediaPipe와 공구 검출 의존성이
-함께 설치된 Python을 지정할 수 있습니다. launch 파일 자체를 수정할 필요는 없습니다.
+비전 노드의 Python은 다를 수 있습니다. launch의 `vision_python` 인자로 MediaPipe와 공구 검출 의존성이
+함께 설치된 Python을 지정할 수 있습니다.
 
-모델 경로는 비전 프로세스가 상속받는 `WORK_HAND_MODEL`로 지정합니다. 생략 시 `~/models/hand_landmarker.task`를 사용합니다.
-기존 launch의 `handoff_model`은 `work_hand`에만 전달되므로 손목 검출에도 같은 모델을 쓰려면 환경변수가 필요합니다.
+`handoff_model`을 지정하면 work_hand와 work_vision에 동일한 모델 경로를 전달합니다.
+생략하면 `WORK_HAND_MODEL`, 그마저 없으면 `~/models/hand_landmarker.task`를 사용합니다.
+모델 준비 방법은 `work_hand/README.md`를 참고합니다. work_hands 설치나 실행은 필요하지 않습니다.
 
 ```bash
-export WORK_HAND_MODEL="$HOME/ws_work/src/work_project/work_hands/my_mediapipe/hand_landmarker.task"
+export WORK_HAND_MODEL="$HOME/models/hand_landmarker.task"
 # 이후 기존 ros2 launch 명령을 같은 터미널에서 실행한다.
 ```
 
