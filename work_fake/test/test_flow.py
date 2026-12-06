@@ -146,15 +146,28 @@ def test_fetch_then_tidy_hangs_tool_back():
     assert all(r[2] == 'PASS' for r in out), out
 
 
-def test_heading_unknown_tool_is_left_on_table():
-    """손목 비전이 손잡이 쪽을 못 정한 공구는 집지 않는다 -> 작업대에 남고 정리는 재스캔 횟수에서 끝난다 (멈추지 않음)"""
-    w = make_world('heading_unknown')
+@pytest.mark.parametrize("vision_order", [False, True])
+def test_heading_unknown_tool_is_left_on_table(vision_order):
+    """두 정리 방식 모두 방향을 모르는 공구는 집지 않는다."""
+    w = make_world("heading_unknown")
     n = make_control(w)
-    assert command(n, 'TIDY').accepted
+    n.cfg.control["tidy"]["vision_order"] = vision_order
+    assert command(n, "TIDY").accepted
     run_all(n)
-    assert 'cutter' in w.table and not n.stopped and not w.held
-    stows = [r for r in results(n) if r[0] == 'STOW' and r[1] == 'cutter']
-    assert stows and all(r[2] == 'HOLD' and r[3] == 'heading_unknown_near_table:cutter' for r in stows)
+    assert "cutter" in w.table and not n.stopped and not w.held
+
+    out = results(n)
+    stows = [r for r in out if r[:2] == ("STOW", "cutter")]
+    if vision_order:
+        assert not stows, out
+        assert any(
+            kind == "TIDY" and outcome == "HOLD" and reason == "vision_order_no_eligible_target"
+            for kind, _, outcome, reason in out
+        ), out
+    else:
+        assert stows and all(
+            r[2:] == ("HOLD", "heading_unknown_near_table:cutter") for r in stows
+        ), out
 
 
 def test_stopped_holding_tool_needs_gripper_release_before_resume():
