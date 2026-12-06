@@ -183,7 +183,7 @@ class TaskContext:
         # Ranked table queries keep the vision response order, not a new score.
         return valid if preserve_order else sorted(valid, key=lambda t: -t.confidence)
 
-    def locate_hang(self, hook, capture_posx):
+    def locate_hang(self, hook, capture_posx, stage='HANG_CHECK', prefix=''):
         """정리 2단계 직전. 공구를 쥔 채 후크 앞 촬영 자세에 있을 때 손목 카메라로 고리·걸쇠를 잰다.
         -> LocateHang 응답 (ring_mm, pin_mm). 실패하면 공구를 쥔 채이므로 pause hold."""
         view = self.cfg.control['views']['hang_check']['view']
@@ -198,8 +198,8 @@ class TaskContext:
             hold('locate_hang: 좌표가 유효하지 않음', pause=True)
         if res.confidence < self.min_conf:
             hold(f'locate_hang: 신뢰도 낮음 {res.confidence:.2f}', pause=True)
-        self.event(f'{hook} ring={[round(v) for v in res.ring_mm]} pin={[round(v) for v in res.pin_mm]}',
-                   stage='HANG_CHECK')
+        self.event(f'{prefix}{hook} ring={[round(v) for v in res.ring_mm]} pin={[round(v) for v in res.pin_mm]}',
+                   stage=stage)
         return res
 
     def drop_place(self):
@@ -307,7 +307,8 @@ class TaskContext:
         self.node.at_pose = (key, posx, self.io.settled_at)
         return posx
 
-    def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None, hang=None, hook_mm=None):
+    def pick_place(self, tool, pick_from, place_to, place_id, pick_hook_id='', target=None, hang=None, hook_mm=None,
+                   hang_plan=None):
         """pick_from: HOOK / TABLE / HAND, place_to: TRAY / HOOK / HANG_VIEW
         target: 잡을 점 (TABLE: table_refine 손목 depth, HOOK: hook_refine 손목 depth), hook_mm: 걸 후크 위치 (HANG_VIEW)
         hang: LocateHang 응답 (HAND -> HOOK 일 때). 반환: PickPlace 결과 (HANG_VIEW 면 reached_posx 를 씀)"""
@@ -325,6 +326,8 @@ class TaskContext:
             goal.target = GraspTarget()
         if hang is not None:
             goal.has_hang, goal.ring_mm, goal.pin_mm = True, list(hang.ring_mm), list(hang.pin_mm)
+            if hang_plan is not None:        # 시험용: 같은 자세에서 처음 잰 값 (로봇이 y, z 변화를 제한)
+                goal.plan_ring_mm, goal.plan_pin_mm = list(hang_plan.ring_mm), list(hang_plan.pin_mm)
         if hook_mm is not None:
             goal.hook_mm = [float(v) for v in hook_mm]
         try:

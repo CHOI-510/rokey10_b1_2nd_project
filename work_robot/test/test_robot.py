@@ -531,3 +531,20 @@ def test_tool_setup_failure_never_moves(node):
     r = node.do_move_to(Handle(MoveTo.Goal(pose_name='home')))
     assert not r.success and r.error_code == ErrorCode.ROBOT_SETUP_FAILED and r.motion_started is False
     assert node.motion.calls == []                                                  # 움직이지 않음
+
+
+def test_hang_correction_uses_plan_and_clips_yz(node):
+    from work_robot.correction import HangCorrection
+    node.hang_corr = HangCorrection('direct', limit_mm=6.0)
+    # 처음 잰 d = (2, 5), 최근 d = (22, -15) -> 처음 ± 6 로 제한 = (8, -1)
+    plan_ring, plan_pin = [400.0, 0.0, 300.0], [402.0, 2.0, 305.0]
+    ring, pin = [400.0, 0.0, 300.0], [402.0, 22.0, 285.0]
+    assert node.do_pick_place(pick(**hang_goal(ring_mm=ring, pin_mm=pin, plan_ring_mm=plan_ring, plan_pin_mm=plan_pin))).success
+    used_ring, used_pin = [a for n, a in node.motion.args if n == 'hang'][-1][1:3]
+    assert [round(used_pin[1] - used_ring[1], 6), round(used_pin[2] - used_ring[2], 6)] == [8.0, -1.0]
+
+
+def test_hang_correction_off_by_default(node):
+    node.do_pick_place(pick(**hang_goal(plan_ring_mm=RING, plan_pin_mm=[402.0, 40.0, 305.0])))
+    used_ring, used_pin = [a for n, a in node.motion.args if n == 'hang'][-1][1:3]
+    assert list(used_pin) == PIN and list(used_ring) == RING

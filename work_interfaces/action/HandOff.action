@@ -17,6 +17,8 @@ float64[2] xy_mm
 # 사람이 공구를 잡았는지는 감지하지 않는다. 관제가 그리퍼를 열기 전에 "잡아 주세요"를 안내한다.
 float64[3] point_mm
 builtin_interfaces/Time stamp
+# (선택, 시험용) 처음 잰 손 좌표. 비어 있으면 보정 안 함. 있으면 로봇이 z 를 plan_point_mm.z 기준으로 ±한계 안에서만 보정해 쓴다.
+float64[] plan_point_mm
 ---
 bool success
 int32 error_code

@@ -1399,3 +1399,54 @@ def test_no_back_to_view_after_robot_problem(node):
     with pytest.raises(TaskEnd):
         run(TaskContext(node, Job(JobKind.FETCH, 'hammer')))
     assert node.io.poses == []
+
+
+def test_handoff_second_hand_depth_sends_plan_point(node):
+    from work_interfaces.action import HandOff
+
+    phase = HandOff.Goal
+    node.cfg.control.setdefault('handoff', {})['hand_depth_samples'] = 2
+    zs = iter([177., 181.])
+    clock = 1_000_000_000
+    sent = []
+
+    def call(name, request, *args):
+        nonlocal clock
+        clock += 250_000_000
+        sec, nanosec = divmod(clock, 10**9)
+        stamp = Time(sec=sec, nanosec=nanosec)
+        if name == names.CAPTURE_IMAGE:
+            return NS(success=True, origin='FAKE', image=NS(data=b'img', header=NS(stamp=stamp)))
+        if name == names.LOCATE_HAND_XY:
+            return NS(success=True, origin='FAKE', stamp=request.image.header.stamp,
+                      found=True, palm_open=True, has_point=True, point_mm=[450., -170., 27.2])
+        return NS(success=True, origin='FAKE', stamp=stamp, point_mm=[450., -170., next(zs)])
+
+    def run(name, goal, *args):
+        node.io.settled_at = clock
+        if goal.phase == phase.TRANSFER:
+            sent.append((list(goal.plan_point_mm), list(goal.point_mm)))
+            return HandOff.Result(success=True, motion_started=True, received=True, reached_posx=[169., 6., 276., 0., 146., 90.])
+        return HandOff.Result(success=True, motion_started=True, reached_posx=[372., -214., 320., 0., 180., 90.])
+
+    node.io.call, node.io.run = call, run
+    handoff.deliver(TaskContext(node, Job(JobKind.FETCH, 'hammer')), 'hammer', 'TABLE', _hammer(), '')
+    assert sent == [([450., -170., 177.], [450., -170., 181.])]
+
+
+def test_stow_second_hang_measurement_is_sent_as_latest_with_plan(node):
+    node.cfg.control['tidy']['hang_samples'] = 2
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _above(), _hang(), _hang(off=(3.0, 2.0)), _board(H01='hammer')]
+    assert tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))[0] == Outcome.PASS
+    second = node.io.picks[1]
+    assert list(second.plan_pin_mm) == [790.0, 100.0, 400.0] and list(second.pin_mm) == [790.0, 103.0, 402.0]
+    assert len(node.io.requests) == 6                                   # 보드 · 공구 · 공구 · LocateHang 두 번 · 보드
+
+
+def test_stow_rejects_second_measurement_of_wrong_hook(node, monkeypatch):
+    monkeypatch.setenv('WORK_RL_SAMPLES', '2')
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _above(), _hang(), _hang(off=(90.0, 0.0))]
+    with pytest.raises(TaskEnd) as error:
+        tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))
+    assert error.value.pause and error.value.reason.startswith('pin_not_at_hook:H01')
+    assert len(node.io.picks) == 1 and node.world.location('hammer') == ToolLocation.UNKNOWN
