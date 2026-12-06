@@ -30,8 +30,17 @@ def to_target(det, ax, project, offset_mm=None):
             break
     else:
         raise ValueError('insufficient mask support for local yaw')
-    grasp = np.asarray(project(uv), dtype=float)
-    p0, p1 = np.asarray(project(left), dtype=float), np.asarray(project(right), dtype=float)
+    def project_sample(label, point):
+        try:
+            return np.asarray(project(point), dtype=float)
+        except ValueError as error:
+            # Preserve exception subclasses used by service error mapping.
+            error.args = (f'{label}: {error}',)
+            raise
+
+    grasp = project_sample('grasp center projection', uv)
+    p0 = project_sample('yaw negative endpoint projection', left)
+    p1 = project_sample('yaw positive endpoint projection', right)
     if any(p.shape != (3,) for p in (grasp, p0, p1)) or not np.all(np.isfinite([*grasp, *p0, *p1])):
         raise ValueError('invalid projected coordinates')
     if np.linalg.norm((p1-p0)[:2]) <= 1e-6:

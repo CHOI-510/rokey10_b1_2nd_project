@@ -72,12 +72,11 @@ def locate_hang_offset(node, req, res):
                 log(f'YOLO count={len(detections)} inference={time.perf_counter()-tick:.3f}s retina={getattr(node.hang_det,"retina_masks","unknown")}')
                 result=analyze_hang(detections,frame.color.shape,frame.K,
                     g.posx_to_matrix(pose),node.geometry[view].T_tcp_cam,req.hook_id,cfg,
-                    depth=frame.depth,depth_scale_m=frame.depth_scale_m,log=log)
+                    depth=frame.depth,depth_scale_m=frame.depth_scale_m,log=log,
+                    hook_mm=hook,pin_match_mm=tol)
                 delta=np.asarray(result.pin_mm)-hook
                 off=float(np.linalg.norm(delta[1:]))
                 log(f'HOOK_MATCH xyz_error={np.round(delta,2).tolist()} yz_error={off:.2f}mm limit={tol:.2f}mm')
-                if off>tol:
-                    raise HangMeasurementError('pin not at requested hook')
                 if time.perf_counter()>=deadline:
                     return fail(ErrorCode.HANG_NOT_SEEN,'Hang measurement exceeded time budget')
                 res.ring_mm,res.pin_mm,res.confidence=result.ring_mm,result.pin_mm,result.confidence

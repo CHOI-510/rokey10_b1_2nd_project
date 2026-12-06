@@ -25,7 +25,7 @@ from work_interfaces.srv import CaptureImage, CheckVision, InspectBoard, LocateH
 from .hand_depth import HandDepth
 
 from .hang_settings import hang_ready
-from .board import hook_state
+from .board import hook_states
 from .cameras import CameraHub, FrameError
 from .data import LOOP_CLASS, PIN_CLASS, RING_CLASS
 from .detector_template import Detector      # <- 팀원 코드로 교체할 곳
@@ -38,6 +38,7 @@ from .coarse_detection import coarse_point
 from .rgbd_grasp import inspect_rgbd, is_table_capture
 from .area_overlap import AreaSettings, require_references
 from .pick_priority import guard_area_candidates
+from .overlap_diagnostics import save_overlap_failure
 from .pca_grasp import analyze            # <- 팀원 코드로 교체할 곳
 from .hang_settings import hang_ready
 
@@ -181,13 +182,14 @@ class VisionNode(WorkNode):
                 if stamp < after:
                     raise FrameError(ErrorCode.STALE_FRAME, 'InspectBoard stale/duplicate frame')
                 after = stamp + 1
-                validate_rois(rois, frame.color.shape)
-                if view == 'side_view' and frame.color.shape[:2] != (480, 640):
+                if i == 0:
+                    validate_rois(rois, frame.color.shape)
+                if frame.color.shape[:2] != (480, 640):
                     raise ValueError('Side View ROI requires 640x480 image')
                 dets = self._ignore(view, self.tool_det.run(frame.color))
                 dets = deduplicate([d for d in dets if d.confidence >= conf], iou)
-                for key, roi in rois.items():
-                    histories[key].append(hook_state(roi, dets, LOOP_CLASS, in_hook, blocked))
+                for key, state in hook_states(rois, dets, LOOP_CLASS, in_hook, blocked).items():
+                    histories[key].append(state)
                 if time.monotonic() > deadline:
                     raise FrameError(ErrorCode.STALE_FRAME, 'InspectBoard inference budget exceeded')
         except FrameError as e:
@@ -227,8 +229,7 @@ class VisionNode(WorkNode):
             dets = self._ignore(req.view_id, self.tool_det.run(self._frame(req.view_id).color))
         except FrameError as e:
             return self._fail(res, e.code, e.reason)
-        for hook_id, roi in rois.items():      # ROI 를 안 정한 후크는 보고하지 않음 -> 관제가 쓰지 않음
-            occupied, class_id, conf = hook_state(roi, dets, LOOP_CLASS)
+        for hook_id, (occupied, class_id, conf) in hook_states(rois, dets, LOOP_CLASS).items():
             state = HookState(hook_id=hook_id, occupied=occupied, class_id=class_id, confidence=conf)
             pos = self.cfg.hook_pos(hook_id)
             if pos and (class_id or not occupied):      # 종류를 모르는 공구는 잡지 않으므로 위치를 주지 않음
@@ -277,7 +278,7 @@ class VisionNode(WorkNode):
         self.event('\n' + '\n'.join(lines), 'INFO', 'VISION', req.job_id)
         return self._ok(res)
 
-    def _find_table_overlap(self, geo, frame, dets, want, res, log, preview=None):
+    def _find_table_overlap(self, geo, frame, dets, want, res, log, *, job_id="", preview=None):
         """V6.0 area-first for downward wrist RGB-D. None = legacy path (e.g. hook view)."""
         opts = self.cfg.load('cameras').get('table_overlap') or {}
         mode = opts.get('mode', 'off')
@@ -285,6 +286,7 @@ class VisionNode(WorkNode):
             return None
         if mode not in ('guard', 'observe'):
             return ['table_overlap_guard: invalid table_overlap.mode'], False
+        table_z = None
         try:
             if not is_table_capture(frame, geo):
                 return None
@@ -301,6 +303,8 @@ class VisionNode(WorkNode):
             log(f'  TABLE overlap V6.0 failed: {e}', 'WARN')
             if mode == 'observe':
                 return None  # diagnostic only, never use observe for real motion
+            save_overlap_failure(frame, dets, opts, want, job_id, str(e), log,
+                                 hand_eye=geo.T_tcp_cam, table_z=table_z)
             return [f'table_overlap_guard: {e}'], False
         log(f'  TABLE overlap V6.0 | mode={mode} | {len(candidates)} candidates')
         ids = {id(c.detection): c.instance_id for c in candidates}
@@ -319,12 +323,24 @@ class VisionNode(WorkNode):
         for e in relations.evidence:
             log(f'    pair {ids[e["i"]]} / {ids[e["j"]]} | {e["reason"]} | '
                 f'loss={e["loss_i"]}/{e["loss_j"]} | '
-                f'shared={e["shared_fraction"]:.1%} | touching={e["touching"]}')
+                f'shared={e["shared_fraction"]:.1%} | touching={e["touching"]}'
+                + (f' | edge={e["edge_evidence"]}' if 'edge_evidence' in e else ''))
         if mode == 'observe':
             return None  # old outputs unchanged; stopped-robot bench diagnostics only
         # Analyze all detections first, then restrict by class_filter. Keep the
         # final vision order; confidence retains its original meaning.
         accepted, rejected = guard_area_candidates(candidates, want)
+        if rejected or not accepted:
+            save_overlap_failure(frame, dets, opts, want, job_id,
+                                 '; '.join(rejected) or 'no eligible target', log,
+                                 hand_eye=geo.T_tcp_cam, table_z=table_z)
+        for c in candidates:
+            if want and c.detection.class_id not in want:
+                continue
+            a = c.area_stats
+            log(f'  TABLE decision {c.instance_id} {c.state} | '
+                f'area={a["area_px"]}px normal={a["normal_low_px"]}..{a["normal_high_px"]} | '
+                f'clearance={c.bbox_clearance_px}px | {c.return_reason or "accepted"}')
         for c in accepted:
             res.targets.append(GraspTarget(
                 class_id=c.detection.class_id, point_mm=[float(v) for v in c.surface_xyz_mm],
@@ -385,7 +401,8 @@ class VisionNode(WorkNode):
         # enters the table guard. Analyze masks before class_filter and grasp refinement.
         if view == 'robot_view' and geo.needs_depth:
             approved = []
-            overlap = self._find_table_overlap(geo, frame, dets, want, res, log, approved)
+            overlap = self._find_table_overlap(
+                geo, frame, dets, want, res, log, job_id=job_id, preview=approved)
             if overlap is not None:
                 masks = [d for d, *_ in approved]
                 marks = [(pixel, f'{d.class_id} grasp', axis, heading)
@@ -401,7 +418,7 @@ class VisionNode(WorkNode):
             if want and d.class_id not in want:
                 continue
             if id(d) in rejected:
-                failed.append(f"{d.class_id}: {rejected[id(d)]}")
+                failed.append(f"{d.class_id}: mask: {rejected[id(d)]}")
                 log(f'  {_tool_name(d.class_id)} | 마스크 검사 실패: {rejected[id(d)]}', 'WARN')
                 calib = False
                 continue
