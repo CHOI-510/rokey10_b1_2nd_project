@@ -155,6 +155,71 @@ def clean_area_masks(detections, cfg):
     return cleaned,stats
 
 
+def group_occluded_fragments(detections, cfg):
+    """Conservative area-only grouping for the one-tool-per-class project.
+
+    Exactly two valid deficit fragments, a still-deficient union and one common
+    plausible touching upper tool are required. Disjoint fragments additionally
+    need a centroid-to-centroid segment crossing the upper mask. No hidden pixels
+    are filled. Grouped masks remain obstacles and are NEVER grasp candidates.
+    Ambiguous groups retain their original masks and duplicate rejection.
+    """
+    from copy import copy
+    dets = list(detections)
+    by_class = {}
+    for d in dets:
+        by_class.setdefault(d.class_id, []).append(d)
+    if not any(len(parts) == 2 for parts in by_class.values()):
+        return dets, {}
+    stats = {id(d): measure_area(d, cfg) for d in dets}
+    kernel = _kernel(cfg.contact_px)
+    masks = {id(d): np.asarray(d.mask, dtype=bool) for d in dets}
+    dilated = {i: cv2.dilate(m.astype(np.uint8), kernel).astype(bool) for i, m in masks.items()}
+    replacement, removed, groups = {}, set(), {}
+    for cls, parts in by_class.items():
+        if len(parts) != 2 or any(stats[id(d)]['area_state'] != 'DEFICIT' for d in parts):
+            continue
+        a, b = parts
+        ma, mb = masks[id(a)], masks[id(b)]
+        union = ma | mb
+        group = copy(a)
+        group.mask = union
+        group.confidence = min(float(a.confidence), float(b.confidence))
+        group_area = measure_area(group, cfg)
+        if group_area['area_state'] != 'DEFICIT':
+            continue
+        possible = []
+        for upper in dets:
+            if upper.class_id == cls or len(by_class[upper.class_id]) != 1:
+                continue
+            u = stats[id(upper)]
+            if not (u['area_state'] == 'NORMAL' or
+                    (u['reason'] == 'area_above_reference' and
+                     u['area_px'] <= u['reference_px'] * cfg.upper_max_area_fraction)):
+                continue
+            um = masks[id(upper)]
+            if not all(np.any(dilated[id(part)] & um) for part in parts):
+                continue
+            shared = np.count_nonzero(union & um) / max(1, min(group_area['area_px'], u['area_px']))
+            if shared > cfg.max_shared_fraction:
+                continue
+            if not np.any(ma & mb):
+                line = np.zeros_like(union, dtype=np.uint8)
+                def center(m):
+                    ys, xs = np.nonzero(m)
+                    return int(round(xs.mean())), int(round(ys.mean()))
+                cv2.line(line, center(ma), center(mb), 1, 1)
+                if not np.any((line != 0) & um & ~union):
+                    continue
+            possible.append(upper)
+        if len(possible) != 1:
+            continue
+        replacement[id(a)] = group
+        removed.add(id(b))
+        groups[id(group)] = tuple(parts)
+    return [replacement.get(id(d), d) for d in dets if id(d) not in removed], groups
+
+
 def residual_fragment_px(mask):
     """Calibration-only quality screen; not an overlap state or runtime filter."""
     n,_,cc,_=cv2.connectedComponentsWithStats(np.asarray(mask,dtype=np.uint8),connectivity=8)
@@ -217,7 +282,7 @@ def analyze_area(detections, cfg=AreaSettings()):
     masks={id(d):np.asarray(d.mask,dtype=bool) for d in dets}
     boxes={i:mask_box(m) for i,m in masks.items()}
     near={i:set() for i in ids}; uncertain={i:set() for i in ids}; blocked={i:set() for i in ids}
-    pairs=[]; conflicts=set()
+    pairs=[]; conflicts=set(); incident_by_id={i:[] for i in ids}
     dilated={i:cv2.dilate(m.astype(np.uint8),_kernel(cfg.near_px)).astype(bool) for i,m in masks.items()}
     contact={i:cv2.dilate(m.astype(np.uint8),_kernel(cfg.contact_px)).astype(bool) for i,m in masks.items()}
     for n,i in enumerate(ids):
@@ -232,6 +297,7 @@ def analyze_area(detections, cfg=AreaSettings()):
             touching=bool(np.any(contact[i]&masks[j]) or np.any(contact[j]&masks[i]))
             pairs.append(dict(i=i,j=j,shared_fraction=shared,touching=touching,
                               loss_i=stats[i]['loss_fraction'],loss_j=stats[j]['loss_fraction'],reason='near_only'))
+            incident_by_id[i].append(pairs[-1]); incident_by_id[j].append(pairs[-1])
             if shared>cfg.max_shared_fraction:
                 conflicts.add(frozenset((i,j)))
                 uncertain[i].add(j); uncertain[j].add(i)
@@ -246,10 +312,14 @@ def analyze_area(detections, cfg=AreaSettings()):
     for i in ids:
         if stats[i]['area_state']!='DEFICIT': continue
         neighbors=near[i]
-        if len(neighbors)==1:
-            j=next(iter(neighbors))
-            if (upper_eligible(j) and frozenset((i,j)) not in conflicts
-                    and any(e['touching'] and {e['i'],e['j']}=={i,j} for e in pairs)):
+        touching={e['j'] if e['i']==i else e['i'] for e in incident_by_id[i]
+                  if e['touching']}
+        # A non-contacting nearby mask is not a competing blocker. Still
+        # require exactly one direct contact; never choose between multiple
+        # touching candidates or accept excessive shared pixels.
+        if len(touching)==1:
+            j=next(iter(touching))
+            if upper_eligible(j) and frozenset((i,j)) not in conflicts:
                 blocked[i].add(j); continue
         for j in neighbors:
             uncertain[i].add(j); uncertain[j].add(i)
@@ -259,6 +329,10 @@ def analyze_area(detections, cfg=AreaSettings()):
             e['reason']='ambiguous_shared_mask'
         elif j in blocked[i]: e['reason']='j_probably_above_i'
         elif i in blocked[j]: e['reason']='i_probably_above_j'
+        elif not e['touching'] and (blocked[i] or blocked[j]):
+            # An already explained deficit does not make a separated nearby
+            # mask ambiguous just because their bounding regions are close.
+            e['reason']='near_only'
         elif a!='NORMAL' or b!='NORMAL' or e['touching']:
             uncertain[i].add(j); uncertain[j].add(i); e['reason']='unresolved_area_or_contact'
     upper={j for v in blocked.values() for j in v}
@@ -271,15 +345,37 @@ def analyze_area(detections, cfg=AreaSettings()):
             stats[i]['upper_area_relaxed']=stats[i]['area_state']!='NORMAL'
         elif stats[i]['area_state']!='NORMAL': states[i]=State.UNKNOWN
         else: states[i]=State.CLEAR
-    # UNKNOWN is not split into states: only normal-area, contact-only cases
-    # are eligible for the explicitly enabled experimental return policy.
+    # Keep the strict V5.4 contact-only policy for class-filtered requests.
+    # A separate V5.5 eligibility flag is used for ranked TIDY requests only.
+    # It does not change inferred states and cannot certify physical clearance.
     for i in ids:
-        incident=[e for e in pairs if i in (e['i'],e['j'])]
+        incident=incident_by_id[i]
         stats[i]['contact_only_unknown'] = bool(
             states[i]==State.UNKNOWN and stats[i]['area_state']=='NORMAL'
             and uncertain[i] and all(stats[j]['area_state']=='NORMAL' for j in near[i])
             and all(e['shared_fraction']==0.0 for e in incident)
             and all(e['touching'] for e in incident if (e['j'] if e['i']==i else e['i']) in uncertain[i]))
+        # A normal mask can be ambiguous because nearby lower masks have
+        # multiple potential blockers or because two masks share a few pixels.
+        # Also permit a plausible enlarged upper mask only beside a touching
+        # DEFICIT, within the existing V5.4 upper limit. Never permit a deficit,
+        # clipped/duplicate/uncalibrated mask or excessive shared pixels.
+        touching_deficit = any(
+            e['touching'] and stats[e['j'] if e['i']==i else e['i']]['area_state']=='DEFICIT'
+            for e in incident)
+        # For ranked TIDY only, an invalid but non-contacting neighbor is
+        # not an area veto for a normal mask. It remains in the full mask
+        # clearance screen. Invalid contacting neighbors still veto fallback.
+        touching_neighbors = {e['j'] if e['i']==i else e['i'] for e in incident
+                              if e['touching']}
+        valid_neighbors = all(
+            stats[j]['area_state'] in ('NORMAL','DEFICIT') or upper_eligible(j)
+            for j in touching_neighbors)
+        stats[i]['unknown_fallback_eligible'] = bool(
+            states[i]==State.UNKNOWN and not blocked[i] and uncertain[i]
+            and upper_eligible(i) and valid_neighbors
+            and (stats[i]['area_state']=='NORMAL' or touching_deficit)
+            and all(e['shared_fraction']<=cfg.max_shared_fraction for e in incident))
     return AreaResult(states,blocked,near,uncertain,pairs,stats)
 
 
@@ -329,7 +425,7 @@ def grasp_bbox_clearance(detection, uv, detections):
     return min(distances) if distances else None
 
 
-def grasp_mask_screen(detection, uv, detections, cfg):
+def grasp_mask_screen(detection, uv, detections, cfg, *, pixel_cache=None):
     """Distance to visible, cleaned other masks; no physical collision guarantee.
 
     Return (clear, blocker IDs, reason, nearest distance). Pixel centers are
@@ -346,7 +442,7 @@ def grasp_mask_screen(detection, uv, detections, cfg):
         if m.shape!=(h,w) or not m.any():
             distance=0.0
         else:
-            ys,xs=np.nonzero(m)
+            ys,xs=(pixel_cache[id(d)] if pixel_cache is not None else np.nonzero(m))
             distance=float(np.sqrt(np.min((xs-u)**2+(ys-v)**2)))
         distances.append(distance)
         if distance<=r: blockers.append(id(d))

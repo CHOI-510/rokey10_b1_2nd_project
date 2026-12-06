@@ -102,6 +102,28 @@ ROS 터미널에서는 먼저 ROS 환경과 현재 워크스페이스 `install/s
 ## 환경변수
 
 FastAPI는 셸 환경변수 또는 uvicorn `--env-file <파일>`로 설정한다.
+
+### 전체 관제 로그 저장
+
+FastAPI 실행 중 `/work/event_log`를 구독하여 **수신한 모든 로그**를
+MongoDB `event_logs` 컬렉션에 저장한다. 한글·영문·숫자·빈 본문을 포함하며 언어·등급 필터는 적용하지 않는다.
+관제·로봇·비전 등 이 토픽에 발행된 모든 노드의 이벤트를 같은 기준으로 저장한다.
+
+DB 설정은 셸의 `MONGODB_URI`, `MONGODB_DB_NAME`을 우선 사용하고, 지정하지 않은 값은
+`work_ui/my-next-app/.env.local`에서 읽어 채팅과 같은 DB를 사용한다.
+두 값이 없으면 저장 기능을 비활성화하고 경고를 남긴다. 의존성을 `uv sync`로 설치하고
+FastAPI를 재시작하면 적용된다. 웹 화면을 열어 두지 않아도 FastAPI가 실행 중이면 저장한다.
+
+각 문서는 `t`, `stamp`, `received_at`, `node`, `job_id`, `level`, `stage`, `msg`를 보존한다.
+단계별 조회 예: `db.event_logs.find({stage: "ASSEMBLY"}).sort({t: -1})`.
+DB 쓰기는 별도 작업에서 수행하고 실패 시 2초 후 같은 문서 ID로 재시도한다.
+메모리 대기열은 최대 10,000건이며 초과분은 오류를 기록하고 제외한다.
+종료 시 최대 5초 동안 저장을 기다리며, 프로세스 강제 종료나 장기 DB 장애 중에는 미저장 로그가
+유실될 수 있다. 구독 시작 전의 과거 로그는 수집하지 않는다.
+ROS `work_database`는 전체 수신 기록의 JSONL 백업도 유지한다.
+`db_node`도 MongoDB 저장을 지원한다. `db:=true`로 실행하면 작업 결과는 `task_results`, 전체 이벤트는
+`event_logs`에 저장하며 전체 수신 내용의 JSONL 백업도 유지한다. FastAPI 수집기와 `db_node`는 같은
+이벤트 ID를 사용하므로 새 이벤트를 중복 수집해도 한 문서로 저장한다. 설치·실행은 `work_database/README.md` 참고.
 Next.js는 `.env.local`의 `FASTAPI_URL`로 FastAPI 서버 주소를 설정한다. 변경 후 Next.js를 재시작한다.
 
 | 변수 | 기본값 | 의미 |
@@ -285,17 +307,38 @@ UI와 work_hands는 직접 영상에 대해 마지막 ID 이후 새 프레임이
 카메라별 독립 요청이라 느린 카메라 하나가 다른 카메라의 FPS를 제한하지 않는다.
 수신·표시·추론 속도는 실제 송신 FPS, 디코딩 및 CPU/화면 처리 성능에 따라 달라진다.
 
-## 채팅 공구 요청 → 관제
+## 채팅 명령 → 관제
 
-Next.js가 `POST /api/command`로 확정된 공구 요청을 보내면, FastAPI는 기존 공유 rosbridge 연결에서
+### 문장 해석 결과와 일반 대화 전환
+
+FastAPI는 `/work/text_result` (`work_interfaces/msg/TextResult`)도 구독합니다.
+`TEXT` 접수 응답의 `job_id`를 `text_id`로 사용하고, ID·원문·`source: ui`가 일치하는 결과를 최대 12초 기다립니다.
+결과는 최대 256건·2분 보관하므로 결과가 접수 응답보다 먼저 도착해도 처리합니다. 대기 중 다른 HTTP 요청이나 STOP 처리를 막지 않습니다.
+
+- `UNRECOGNIZED`: `accepted: false`, `reason: unrecognized_command`, `text_result: UNRECOGNIZED`를 반환하고 Next.js가 기존 GPT-4o로 일반 답변합니다.
+- `EXECUTED`·`CONFIRM`: 관제 처리·확인 질문을 표시합니다.
+- `REJECTED`·`PARSE_ERROR`·`IGNORED`, 접수/결과 미확인: 관제 결과를 표시하고 일반 LLM으로 전환하지 않습니다.
+- ROS 서비스 접수 제한은 기존 1.5초이며, 문장 결과 대기는 별도입니다. Next.js의 TEXT 전송 제한은 16초입니다.
+
+**관제 담당자 반영 항목:** `work_bringup/launch/system.launch.py`의 `WEB_TOPICS`에 `/work/text_result`를 추가해야 실제 WebSocket에서 수신할 수 있습니다.
+새 `TextResult` 메시지를 포함해 `work_interfaces`를 빌드·source한 뒤 rosbridge와 관제를 재시작합니다. UI 작업에서는 관제·launch 코드를 수정하지 않습니다.
+
+### 명령 API
+
+Next.js가 `POST /api/command`로 요청을 보내면, FastAPI는 기존 공유 rosbridge 연결에서
 `/work/job_command` 서비스를 `source: ui`로 호출합니다. 새 WebSocket 연결이나 별도 launch는 만들지 않습니다.
 
 - `GET /api/status`: `status`, `age_s`, `connected`, `announce` 반환. `/work/control_status`와 `/work/announce`를 구독합니다.
 - `POST /api/command`: `{request_id: UUID, command: "REQUEST_TOOL", item_id: "screwdriver", text: "드라이버 가져와"}`
+- 공구 정리: `{request_id: UUID, command: "TIDY", item_id: "", text: "공구 정리해줘"}`. 채팅에서 정리 요청을 인식하면 손 검출 조회·GPT 답변 대신 관제로 전달합니다. 관제가 작업대 공구를 탐색하고 공구별 STOW 작업으로 정리합니다.
+- 그 밖의 자연어: `{request_id: UUID, command: "TEXT", item_id: "", text: "다음 공구 줘"}`. 관제가 기존 ParseCommand(키워드 + 선택적 LLM)에 현재 상태·단계·필요 공구를 전달해 해석합니다. `work_voice`의 해석 서비스가 실행 중이어야 하며, 마이크는 필요하지 않습니다. fake 모드의 LLM은 기존 `use_llm` 설정에 따릅니다.
+- 직접 지정 가능한 명령은 `REQUEST_TOOL`, `TIDY`, `START_ASSEMBLY`, `END_ASSEMBLY`, `DONE`, `NEXT_GUIDE`, `CANCEL`, `STOP`, `RESUME`, `PREFLIGHT`, `TEXT`, `YES`, `NO`입니다. `REQUEST_TOOL`은 공구 ID 필수, `CANCEL`은 공구 ID 또는 빈 값, 그 밖에는 `item_id`를 비웁니다. `TEXT`는 비어 있지 않은 `text`가 필요합니다.
+- `CONFIRM_STEP`은 계약에 명시하되 작업자 API는 `admin_only`로 거절합니다. 브라우저에서 `source: admin`을 보내도 허용하지 않습니다. 수동 통과는 기존 관리자 관제 화면에서 수행합니다.
 - `POST /api/stop`: 상태의 신선도와 무관하게 `/work/emergency_stop`에 정지를 요청합니다.
-- 공구 요청은 관제 상태가 2초 이내이고 `allowed_commands`에 허용되며 `robot_safety == NORMAL`일 때만 전달합니다.
+- STOP 외에는 관제 상태가 2초 이내이고 `allowed_commands`에 허용될 때 전달합니다. 움직임을 만드는 명령은 `robot_safety == NORMAL`도 확인합니다. `RESUME`, `PREFLIGHT`, `TEXT`, `YES`, `NO` 등은 관제의 복구·해석 판단을 따르며 안전 상태만으로 일괄 차단하지 않습니다. STOP은 상태와 무관하게 전송을 시도합니다.
 - 서비스 응답 제한은 전송을 포함해 1.5초입니다. 시간 초과·연결 끊김은 접수 여부 미확인(`reply: unknown`)이며 재연결 후 자동 실행하지 않습니다.
-- 관제·로봇 코드는 수정하지 않습니다. 실제 파지·이동·전달은 기존 관제 FETCH와 로봇 노드가 수행합니다.
+- 관제·로봇 코드는 수정하지 않습니다. 실제 파지·이동·전달·정리는 기존 관제 FETCH/TIDY/STOW와 로봇 노드가 수행합니다.
+- 스키마는 `schemas/control.py`, 상태 검증·전송은 `services/control_service.py`, HTTP 경계는 `routers/control.py`로 분리합니다. 명령은 `source: ui`로만 전달하고 재시도 큐에 쌓지 않습니다.
 
 FastAPI를 재시작해 새 라우터를 적용하세요. `ROSBRIDGE_URL`은 관제 rosbridge 주소를 사용하고,
 기존 실행과 마찬가지로 `--workers 1`로 실행합니다. 실제 실행 전 관제 화면에서 준비/안전 상태를 확인하세요.

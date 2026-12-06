@@ -39,10 +39,10 @@ workspace_mm: {x: [150, 890], y: [-300, 300], z: [20, 650]}
 #   command_mm: 잡을 때 보내는 폭. 공구보다 좁게 보내야 force_n 으로 조인다 (= width_mm - 10, 조정 가능)
 #   force_n   : 잡는 힘
 grip:
-  screwdriver: {width_mm: 24.0, open_mm: 54.0, command_mm: 14.0, force_n: 30}
-  hammer:      {width_mm: 20.0, open_mm: 50.0, command_mm: 10.0,  force_n: 30}
-  wrench:      {width_mm: 26.0, open_mm: 56.0, command_mm: 16.0, force_n: 30}
-  cutter:      {width_mm: 37.0, open_mm: 67.0, command_mm: 27.0, force_n: 30}
+  screwdriver: {width_mm: 24.0, open_mm: 54.0, command_mm: 14.0, force_n: 40}   # 2026-12-04 30 -> 40 N (RG2 최대 40)
+  hammer:      {width_mm: 20.0, open_mm: 50.0, command_mm: 10.0,  force_n: 40}   # 2026-12-04 30 -> 40 N (RG2 최대 40)
+  wrench:      {width_mm: 26.0, open_mm: 56.0, command_mm: 16.0, force_n: 40}   # 2026-12-04 30 -> 40 N (RG2 최대 40)
+  cutter:      {width_mm: 37.0, open_mm: 67.0, command_mm: 27.0, force_n: 40}   # 2026-12-04 30 -> 40 N (RG2 최대 40)
 # 타공판에서 꺼내기 (HOOK -> TRAY)
 #   1) MoveTo('board'): 그 후크 위치(board.yaml)의 y, z, x = view_x_mm, 방향 abc_deg -> 비전이 손목 depth 로 잡을 점을 잰다
 #   2) PickPlace: 그 점 앞 approach_mm 에서 들어가 잡고 lift_mm 들어 올려 뺀다 (1 의 측정 위치와는 별개)
@@ -64,7 +64,7 @@ board:
 #   위치 = 후크 위치(board.yaml) + offset_mm, 방향 = abc_deg (ZYZ). 후크 4곳 모두 이 한 세트로 계산한다
 #   처음 값은 가정: 판에서 250 mm 앞, 같은 높이, 그리퍼가 판(+x)을 향함. 저속으로 확인하고 고리·걸쇠가 한 화면에 들어오게 조정
 hang_view:
-  offset_mm: [-112.0, 0.0, -175.0]  # Hang capture pose X700 Z325
+  offset_mm: [-112.0, 0.0, -120.0]  # Hang capture pose X700 Z380 (2026-12-04 z 325 -> 350 -> 380)
   abc_deg: [0.0, 90.0, 90.0]   # board.abc_deg 와 같게 (카메라가 그리퍼 위). 저속 확인
 # 매트에 놓기 (DsrMotion 만 읽음, core_project 실물 시험값). 놓기 자세는 poses.yaml tray
 place:
@@ -80,16 +80,16 @@ place:
 # 작업대에서 집기 (DsrMotion 만 읽음, 가정값 - 실물 미검증)
 table:
   approach_mm: 100            # 잡는 자세 위 이만큼에서 내려간다
-  grasp_dz_mm: 24             # 잡는 TCP z = 작업대 윗면(cameras.yaml top_view.table_z_mm, 없으면 point z) + 이 값 (핑거 끝 약 2 mm 위, 2026-12-03 25 -> 24)
+  grasp_dz_mm: 23             # 잡는 TCP z = 작업대 윗면(cameras.yaml top_view.table_z_mm, 없으면 point z) + 이 값 (핑거 끝 약 1 mm 위, 2026-12-03 25 -> 24, 2026-12-04 24 -> 23)
   lift_mm: 100
-  grip_depth_mm: 20          # 잡는 TCP z 의 윗면 기준: 핑거 끝이 손목 depth 로 잰 공구 윗면(table_refine point z)보다 이만큼 아래.
+  grip_depth_mm: 10          # 잡는 TCP z 의 윗면 기준: 핑거 끝이 손목 depth 로 잰 공구 윗면(table_refine point z)보다 이만큼 아래.
                               # 잡는 높이 = max(작업대 + grasp_dz_mm, 윗면 - 이 값 + 핑거 끝 앞 22). 얇은 공구 하나면 바닥 기준, 얹힌 공구는 윗면 기준
   max_top_mm: 80              # 잰 윗면이 작업대보다 이만큼 넘게 높으면 depth 오류로 보고 움직이지 않음
   yaw_offset_deg: -90         # 툴 +X = yaw_deg + 이 값 -> 손잡이→머리 = 툴 -Y (카메라 반대쪽). 손가락이 툴 X 로 벌어지는 우리 RG2 기준
   # 집기 전 손목 depth 측정 자세 (MoveTo 'table', 관제 table_refine). 로봇 노드가 top_view 공구 좌표로 계산한다
   #   카메라 목표 = 공구 (x, y, z + view_height_mm), TCP = 카메라 목표 - R(view_abc_deg) @ view_cam_in_tool_mm
   view_abc_deg: [0.0, 180.0, 90.0]          # 그리퍼 아래(툴 z = base -z), 툴 +Y(카메라) = base +x. poses.yaml hang_via 와 같은 방향
-  view_height_mm: 352                       # 카메라에서 공구(top_view z = 작업대 윗면)까지. 352 -> TCP z 약 200 (27.2 + 352 - 179.4, 팀 결정 2026-12-03, 400 -> 352). D435 최소 약 280
+  view_height_mm: 346.67                    # 카메라에서 공구(top_view z = 작업대 윗면)까지. 346.67 -> TCP z 약 194.47 (27.2 + 346.67 - 179.4). 2026-12-04 TCP z 200 에서 5.33 내림 (352 -> 346.67). D435 최소 약 280
   view_cam_in_tool_mm: [33.9, 77.8, -179.4] # 손목 카메라 위치 (툴 좌표) = calib/robot_view_hand_eye.yaml T_tcp_cam 의 이동값. 재보정하면 같이 바꿀 것
 # MoveIt (DsrMotion 만 읽음). 큰 이동은 move_group 으로 충돌 없는 경로를 계획하고 DSR movej/movesj 로 실행한다
 #   move_group 은 /dsr01 에 뜬다: system.launch.py robot:=true 면 같이 (moveit:=auto), 따로는 ros2 launch work_bringup moveit.launch.py
@@ -122,11 +122,19 @@ moveit:
 # 손으로 공구 전달 (HandOff, robot_node 가 읽음). 전부 실측 전 초기값 - 실기에서 손 전달을 켜기 전에 확인할 것
 #   사람 손 쪽으로 움직이는 동작이다. 속도 제한은 아직 따로 없음 (실기 전 확인 항목)
 handoff:
-  reference_xyz_mm: [400.0, 0.0, 300.0]   # 손목으로 손을 볼 때 TCP 위치. 방향만 손 쪽으로 돌린다
-  scan_tilt_deg: 15.0                     # 손을 내려다보는 기울기
-  pitch_deg: 75.0                         # 공구를 내밀 때 손잡이를 세우는 각도 (부호는 실물로 확인)
-  handle_offset_mm: [0.0, 50.0, 0.0]      # TCP -> 손잡이 중심 (툴 좌표). 공구별 실측 필요, y > 0
-  clearance_mm: [0.0, 0.0, 30.0]          # 손바닥 위로 띄우는 거리 (base)
+  via_xy_mm: [365.0, 6.0]  # BASE TCP waypoint XY
+  scan_z_mm: 194.47         # shared waypoint and wrist scan TCP Z. 2026-12-04 200 -> 194.47: 매트 위 공구 뎁스 측정 TCP z 와 같게
+                            # (27.2 + table.view_height_mm 346.67 - 179.4). 카메라 z 약 374 -> 매트 위 손바닥(약 z 57)까지 약 317 mm
+  camera_over_hand: false   # true: 측정 때 손목 카메라를 손 위로 (TCP = 손 xy - 카메라 오프셋). false: TCP = 손 xy + scan_offset_xy_mm (2026-12-04)
+  scan_offset_xy_mm: [-77.0, 0.0]   # camera_over_hand false 일 때 측정 자세 TCP = 상단 카메라 손 xy + 이 값 (base, mm). 2026-12-04 -77 -> -120 -> -77: -120 에서도 'hand target obscured by closer depth' 로 실패 (가림 원인이 쥔 공구 끝만은 아님, 확인 중)
+  min_hand_above_table_mm: 10   # 잰 손 z 가 작업대(top_view table_z_mm)보다 이만큼 안 높으면 매트를 잰 것으로 보고 거절 (손을 매트에 올려 두므로 30 -> 10)
+  reference_xyz_mm: [400.0, 0.0, 300.0]   # 손목으로 손을 볼 때 TCP 위치. 방향만 손 쪽으로 돌린다   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]
+  scan_tilt_deg: 15.0                     # 손을 내려다보는 기울기   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]
+  pitch_deg: 75.0                         # 공구를 내밀 때 손잡이를 세우는 각도 (부호는 실물로 확인)   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]
+  handle_offset_mm: [0.0, 50.0, 0.0]      # TCP -> 손잡이 중심 (툴 좌표). 공구별 실측 필요, y > 0   [지금은 사용하지 않음: 2026-12-04 손 위 수직 하강 방식으로 변경, handoff.py 가 읽지 않음]
+  clearance_mm: [0.0, 0.0, 30.0]          # 손바닥 위로 띄우는 거리 (base). 지금 코드는 z(마지막 값)만 씀: 공구 바닥 ~ 손바닥
+  vel_mm_s: 30                            # 손 위에서 수직으로 내려가는 속도 (팀 결정 2026-12-04)
+  contact_n: 5.0                          # 내려가다 외력 변화가 이만큼 넘으면 그 자리에서 멈춤 (팀 결정 2026-12-04)
 # 후크에 걸기 (DsrMotion 만 읽음, 가정값 - 실물 미검증). d = pin - ring 만큼 옮겨 건다
 hang:
   entry_mm: 60                # 걸쇠 앞 이만큼에서 시작해 +x 로 들어간다

@@ -51,3 +51,44 @@ def test_ring_split_rejected():
 def test_disabled_preserves_strict_geometry():
     m=pin(); m[80,80]=True
     with pytest.raises(HangMeasurementError,match='fragmented'): repair_mask(m,np.zeros_like(m),'pin',PIN_ARGS,enabled=False)
+
+
+@pytest.mark.parametrize('noise_px', [6, 25])
+def test_class_specific_noise_limits(noise_px):
+    # Same small detached island: acceptable for large Ring, not Pin.
+    # Rectangular synthetic masks, not recorded camera frames.
+    ring = np.zeros((480, 640), bool)
+    ring[100:260, 200:362] = True
+    m = ring.copy(); m[350, 100:100+noise_px] = True
+    original = m.copy()
+    out, uv, mode = repair_mask(m, np.zeros_like(m), 'ring', RING_ARGS)
+    assert mode == 'A' and np.array_equal(out, ring) and np.array_equal(m, original)
+    p = np.zeros_like(m); p[20:420, 300:365] = True
+    p[350, 100:100+noise_px] = True
+    with pytest.raises(HangMeasurementError):
+        repair_mask(p, np.zeros_like(p), 'pin', PIN_ARGS)
+
+
+def test_ring_noise_inside_bbox_outside_opening():
+    y, x = np.indices((480, 640))
+    major = (x-320)**2 + (y-240)**2 <= 90**2
+    m = major.copy()
+    m[155, 235:238] = True  # 3 detached pixels inside bbox, outside opening
+    original = m.copy()
+    out, uv, mode = repair_mask(m, np.zeros_like(m), 'ring', RING_ARGS)
+    assert mode == 'A' and tuple(uv) == (320, 240)
+    assert np.array_equal(out, major) and np.array_equal(m, original)
+    # A detached pixel within the existing 2px opening guard is still rejected.
+    m = major.copy(); m[240, 412] = True
+    with pytest.raises(HangMeasurementError, match='near estimated ring opening'):
+        repair_mask(m, np.zeros_like(m), 'ring', RING_ARGS)
+
+
+def test_pin_inside_filled_ring_interior():
+    # Filled silhouette overlap alone is not proof of material occlusion.
+    m = pin()
+    other = np.zeros_like(m); other[1:45, 25:90] = True
+    # Top corridor reaches y=2: move the Pin lower to keep it away from the rim.
+    m = np.zeros_like(m); m[25:85, 50:61] = True
+    out, uv, mode = repair_mask(m, other, 'pin', PIN_ARGS)
+    assert mode == 'NONE' and tuple(uv) == (55, 25) and np.array_equal(out, m)

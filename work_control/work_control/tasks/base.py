@@ -32,7 +32,7 @@ def hold(reason, pause=False):
 
 
 def run_home(ctx):
-    # Explicit operator requests check the robot again even if HOME was cached.
+    """HOME: 사람이 요청한 홈 이동. 이미 홈이라고 기억해도 다시 보낸다 (그 사이 손으로 옮겼을 수 있다)."""
     ctx.node.at_pose = None
     ctx.move_to('home')
     ctx.announce('홈 위치에 도착했어요.')
@@ -211,7 +211,7 @@ class TaskContext:
         self.announce('공구를 놓을 자리가 정해지지 않았어요.')
         hold('no_drop_pose')
 
-    def refine_on_table(self, tool, rough):
+    def refine_on_table(self, tool, rough, *, ranked=False):
         """작업대에서 집기 직전 (FETCH·STOW 공통). rough = table_scan(top_view) 결과.
         top_view 는 마스크 중심 XY 만 준다 (yaw 0, heading_known False) -> 촬영 위치 전용, 잡을 점으로 쓰지 않는다.
         로봇이 그 위(MoveTo 'table', robot.yaml table.view_*)로 가서 손목 RGB-D 로 잡을 점·yaw·방향을 잰다.
@@ -219,7 +219,16 @@ class TaskContext:
         table_refine 이 손목 카메라 + pose table 인지는 시작할 때 startup.config_problems 가 검사한다."""
         name = self.tool_name(tool)
         self.require_ready('table_refine', f'손목 카메라 준비가 안 돼서 {name}를 작업대에서 집을 수 없어요.')
-        near = self.locate('table_refine', [tool], point=rough.point_mm)
+        if ranked:
+            # Revalidate the selected TIDY class in a fresh full-scene response.
+            # Never use the previous frame or silently substitute another class.
+            if (self.cfg.load('cameras').get('table_overlap') or {}).get('mode') != 'guard':
+                hold('vision_order_requires_overlap_guard')
+            scene = self.locate('table_refine', (), point=rough.point_mm, preserve_order=True)
+            near = [t for t in scene if t.class_id == tool]
+        else:
+            # Direct STOW and FETCH keep their original class-filtered policy.
+            near = self.locate('table_refine', [tool], point=rough.point_mm)
         if not near:
             self.announce(f'{name}를 가까이서 찾지 못했어요.')
             hold(f'not_found_near_table:{tool}')
@@ -332,9 +341,21 @@ class TaskContext:
         if ((self.node.mode == 'real' and origin != Origin.REAL.value)
                 or (origin != Origin.FAKE.value and self.origins != {Origin.REAL.value})):
             hold(f'origin_mismatch: robot={origin} vision={sorted(self.origins)}')
-        return self._run(names.HANDOFF, goal, self.t['pick_place'])
+        retry_code = ErrorCode.HANDOFF_RETRY_READY if goal.phase == goal.TRANSFER else None
+        return self._run(names.HANDOFF, goal, self.t['pick_place'], return_failure=retry_code)
 
-    def _run(self, name, goal, timeout):
+    def _run(self, name, goal, timeout, *, return_failure=None):
+        if isinstance(goal, MoveTo.Goal):
+            point = f' · 기준점 {list(goal.point_mm)} mm' if goal.has_point else ''
+            self.event(f'이동 요청: {goal.pose_name}{point}', stage='MOTION_GOAL')
+        elif isinstance(goal, PickPlace.Goal):
+            details = [f'{goal.tool_id}: {goal.pick_from} → {goal.place_to} {goal.place_id}']
+            if goal.has_target:
+                details.append(f'파지 목표 {list(goal.target.point_mm)} mm')
+            if goal.has_hang:
+                details.append(f'링 {list(goal.ring_mm)} / 훅 {list(goal.pin_mm)} mm')
+            self.event(' · '.join(details), stage='MOTION_GOAL')
+
         def feedback(msg):
             fb = msg.feedback
             if getattr(fb, 'log_msg', ''):
@@ -343,7 +364,7 @@ class TaskContext:
             res = self.io.run(name, goal, timeout, feedback, self.aborted)
         except CallError as e:
             hold(f'{name}: {e}', e.motion)
-        if not res.success:
+        if not res.success and (return_failure is None or res.error_code != return_failure):
             stage = getattr(res, 'failed_stage', '')
             # 움직이기 전(설정·좌표 검사)에 실패했으면 공구·로봇은 그대로다 -> 멈추지 않고 이 작업만 끝낸다
             hold(f'{name}: {_code(res.error_code)} at {stage} {res.message}', pause=res.motion_started)

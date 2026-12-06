@@ -7,6 +7,7 @@ CONTROL_STATUS = '/work/control_status'
 EVENT_LOG = '/work/event_log'
 TASK_RESULT = '/work/task_result'
 ANNOUNCE = '/work/announce'
+TEXT_RESULT = '/work/text_result'      # JobCommand(TEXT) 해석 결과 (text_id 로 짝 맞춤)
 ROBOT_STATE = '/work/robot/state'
 CONTROL_HEARTBEAT = '/work/control/heartbeat'
 
@@ -36,6 +37,7 @@ CHECK_ROBOT = '/work/robot/check'
 CHECK_ASSEMBLY = '/work/assembly/check'
 CHECK_HANDS = '/work/hands/check'
 RECOVER_ROBOT = '/work/robot/recover'     # SAFE_OFF 서보 다시 켜기 (움직이지 않음)
+RELEASE_GRIPPER = '/work/robot/release_gripper'   # 그리퍼만 열기 (팔은 움직이지 않음)
 
 # actions
 MOVE_TO = '/work/robot/move_to'

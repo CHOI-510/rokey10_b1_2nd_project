@@ -27,7 +27,7 @@ VIEW_TITLE = dict(VIEWS)
 JOB_LABELS = {'FETCH': '공구 요청', 'STOW': '공구 걸기', 'TIDY': '작업대 정리',
               'INSPECT': '조립 확인', 'HOME': '홈 이동', 'FASTEN': '로봇 체결'}
 BUTTONS = [('조립 시작', 'START_ASSEMBLY'), ('조립 그만', 'END_ASSEMBLY'), ('다 했어', 'DONE'), ('다음 안내', 'NEXT_GUIDE'),
-           ('정리', 'TIDY'), ('대기 취소', 'CANCEL'), ('재개', 'RESUME'), ('홈 이동', 'HOME'),
+           ('정리', 'TIDY'), ('대기 취소', 'CANCEL'), ('재개', 'RESUME'), ('홈 이동', 'HOME'), ('그리퍼 열기', 'RELEASE_GRIPPER'),
            ('네', 'YES'), ('아니요', 'NO'), ('점검', 'PREFLIGHT'), ('직접 통과', 'CONFIRM_STEP')]
 
 
@@ -309,7 +309,10 @@ class AdminGui:
         self.detection_tile = CameraTile(parent, (self.family, -16), '검출 결과 대기')
         self.detection_tile.frame.pack(fill='both', expand=True)
         self.video_info = ttk.Label(parent, text='', style='Muted.TLabel')
-        self.video_info.pack(anchor='w', pady=(5, 9))
+        self.video_info.pack(anchor='w', pady=(5, 3))
+        self.motion_info = ttk.Label(parent, text='이동 요청 대기', style='Muted.TLabel', wraplength=450)
+        self.motion_info.pack(anchor='w', pady=(0, 9))
+        self.motion_job_id = ''
 
         ttk.Label(parent, text='실시간 원본', style='Muted.TLabel').pack(anchor='w')
         row = ttk.Frame(parent)
@@ -376,9 +379,12 @@ class AdminGui:
             if messagebox.askyesno('직접 확인', f'{step_id} 조립 상태를 눈으로 확인했나요?\n통과시키면 다음 단계로 넘어갑니다.'):
                 self.node.command(cmd, step_id)
             return
-        if cmd == 'CANCEL' and not messagebox.askyesno('대기 취소', '대기 중인 작업을 모두 취소할까요?\n(지금 하는 동작은 끊지 않습니다)'):
-            return
         if cmd == 'HOME' and not messagebox.askyesno('홈 이동', '로봇을 홈 위치로 이동할까요?'):
+            return
+        if cmd == 'RELEASE_GRIPPER' and not messagebox.askyesno(
+                '그리퍼 열기', '그리퍼를 열까요?\n잡고 있는 공구가 있으면 그 자리에서 떨어집니다. 아래를 확인하세요.'):
+            return
+        if cmd == 'CANCEL' and not messagebox.askyesno('대기 취소', '대기 중인 작업을 모두 취소할까요?\n(지금 하는 동작은 끊지 않습니다)'):
             return
         self.node.command(cmd)
 
@@ -419,7 +425,7 @@ class AdminGui:
     def _update_selected_view(self):
         view = self.view.get()
         frame = self._camera_frame(view, 'detection')
-        self.detection_title.configure(text=f'{VIEW_TITLE[view]} · 마지막 YOLO 검출')
+        self.detection_title.configure(text=f'{VIEW_TITLE[view]} · 마지막 비전 판정')
         self.detection_tile.draw(view, frame)
         if frame is None:
             self.video_info.configure(text='이 카메라에서 비전 작업이 실행되면 결과가 표시돼요.')
@@ -454,6 +460,11 @@ class AdminGui:
     def _on_status(self, s):
         self.last_status, self.connected = time.monotonic(), True
         self.step_id = s.step_id
+        if hasattr(self, 'motion_info'):
+            job_id = s.current_job.job_id if s.has_current_job else ''
+            if job_id != self.motion_job_id:
+                self.motion_job_id = job_id
+                self.motion_info.configure(text='이동 요청 대기')
         label, background, foreground = STATE.get(s.state, OFFLINE)
         self.state.config(text=f'{label} · {s.state}' if s.state in STATE else label,
                           bg=background, fg=foreground)
@@ -501,6 +512,10 @@ class AdminGui:
             b.state(['!disabled'] if cmd in allowed else ['disabled'])
 
     def _on_event(self, e):
+        if (hasattr(self, 'motion_info') and e.job_id and e.job_id == self.motion_job_id
+                and (e.stage == 'MOTION_GOAL' or e.msg.startswith(f'{e.stage} '))
+                and e.stage):
+            self.motion_info.configure(text=e.msg)
         self.log.insert('end', f'{e.node:<16} {e.stage:<10} {e.msg}')
         self.log.itemconfig('end', fg=LEVEL_COLOR.get(e.level, '#444441'))
         if self.log.size() > 500:

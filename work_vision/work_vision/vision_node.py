@@ -73,33 +73,30 @@ class VisionNode(WorkNode):
         self.create_service(LocateHang, names.LOCATE_HANG, self.locate_hang, callback_group=g)
         self.create_service(CaptureImage, names.CAPTURE_IMAGE, self.capture_image, callback_group=g)
         self.create_service(CheckVision, names.CHECK_VISION, self.check, callback_group=g)
-        self._hand_depth = None
-        depth_model = self.declare_parameter('handoff_depth_model', os.getenv('WORK_HAND_DEPTH_MODEL') or os.getenv('WORK_HAND_MODEL', '')).value
-        if (depth_model and mode != 'udp'
-                and isinstance(self.geometry.get('robot_view'), DepthGeometry)
+        self.hand_depth = None
+        if (isinstance(self.geometry.get('robot_view'), DepthGeometry)
                 and self.hub.cfg.get('robot_view', {}).get('depth')):
             try:
-                self._hand_depth = HandDepth(self, depth_model)
-                self.create_service(LocateHandDepth, names.LOCATE_HAND_DEPTH, self._hand_depth.locate, callback_group=g)
-            except (ImportError, ValueError, RuntimeError, OSError) as error:
+                self.hand_depth = HandDepth(self)
+                self.create_service(LocateHandDepth, names.LOCATE_HAND_DEPTH, self.hand_depth.locate, callback_group=g)
+            except (KeyError, TypeError, ValueError, OSError) as error:
                 self.event(f'hand depth unavailable: {error}', 'WARN', 'VISION')
-        elif depth_model:
-            self.event('hand depth unavailable: RGB-D or hand-eye missing', 'WARN', 'VISION')
         self.event(f'vision ready camera={mode} tool_model={self.tool_det.ready} '
                    f'hang_model={self.hang_det.ready} geometry={list(self.geometry)}')
 
     def destroy_node(self):
-        if getattr(self, '_hand_depth', None) is not None:
-            self._hand_depth.close()
+        """실행기가 서비스 콜백을 마친 뒤 손목 검출 모델을 정리한다."""
+        if getattr(self, 'hand_depth', None) is not None:
+            self.hand_depth.close()
         return super().destroy_node()
 
-    def publish_preview(self, view, frame, detections, selected, operation, job_id, regions=()):
+    def publish_preview(self, view, frame, detections, selected, operation, job_id, regions=(), marks=()):
         publisher = getattr(self, 'preview_publishers', {}).get(view)
         if publisher is None:
             return
         try:
             title = f'{operation} | {view} | {job_id or "-"}'
-            image = draw_preview(frame.color, detections, selected, title, regions)
+            image = draw_preview(frame.color, detections, selected, title, regions, marks)
             ok, jpg = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 85])
             if ok:
                 publisher.publish(CompressedImage(header=frame.header, format='jpeg', data=jpg.tobytes()))
@@ -280,8 +277,8 @@ class VisionNode(WorkNode):
         self.event('\n' + '\n'.join(lines), 'INFO', 'VISION', req.job_id)
         return self._ok(res)
 
-    def _find_table_overlap(self, geo, frame, dets, want, res, log, selected=None):
-        """V5.2 area-first for downward wrist RGB-D. None = legacy path (e.g. hook view)."""
+    def _find_table_overlap(self, geo, frame, dets, want, res, log, preview=None):
+        """V6.0 area-first for downward wrist RGB-D. None = legacy path (e.g. hook view)."""
         opts = self.cfg.load('cameras').get('table_overlap') or {}
         mode = opts.get('mode', 'off')
         if mode == 'off':
@@ -298,13 +295,14 @@ class VisionNode(WorkNode):
                 require_references(settings, configs)
             candidates, relations = inspect_rgbd(
                 dets, frame, geo, configs, table_z, cfg=settings,
-                log=log if mode == 'guard' else lambda _: None)
+                log=log if mode == 'guard' else lambda _: None,
+                allow_unknown_fallback=not want)
         except (ValueError, TypeError, AttributeError, KeyError, cv2.error) as e:
-            log(f'  TABLE overlap V5.2 failed: {e}', 'WARN')
+            log(f'  TABLE overlap V6.0 failed: {e}', 'WARN')
             if mode == 'observe':
                 return None  # diagnostic only, never use observe for real motion
             return [f'table_overlap_guard: {e}'], False
-        log(f'  TABLE overlap V5.2 | mode={mode} | {len(candidates)} candidates')
+        log(f'  TABLE overlap V6.0 | mode={mode} | {len(candidates)} candidates')
         ids = {id(c.detection): c.instance_id for c in candidates}
         for c in candidates:
             a = c.area_stats
@@ -312,8 +310,12 @@ class VisionNode(WorkNode):
             loss_text = '--' if loss is None else f'{loss:.1%}'
             log(f'    #{c.rank} {c.instance_id} {c.state} | area={a["area_px"]}px ref={a["reference_px"]} '
                 f'loss={loss_text} ({a["reason"]}) | blocked_by={",".join(c.blocked_by) or "-"} | '
-                f'grasp_valid={c.grasp_valid} bbox_clear={c.bbox_clear} | '
-                f'return={c.return_allowed} {c.return_reason or c.bbox_reason}')
+                f'parts={a.get("grouped_fragment_count", 1)} | '
+                f'grasp_valid={c.grasp_valid} mask_clear={c.bbox_clear} | '
+                f'unknown_fallback={a.get("unknown_fallback_eligible", False)} | '
+                f'return={c.return_allowed} {c.return_reason or "OK"}')
+            log(f'      grasp_reason={c.reason or "-"} | mask_reason={c.bbox_reason} | '
+                f'clearance_px={c.bbox_clearance_px} | depth={c.visible_depth_quality}')
         for e in relations.evidence:
             log(f'    pair {ids[e["i"]]} / {ids[e["j"]]} | {e["reason"]} | '
                 f'loss={e["loss_i"]}/{e["loss_j"]} | '
@@ -324,16 +326,17 @@ class VisionNode(WorkNode):
         # final vision order; confidence retains its original meaning.
         accepted, rejected = guard_area_candidates(candidates, want)
         for c in accepted:
-            if selected is not None:
-                selected.add(id(c.source_detection))
             res.targets.append(GraspTarget(
                 class_id=c.detection.class_id, point_mm=[float(v) for v in c.surface_xyz_mm],
                 yaw_deg=float(c.yaw_deg), heading_known=bool(c.heading_known),
                 confidence=float(c.detection.confidence)))
+        if preview is not None:
+            preview.extend((c.detection, c.grasp_pixel, c.axis_pixel, c.heading_known)
+                           for c in accepted)
         res.tray_occupied = []
         # A successful unfiltered scan with no permitted target is not a
         # sensor/calibration error: TIDY can inspect another coarse aim.
-        # Filtered STOW/FETCH still fail closed if the requested class is rejected.
+        # Filtered requests retain the strict V5.4 return policy.
         if not want and not res.targets:
             if rejected:
                 log('  TABLE no eligible target: ' + '; '.join(rejected), 'WARN')
@@ -381,10 +384,16 @@ class VisionNode(WorkNode):
         # Table and hook refinement share robot_view; only a downward capture
         # enters the table guard. Analyze masks before class_filter and grasp refinement.
         if view == 'robot_view' and geo.needs_depth:
-            overlap = self._find_table_overlap(geo, frame, dets, want, res, log, selected)
+            approved = []
+            overlap = self._find_table_overlap(geo, frame, dets, want, res, log, approved)
             if overlap is not None:
-                self.publish_preview(view, frame, raw, selected, 'RGB-D GUARD', job_id)
+                masks = [d for d, *_ in approved]
+                marks = [(pixel, f'{d.class_id} grasp', axis, heading)
+                         for d, pixel, axis, heading in approved if pixel is not None]
+                self.publish_preview(view, frame, masks or raw, {id(d) for d in masks},
+                                     'RGB-D GUARD', job_id, marks=marks)
                 return overlap
+        marks = []
         rejected = refine([d for d in dets if d.class_id in self.cfg.tools], frame.color.shape, view)
         for d in dets:
             if d.class_id not in self.cfg.tools:
@@ -405,12 +414,13 @@ class VisionNode(WorkNode):
                 project = grasp_projector(geo, d, frame, tool, log=log)
                 res.targets.append(to_target(d, ax, project, tool.get('grasp_offset_mm')))
                 selected.add(id(d))
+                marks.append((ax.grasp, f'{d.class_id} grasp', ax.axis, ax.heading_known))
             except ValueError as e:
                 failed.append(f'{d.class_id}: {stage}: {e}')
                 log(f'  {_tool_name(d.class_id)} | {stage} 실패: {e}', 'WARN')
                 calib = calib and isinstance(e, MissingCalibration)
         res.tray_occupied = []
-        self.publish_preview(view, frame, raw, selected, 'TOOL REFINE', job_id)
+        self.publish_preview(view, frame, raw, selected, 'TOOL REFINE', job_id, marks=marks)
         return failed, calib and bool(failed)
 
     def locate_hang(self, req, res):

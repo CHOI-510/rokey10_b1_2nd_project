@@ -35,13 +35,13 @@ export default function VoiceCommand({ compact = false, voice }: { compact?: boo
       </div>
       <div className={compact ? "flex flex-wrap items-center gap-2 px-3 text-xs text-slate-300" : "mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-500"}>
         {voice.pending > 0 && <span>음성 변환 중 {voice.pending}건</span>}
-        {voice.saveStatus === "saved" && <span className={compact ? "text-emerald-300" : "text-emerald-700"}>✓ 대화 기록 저장됨 (브라우저)</span>}
+        {/* {voice.saveStatus === "saved" && <span className={compact ? "text-emerald-300" : "text-emerald-700"}>✓ 대화 기록 저장됨 (브라우저)</span>} */}
         {saving && <span>대화 저장 중</span>}
         {!active && voice.saveStatus === "idle" && <span>Whisper · 호출어 이후 5초 무음 시 종료</span>}
         {voice.saveStatus === "failed" && <button onClick={voice.retrySave} className="rounded border border-current px-2 py-1 font-bold">저장 재시도</button>}
       </div>
       {voice.error && <p role="alert" className={`mt-2 text-sm ${compact ? "px-3 text-red-300" : "text-red-700"}`}>{voice.error}</p>}
-      <p className={compact ? "px-3 text-xs text-slate-400" : "mt-2 text-xs text-slate-500"}>호출어 전 내용은 저장하지 않습니다. 호출어 확인을 위해 대기 중 음성도 OpenAI에 전송됩니다.</p>
+      {/* <p className={compact ? "px-3 text-xs text-slate-400" : "mt-2 text-xs text-slate-500"}>호출어 전 내용은 저장하지 않습니다. 호출어 확인을 위해 대기 중 음성도 OpenAI에 전송됩니다.</p> */}
     </div>
   );
 }

@@ -2,6 +2,7 @@
 """관제 노드.
 - JobCommand 서비스: 모든 명령의 입구. 큐에 넣고 '즉시' 응답 (로봇이 움직이는 중에도 받음)
 - TEXT: 음성·UI 의 문장. 정지 말은 바로 STOP, 나머지는 ParseCommand 로 해석해서 실행하거나 되묻는다 (YES / NO)
+  응답은 바로 reply=parsing, job_id=text_id. 해석이 끝나면 /work/text_result 로 결과(같은 text_id)를 보낸다
 - 문장은 말한 순서대로 하나씩 해석한다. CONFIRM_STEP 은 관제 화면(source=admin)에서만 받는다
 - 작업 스레드: 큐에서 하나씩 꺼내 task 실행 (Action 하나는 끊지 않음)
 - STOP: 새 작업 차단 + 진행 중 Action 취소 요청 (취소 요청이 곧 로봇 정지는 아님)
@@ -28,13 +29,13 @@ from work_common import names
 from work_common.errors import ErrorCode
 from work_common.node_base import WorkNode, run_node
 from work_common.qos import EVENT_QOS, HEARTBEAT_QOS, STATUS_QOS
-from work_common.types import (SAFETY_HALT, VERDICT_MANUAL, Command, ControlState, JobKind, JobReply, Level,
-                               Outcome, PreflightState, RobotSafety, Verdict)
+from work_common.types import (SAFETY_HALT, UNRECOGNIZED_COMMAND, VERDICT_MANUAL, Command, ControlState, JobKind,
+                               JobReply, Level, Outcome, PreflightState, RobotSafety, TextOutcome, Verdict)
 from work_interfaces.action import HandOff, MoveTo, PickPlace
-from work_interfaces.msg import ControlStatus, HookState, JobInfo, RobotState, TaskResult, ToolState
+from work_interfaces.msg import ControlStatus, HookState, JobInfo, RobotState, TaskResult, TextResult, ToolState
 from work_interfaces.srv import (CaptureImage, CheckVision, EmergencyStop, InspectBoard, JobCommand,
                                  JudgeAssembly, LocateHand, LocateHandDepth, LocateHang, LocateTools,
-                                 ParseCommand, RecoverRobot, SelfCheck)
+                                 ParseCommand, RecoverRobot, ReleaseGripper, SelfCheck)
 
 from .clients import CallError, Clients
 from .preflight import Preflight, failed, passed
@@ -64,6 +65,11 @@ QUESTIONS = {
     Command.REQUEST_TOOL: '{tool} 가져다 드릴까요?', Command.NEXT_GUIDE: '지금 할 일을 알려드릴까요?',
     Command.TIDY: '공구를 정리할까요?', Command.CANCEL: '{tool} 작업을 취소할까요?',
     Command.RESUME: '작업을 재개할까요?', Command.PREFLIGHT: '점검을 다시 할까요?',
+}
+# 로봇을 움직이는 명령은 문장으로 오면 확신이 높아도 항상 되묻는다 (버튼은 관제 화면이 확인 창을 띄운다)
+ALWAYS_ASK = {
+    Command.HOME: '로봇을 홈 위치로 이동할까요?',
+    Command.RELEASE_GRIPPER: '그리퍼를 열까요? 잡고 있는 공구가 있으면 떨어져요.',
 }
 
 END_QUESTION = '조립을 그만하시겠어요? 그만하시면 정리를 시작할게요.'
@@ -109,12 +115,14 @@ class ControlNode(WorkNode):
         self.hold_reason = ''
         self.pending = None
         self.texts = queue.Queue(maxsize=5)
+        self.text_seq = 0              # TEXT 마다 증가 -> text_id
         self.at_pose = None            # (자세 이름, 도착 posx, 도착 시각) 같은 자세로 다시 보내지 않기 위해
         self.checking = False          # preflight 실행 중
         self.blocked_by_preflight = False   # 점검 실패(또는 시작 직후)로 멈춘 것 -> RESUME 하면 다시 점검
         self.preflight_items, self.preflight_state = [], PreflightState.NONE.value
         self._preflight_request = None
         self.robot_safety, self.safety_blocked = '', False   # RobotState.safety, 그 때문에 멈췄는지
+        self.releasing = False                                # 그리퍼 열기 서비스 응답을 기다리는 중
 
         def clock():
             return self.get_clock().now().nanoseconds
@@ -129,7 +137,8 @@ class ControlNode(WorkNode):
                           (CaptureImage, names.CAPTURE_IMAGE),
                           (JudgeAssembly, names.JUDGE_ASSEMBLY), (ParseCommand, names.PARSE_COMMAND),
                           (CheckVision, names.CHECK_VISION), (SelfCheck, names.CHECK_ROBOT),
-                          (SelfCheck, names.CHECK_ASSEMBLY), (RecoverRobot, names.RECOVER_ROBOT)]:
+                          (SelfCheck, names.CHECK_ASSEMBLY), (RecoverRobot, names.RECOVER_ROBOT),
+                          (ReleaseGripper, names.RELEASE_GRIPPER)]:
             self.io.add_service(srv, name)
         for act, name in [(MoveTo, names.MOVE_TO), (PickPlace, names.PICK_PLACE)]:
             self.io.add_action(act, name)
@@ -143,6 +152,7 @@ class ControlNode(WorkNode):
         self.status_pub = self.create_publisher(ControlStatus, names.CONTROL_STATUS, STATUS_QOS)
         self.result_pub = self.create_publisher(TaskResult, names.TASK_RESULT, EVENT_QOS)
         self.announce_pub = self.create_publisher(String, names.ANNOUNCE, EVENT_QOS)
+        self.text_pub = self.create_publisher(TextResult, names.TEXT_RESULT, EVENT_QOS)
         self.create_service(JobCommand, names.JOB_COMMAND, self.on_command, callback_group=cmd_group)
         self.create_service(EmergencyStop, names.EMERGENCY_STOP, self.on_estop, callback_group=cmd_group)
         self.create_timer(1.0 / ctl.get('status_rate_hz', 2.0), self.publish_status, callback_group=io_group)
@@ -206,6 +216,8 @@ class ControlNode(WorkNode):
             return self._reply(res, False, JobReply.REJECTED, reason='checking')
         if cmd == Command.RESUME:
             return self._resume(res)
+        if cmd == Command.RELEASE_GRIPPER:          # 멈춘 뒤 공구를 쥔 채면 재개도 안 되므로 멈춰 있어도 받는다
+            return self._release_gripper(res, req.source)
         if self.stopped:
             self.announce('지금은 멈춰 있어요. 확인한 뒤 재개라고 말해 주세요.')
             return self._reply(res, False, JobReply.REJECTED, reason='stopped')
@@ -263,12 +275,14 @@ class ControlNode(WorkNode):
             return self._stop(res, req.source)
         if not req.text.strip():
             return self._reply(res, False, JobReply.REJECTED, reason='empty text')
+        self.text_seq += 1
+        text_id = f'text-{self.control_id[:6]}-{self.text_seq}'   # 관제가 재시작해도 겹치지 않게
         try:                           # 해석(LLM)을 기다리는 동안에도 STOP 을 받아야 하므로 따로 실행한다
-            self.texts.put_nowait((req.text, req.source, self.stop_seq, self._valid_pending()))
+            self.texts.put_nowait((req.text, req.source, self.stop_seq, self._valid_pending(), text_id))
         except queue.Full:
             self.announce('앞에 하신 말을 처리하고 있어요. 잠시 후 다시 말해 주세요.')
             return self._reply(res, False, JobReply.REJECTED, reason='too many texts')
-        return self._reply(res, True, JobReply.PARSING)
+        return self._reply(res, True, JobReply.PARSING, text_id)
 
     def text_worker(self):
         while rclpy.ok() and not self.closing.is_set():
@@ -280,28 +294,39 @@ class ControlNode(WorkNode):
                 if rclpy.ok():
                     self.get_logger().error(f'text error: {e!r}')
 
-    def _interpret(self, text, source, seq, asked=None):
-        """seq, asked: 말했을 때의 STOP 번호와 그때 묻고 있던 질문."""
+    def _text_result(self, text_id, source, text, result, reason='', p=None, job_id=''):
+        """문장 하나의 해석 결과를 /work/text_result 로 (화면이 text_id 로 짝을 맞춘다)."""
+        m = TextResult(stamp=self.now_msg(), text_id=text_id, source=source, text=text, result=result.value,
+                       reason=reason, job_id=job_id)
+        if p is not None:
+            m.command, m.item_id, m.method = p.command, p.item_id, p.method
+        self.text_pub.publish(m)
+        self.event(f'문장 결과 {result.value}: {text} {reason}'.strip(), stage='PARSE')
+
+    def _interpret(self, text, source, seq, asked=None, text_id=''):
+        """seq, asked: 말했을 때의 STOP 번호와 그때 묻고 있던 질문. 끝날 때 결과를 한 번 보낸다."""
+        def done(result, reason='', p=None, job_id=''):
+            self._text_result(text_id, source, text, result, reason, p, job_id)
         try:
             p = self.io.call(names.PARSE_COMMAND, ParseCommand.Request(text=text),
                              self.cfg.control['timeouts_s']['llm'], lambda: self.stop_seq != seq)
         except CallError as e:
             if self.stop_seq != seq:
                 self.event(f'STOP 전에 한 말 -> 무시: {text}', 'WARN', 'PARSE')
-                return
+                return done(TextOutcome.IGNORED, 'stopped')
             self.event(f'문장 해석 실패: {e}', 'WARN', 'PARSE')
             self.announce('지금은 말을 해석할 수 없어요. 버튼을 사용해 주세요.')
-            return
+            return done(TextOutcome.PARSE_ERROR, 'parser_unavailable')
         with self.lock:
             if not p.success or p.command in (Command.TEXT.value, Command.CONFIRM_STEP.value):
                 self.announce('잘 못 알아들었어요. 다시 말해 주세요.')
-                return
+                return done(TextOutcome.UNRECOGNIZED, UNRECOGNIZED_COMMAND, p)
             if p.command in (Command.YES.value, Command.NO.value) and self._valid_pending() is not asked:
                 self.announce('그 사이 질문이 바뀌었어요. 다시 대답해 주세요.')
-                return
+                return done(TextOutcome.IGNORED, 'question_changed', p)
             if self.stop_seq != seq and p.command != Command.STOP.value:
                 self.event(f'STOP 전에 한 말 -> 무시: {text}', 'WARN', 'PARSE')
-                return
+                return done(TextOutcome.IGNORED, 'stopped', p)
             req = JobCommand.Request(command=p.command, item_id=p.item_id, source=source, text=text)
             question = self._question(p)
             if question:
@@ -309,13 +334,16 @@ class ControlNode(WorkNode):
                                        time.monotonic() + self.cfg.control['timeouts_s']['confirm'])
                 self.announce(question)
                 self.publish_status()
-            else:
-                self._on_command(req, JobCommand.Response())
+                return done(TextOutcome.CONFIRM, '', p)
+            r = self._on_command(req, JobCommand.Response())
+            if r.accepted:
+                return done(TextOutcome.EXECUTED, r.reason, p, r.job_id)
+            done(TextOutcome.REJECTED, r.reason or r.reply, p)
 
     def _question(self, p):
         """바로 실행하면 안 되는 명령이면 되물을 말, 아니면 ''."""
-        if p.command == Command.HOME.value:
-            return '로봇을 홈 위치로 이동할까요?'
+        if p.command in ALWAYS_ASK:
+            return ALWAYS_ASK[Command(p.command)]
         if p.command == Command.START_ASSEMBLY.value and self.session.active:
             return '조립을 처음부터 다시 할까요?'
         if p.command == Command.CANCEL.value and not p.item_id:
@@ -475,14 +503,6 @@ class ControlNode(WorkNode):
             return '로봇 동작이 끝났는지 아직 확인하지 못했어요'
         return self.robot.problem(self.io.settled_at)
 
-    def _home_problem(self):
-        current, waiting = self.sched.snapshot()
-        if current or waiting or self.checking or self._preflight_request:
-            return '진행 중인 작업이나 점검이 끝난 뒤 홈 이동을 요청해 주세요.'
-        if not self.cfg.poses.get('home') or not self.io.ready(names.MOVE_TO):
-            return '홈 자세 또는 로봇 이동 연결을 확인해 주세요.'
-        return self._resume_problem()
-
     # ------------------------------------------------------------ 로봇 안전 상태 (펜던트 비상정지)
     def _on_robot_state(self, msg):
         self.robot.update(msg)
@@ -531,6 +551,58 @@ class ControlNode(WorkNode):
         end = time.monotonic() + 2.0           # 점검이 옛 SAFE_OFF 상태를 보지 않게 새 RobotState 를 기다린다
         while res.success and self.robot_safety != RobotSafety.NORMAL and time.monotonic() < end and not aborted():
             self.closing.wait(0.1)
+
+    def _home_problem(self):
+        current, waiting = self.sched.snapshot()
+        if current or waiting or self.checking or self._preflight_request or self.releasing:
+            return '진행 중인 작업이나 점검이 끝난 뒤 홈 이동을 요청해 주세요.'
+        if not self.cfg.poses.get('home') or not self.io.ready(names.MOVE_TO):
+            return '홈 자세 또는 로봇 이동 연결을 확인해 주세요.'
+        return self._resume_problem()
+
+    # ------------------------------------------------------------ 그리퍼 열기 (팔은 움직이지 않음)
+    def _release_problem(self):
+        if self.releasing:
+            return '그리퍼를 여는 중이에요.'
+        current, waiting = self.sched.snapshot()
+        if current or self.io.pending():
+            return '로봇이 작업 중이에요. 멈춘 뒤에 그리퍼를 열어 주세요.'
+        if waiting and not self.stopped:           # 곧 시작할 작업과 겹치지 않게
+            return '대기 중인 작업이 있어요. 취소하거나 멈춘 뒤에 그리퍼를 열어 주세요.'
+        safety = self._safety_problem()
+        if safety:
+            return f'지금은 그리퍼를 열 수 없어요. {safety}.'
+        if not self.io.ready(names.RELEASE_GRIPPER):
+            return '로봇 그리퍼 연결을 확인해 주세요.'
+        return ''
+
+    def _release_gripper(self, res, source):
+        problem = self._release_problem()
+        if problem:
+            self.announce(problem)
+            return self._reply(res, False, JobReply.REJECTED, reason=problem)
+        self.releasing = True
+        self.event(f'{source}: 그리퍼 열기', 'WARN', 'GRIPPER')
+        self.announce('그리퍼를 열게요.')
+        self._spawn(self._release_worker)          # 서비스 응답을 기다리는 동안에도 STOP 을 받아야 한다 (lock 밖에서)
+        return self._reply(res, True, JobReply.STARTED)
+
+    def _spawn(self, fn):
+        threading.Thread(target=fn, daemon=True).start()
+
+    def _release_worker(self):
+        try:
+            r = self.io.call(names.RELEASE_GRIPPER, ReleaseGripper.Request(job_id='release_gripper'),
+                             self.cfg.control['timeouts_s']['service'])
+            ok, message = r.success, f'{r.message} ({r.grip})'
+        except CallError as e:
+            ok, message = False, str(e)
+        with self.lock:
+            self.releasing = False
+            self.at_pose = None                     # 그리퍼가 바뀌었으니 다음 이동은 다시 확인한다
+            self.event(f'그리퍼 열기: {message}', 'INFO' if ok else 'ERROR', 'GRIPPER')
+            self.announce('그리퍼를 열었어요.' if ok else '그리퍼를 열지 못했어요. 관제 화면을 확인해 주세요.')
+            self.publish_status()
 
     def _resume(self, res):
         if not self.stopped:
@@ -724,10 +796,14 @@ class ControlNode(WorkNode):
         if state == ControlState.CHECKING:
             return [Command.TEXT.value, Command.STOP.value]
         if state == ControlState.STOPPED:
-            return [c.value for c in [Command.TEXT, *answers, *check] + ([Command.RESUME] if self._resume_ready() else [])]
+            release = [] if self._release_problem() else [Command.RELEASE_GRIPPER]
+            return [c.value for c in [Command.TEXT, *answers, *check, *release]
+                    + ([Command.RESUME] if self._resume_ready() else [])]
         cmds = [Command.TEXT, *answers, Command.REQUEST_TOOL, Command.TIDY, Command.CANCEL, Command.STOP, *check]
-        if state in (ControlState.READY, ControlState.WAIT_WORKER) and not self._home_problem():
+        if not self._home_problem():
             cmds.append(Command.HOME)
+        if not self._release_problem():
+            cmds.append(Command.RELEASE_GRIPPER)
         if not failed(self.preflight_items, 'assembly'):
             cmds.append(Command.START_ASSEMBLY)      # 세션 중이면 처음부터 다시
         if self.session.active:

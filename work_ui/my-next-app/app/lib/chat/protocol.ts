@@ -25,7 +25,7 @@ export function parseChatRequest(value: unknown): ChatRequest | null {
     total += content.length;
     parsed.push({ role, content });
   }
-  if (total > MAX_HISTORY_LENGTH || typeof context.step !== "number" || !Number.isInteger(context.step) || context.step < 1 || context.step > 3 ||
+  if (total > MAX_HISTORY_LENGTH || typeof context.step !== "number" || !Number.isInteger(context.step) || context.step < 1 || context.step > 255 ||
       typeof context.title !== "string" || !context.title.trim() || context.title.length > 100 ||
       typeof context.stopped !== "boolean" || typeof context.completed !== "boolean") return null;
   return { messages: parsed, context: { step: context.step, title: context.title.trim(), stopped: context.stopped, completed: context.completed } };

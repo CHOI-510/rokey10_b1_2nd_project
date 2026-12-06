@@ -51,6 +51,10 @@ class MotionError(Exception):
         self.stage, self.message, self.code = stage, message, code
 
 
+class HandoffDescentError(MotionError):
+    """손 전달 하강 실패 (외력 못 읽음 · 목표 전 정지). 공구를 쥔 채 HOME 복귀 후 재시도할 수 있는 경우만."""
+
+
 class Motion:
     def __init__(self):
         self.abort = threading.Event()         # STOP 이 오면 켜지고, 새 goal 을 받을 때 꺼진다
@@ -61,7 +65,7 @@ class Motion:
 
     def check_abort(self):
         if self.abort.is_set():
-            raise MotionError('', 'aborted', ErrorCode.CANCELLED)
+            raise MotionError('', '중단됨 (정지 요청)', ErrorCode.CANCELLED)
 
     # 상태 · 정지
     def state(self): return RobotMotion.UNKNOWN, RobotGrip.UNKNOWN, time.monotonic()
@@ -71,6 +75,10 @@ class Motion:
     def move_to(self, posx): raise NotImplementedError('move_to')
     # poses.yaml 에 {joints: [...]} 로 적힌 자세 (관절값 deg 그대로, 역기구학 없이)
     def move_joints(self, name, joints): raise NotImplementedError('move_joints')
+    # 손 건네기 (HandOff): 직선 이동, 외력을 보며 내려가기
+    def move_line(self, stage, name, pose, vel=None, acc=None): raise NotImplementedError('move_line')
+    def descend_until_contact(self, stage, name, target, vel_mm_s, contact_n):
+        raise NotImplementedError('descend_until_contact')
     # 그리퍼
     def grip(self, command_mm, force_n): raise NotImplementedError('grip')
     def grip_width(self): raise NotImplementedError('grip_width')

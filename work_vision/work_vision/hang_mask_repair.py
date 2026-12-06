@@ -6,9 +6,11 @@ import numpy as np
 from .hang_geometry import HangMeasurementError
 from .hang_masks import ring_center, pin_tip
 
-MIN_DOMINANT = .98
-MAX_NOISE_PX = 4
-MAX_NOISE_RATIO = .02
+MAX_RING_NOISE_PX = 50
+MAX_RING_NOISE_RATIO = .005
+MAX_PIN_NOISE_PX = 4
+MAX_PIN_NOISE_RATIO = .02
+PIN_RING_BOUNDARY_PX = 5  # trial native-image pixels, not measured material thickness
 KERNELS = (3, 5)
 MAX_ADDED_RATIO = .05
 MAX_CENTER_SHIFT = 2.
@@ -50,12 +52,21 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None):
         reject('empty mask')
     def pin_visible(uv):
         x, y = map(int, np.rint(uv))
-        # A filled Ring mask is conservative evidence, not proof of material.
-        # Do not accept a tip overlapping the other detection or the nearby corridor above the apparent tip.
+        # The filled Ring interior is not evidence of physical occlusion.
+        # Experimental boundary proxy: validate material thickness on real frames.
+        if not m[y,x]:
+            reject('pin tip not present in original mask')
         y0,y1=max(0,y-8),min(m.shape[0],y+2)
         x0,x1=max(0,x-2),min(m.shape[1],x+3)
-        if not m[y,x] or other[y0:y1,x0:x1].any():
-            reject('pin tip not independently observed / overlaps ring')
+        region = other[y0:y1,x0:x1]
+        if region.any():
+            dist = cv2.distanceTransform(np.pad(other.astype(np.uint8), 1),
+                                         cv2.DIST_L2, cv2.DIST_MASK_PRECISE)[1:-1, 1:-1]
+            boundary = region & (dist[y0:y1,x0:x1] <= PIN_RING_BOUNDARY_PX)
+            log(f'pin overlap | filled={int(region.sum())} boundary={int(boundary.sum())} '
+                f'boundary_width={PIN_RING_BOUNDARY_PX}px')
+            if boundary.any():
+                reject('pin tip near estimated ring boundary')
     if len(areas) == 1 or not enabled:
         uv = reference(m)
         if name == 'pin' and enabled:
@@ -64,9 +75,16 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None):
         return m, uv, 'NONE'
     total = sum(areas)
     major = labels == ids[0]
-    # A: only tiny islands, never discard a potential upper Pin tip.
-    if (areas[0]/total >= MIN_DOMINANT and max(areas[1:]) <= MAX_NOISE_PX
-            and sum(areas[1:])/total <= MAX_NOISE_RATIO):
+    # A: class-specific tiny islands; never discard a potential upper Pin tip.
+    max_noise_px = MAX_RING_NOISE_PX if name == 'ring' else MAX_PIN_NOISE_PX
+    max_noise_ratio = MAX_RING_NOISE_RATIO if name == 'ring' else MAX_PIN_NOISE_RATIO
+    noise_px = max(areas[1:])
+    noise_ratio = sum(areas[1:])/total
+    eligible = (noise_px <= max_noise_px and noise_ratio <= max_noise_ratio)
+    log(f'{name} Case A | 최대 분리 성분 {noise_px}/{max_noise_px}px | '
+        f'전체 노이즈 {noise_ratio:.4%}/{max_noise_ratio:.4%} | '
+        f'면적 조건 {"통과" if eligible else "실패"}')
+    if eligible:
         uv = reference(major)
         removed = m & ~major
         if name == 'pin':
@@ -74,10 +92,16 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None):
                 reject('noise candidate near observed pin tip')
             pin_visible(uv)
         else:
-            # Only discard small islands outside the main silhouette.
-            yy,xx=np.nonzero(major); ry,rx=np.nonzero(removed)
-            if np.any((ry>=yy.min())&(ry<=yy.max())&(rx>=xx.min())&(rx<=xx.max())):
-                reject('noise candidate inside ring bounds')
+            # Protect the estimated opening, not the entire bounding box.
+            dist = cv2.distanceTransform(np.pad(major.astype(np.uint8), 1),
+                                         cv2.DIST_L2, cv2.DIST_MASK_PRECISE)[1:-1, 1:-1]
+            x, y = map(int, np.rint(uv))
+            radius = float(dist[y, x])
+            ry, rx = np.nonzero(removed)
+            nearest = float(np.min(np.hypot(rx-x, ry-y)))
+            log(f'{name} Case A | 분리 성분 최소 거리 {nearest:.2f}px | 보호 반경 {radius+2:.2f}px')
+            if nearest <= radius + 2:
+                reject('noise candidate near estimated ring opening')
         log(f'{name} mode=A removed={sum(areas[1:])} uv={uv.tolist()}')
         return major, uv, 'A'
     # B/C: a single narrow break between two components only. No long-gap bridge.

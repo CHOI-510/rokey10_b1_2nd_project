@@ -14,13 +14,13 @@ from work_common.types import JobKind, Outcome, ToolLocation  # noqa: E402
 from work_control import control_node as cn  # noqa: E402
 from work_control.clients import CallError  # noqa: E402
 from work_control.scheduler import Job, Scheduler  # noqa: E402
-from work_control.tasks import assembly, fetch, tidy  # noqa: E402
+from work_control.tasks import assembly, fetch, handoff, tidy  # noqa: E402
 from work_control.tasks.base import TaskContext, TaskEnd, hold  # noqa: E402
 from work_control.world import World  # noqa: E402
 from work_interfaces.msg import GraspTarget, HookState  # noqa: E402
 from work_interfaces.msg import RobotState  # noqa: E402
 from work_interfaces.srv import (CaptureImage, InspectBoard, JobCommand, JudgeAssembly,  # noqa: E402
-                                 LocateHang, LocateTools, ParseCommand)
+                                 LocateHang, LocateTools, ParseCommand, ReleaseGripper)
 from work_control.startup import PROCESSES, config_problems  # noqa: E402
 from work_control.robot_monitor import RobotMonitor  # noqa: E402
 
@@ -88,7 +88,9 @@ def node():
     n.at_pose, n.checking, n.blocked_by_preflight, n._preflight_request = None, False, False, None
     n.preflight_items, n.preflight_state, n.control_id, n.closing = [], '', 'C1', threading.Event()
     n.robot_safety, n.safety_blocked = 'NORMAL', False
-    n.said, n.results = [], []
+    n.releasing, n._spawn = False, lambda fn: fn()      # 그리퍼 열기는 스레드 없이 바로
+    n.said, n.results, n.text_results, n.text_seq = [], [], [], 0
+    n.text_pub = NS(publish=n.text_results.append)
     n.announce = lambda text, job_id='': n.said.append(text)
     n.event = lambda *a, **k: None
     n.publish_status = lambda: None
@@ -102,22 +104,55 @@ def cmd(n, command, item=''):
     return n.on_command(JobCommand.Request(command=command, item_id=item, source='test'), JobCommand.Response())
 
 
-def test_home_text_confirms_before_running_the_move_action(node):
+def test_home_text_always_asks_then_moves_home(node):
     node.io.responses = [ParseCommand.Response(success=True, command='HOME', confidence=1.0)]
     node._interpret('홈으로 가', 'admin', node.stop_seq)
-    assert node.pending is not None and node.io.sent == 0
+    assert node.pending is not None and node.io.sent == 0          # 확신 1.0 이어도 되묻는다
     assert cmd(node, 'YES').accepted
     node._worker_step()
-    assert [goal.pose_name for goal in node.io.moves] == ['home']
+    assert [g.pose_name for g in node.io.moves] == ['home']
     assert node.results[-1].reason == 'home_reached'
 
 
-def test_home_does_not_queue_while_work_is_waiting_or_robot_is_holding(node):
+def test_home_refused_while_work_waits_or_gripper_not_empty(node):
     node.sched.submit(Job(JobKind.FETCH, 'hammer'))
     assert not cmd(node, 'HOME').accepted and len(node.sched.snapshot()[1]) == 1
+    assert 'HOME' not in node.allowed(cn.ControlState.READY)
     node.sched.cancel()
     node.robot.reason = '그리퍼가 빈 상태가 아니에요 (HOLDING)'
     assert not cmd(node, 'HOME').accepted and not node.sched.snapshot()[1]
+
+
+def test_release_gripper_works_while_stopped(node):
+    """멈춘 채 공구를 쥐고 있으면 재개가 안 된다 -> 멈춘 상태에서도 그리퍼를 열 수 있어야 한다"""
+    node.stopped, node.hold_reason = True, 'STOP'
+    assert 'RELEASE_GRIPPER' in node.allowed(cn.ControlState.STOPPED)
+    node.io.responses = [ReleaseGripper.Response(success=True, message='열림', grip='EMPTY')]
+    r = cmd(node, 'RELEASE_GRIPPER')
+    assert r.accepted and isinstance(node.io.requests[-1], ReleaseGripper.Request)
+    assert node.said[-1] == '그리퍼를 열었어요.' and not node.releasing
+    assert node.stopped                                              # 여는 것만. 재개는 사람이 따로
+
+
+def test_release_gripper_refused_during_work_or_pendant_stop(node):
+    node.sched.submit(Job(JobKind.FETCH, 'hammer'))
+    node.sched.next()                                                # 지금 하는 작업이 있는 상태
+    assert not cmd(node, 'RELEASE_GRIPPER').accepted and not node.io.requests
+    node.sched.finish()
+    node.robot_safety = 'EMERGENCY_STOP'
+    assert not cmd(node, 'RELEASE_GRIPPER').accepted and not node.io.requests
+
+
+def test_release_gripper_failure_is_reported(node):
+    node.io.responses = [CallError(ErrorCode.TIMEOUT, names.RELEASE_GRIPPER)]
+    assert cmd(node, 'RELEASE_GRIPPER').accepted
+    assert node.said[-1].startswith('그리퍼를 열지 못했어요') and not node.releasing
+
+
+def test_release_gripper_text_always_asks(node):
+    node.io.responses = [ParseCommand.Response(success=True, command='RELEASE_GRIPPER', confidence=1.0)]
+    node._interpret('그리퍼 열어', 'voice', node.stop_seq)
+    assert node.pending is not None and not any(isinstance(q, ReleaseGripper.Request) for q in node.io.requests)
 
 
 def started(n):
@@ -399,6 +434,71 @@ def test_handoff_never_sends_fake_hand_coordinates_to_real_robot(node):
     assert not node.io.sent
 
 
+@pytest.mark.parametrize(('transfer_codes', 'expected_attempts', 'delivered'), [
+    ([ErrorCode.HANDOFF_RETRY_READY, ErrorCode.OK], 2, True),
+    ([ErrorCode.HANDOFF_RETRY_READY] * 3, 3, False),
+    ([ErrorCode.ROBOT_SAFETY_STOP], 1, False),
+])
+def test_handoff_reacquires_top_and_wrist_after_retry_ready(node, transfer_codes, expected_attempts, delivered):
+    from work_interfaces.action import HandOff
+
+    phase = HandOff.Goal
+    order = []
+    transfer = iter(transfer_codes)
+    clock = 1_000_000_000
+    attempt = 0
+
+    def call(name, request, *args):
+        nonlocal clock
+        clock += 250_000_000
+        sec, nanosec = divmod(clock, 10**9)
+        stamp = Time(sec=sec, nanosec=nanosec)
+        if name == names.CAPTURE_IMAGE:
+            assert request.view_id == 'top_view'
+            order.append('top')
+            return NS(success=True, origin='FAKE', image=NS(data=b'img', header=NS(stamp=stamp)))
+        if name == names.LOCATE_HAND_XY:
+            order.append('hand')
+            return NS(success=True, origin='FAKE', stamp=request.image.header.stamp,
+                      found=True, palm_open=True, has_point=True, point_mm=[450. + attempt, -170., 27.2])
+        assert name == names.LOCATE_HAND_DEPTH
+        assert list(request.xy_mm) == [450. + attempt - 1, -170.]
+        assert list(request.capture_posx) == [372., -214., 320., 0., 180., 90.]
+        order.append('depth')
+        return NS(success=True, origin='FAKE', stamp=stamp, point_mm=[450. + attempt, -170., 177.])
+
+    def run(name, goal, *args):
+        nonlocal attempt
+        assert name == names.HANDOFF
+        order.append(goal.phase)
+        node.io.settled_at = clock
+        if goal.phase == phase.APPROACH:
+            assert list(goal.xy_mm) == [450. + attempt, -170.]
+            attempt += 1
+        if goal.phase == phase.TRANSFER:
+            assert list(goal.point_mm) == [450. + attempt, -170., 177.]
+            code = next(transfer)
+            return HandOff.Result(success=code == ErrorCode.OK, error_code=int(code),
+                                  motion_started=True, received=code == ErrorCode.OK,
+                                  reached_posx=[169., 6., 276., 0., 146., 90.], message='test transfer')
+        return HandOff.Result(success=True, motion_started=True,
+                              reached_posx=[372., -214., 320., 0., 180., 90.])
+
+    node.io.call, node.io.run = call, run
+    ctx = TaskContext(node, Job(JobKind.FETCH, 'hammer'))
+    if delivered:
+        handoff.deliver(ctx, 'hammer', 'TABLE', _hammer(), '')
+        assert node.world.tools['hammer'].location == ToolLocation.HANDED
+    else:
+        with pytest.raises(TaskEnd) as exc:
+            handoff.deliver(ctx, 'hammer', 'TABLE', _hammer(), '')
+        assert exc.value.pause and exc.value.outcome == Outcome.HOLD
+        assert node.world.tools['hammer'].location == ToolLocation.UNKNOWN
+        if expected_attempts == 3:
+            assert '3회 실패' in exc.value.reason
+    assert order == [phase.PICK_HOME] + (['top', 'hand'] * 3 + [phase.APPROACH, 'depth', phase.TRANSFER]) * expected_attempts
+
+
 def test_fetch_from_table_measures_depth_with_vision(node):
     """top_view 좌표 -> 로봇이 그 공구 위로(MoveTo 'table') -> 비전이 손목 depth 로 잡을 점 -> 로봇은 그 점으로"""
     node.io.responses = [_board(H01=''), _targets(_hammer()), _above(yaw=30.0)]
@@ -445,6 +545,27 @@ def test_table_refine_uses_wrist_point_and_yaw_only(node):
     node.io.responses = [_above(yaw=200.0)]
     t = TaskContext(node, Job(JobKind.FETCH, 'hammer')).refine_on_table('hammer', _hammer())
     assert list(t.point_mm) == [403.0, -2.0, 40.0] and t.yaw_deg == 200.0 and t.heading_known
+    assert list(node.io.requests[-1].class_filter) == ['hammer']
+
+
+def test_ranked_stow_remeasures_full_scene_without_switching_class(node):
+    other = _above(tool='wrench').targets[0]
+    selected = _above(yaw=200.0).targets[0]
+    node.io.responses = [_targets(other, selected)]
+    ctx = TaskContext(node, Job(JobKind.STOW, 'hammer'))
+    t = ctx.refine_on_table('hammer', _hammer(), ranked=True)
+    assert t.class_id == 'hammer' and t.yaw_deg == 200.0
+    assert list(node.io.requests[-1].class_filter) == []
+
+
+def test_ranked_stow_missing_selected_holds_without_pick(node):
+    node.io.responses = [_above(tool='wrench')]
+    ctx = TaskContext(node, Job(JobKind.STOW, 'hammer'))
+    with pytest.raises(TaskEnd) as e:
+        ctx.refine_on_table('hammer', _hammer(), ranked=True)
+    assert e.value.reason == 'not_found_near_table:hammer' and not e.value.pause
+    assert node.io.picks == []
+    assert list(node.io.requests[-1].class_filter) == []
 
 
 def test_fetch_from_board_not_found_near_holds_before_pick(node):
@@ -548,7 +669,8 @@ def test_robot_monitor():
 def say(n, command='', item='', confirm=False):
     n.io.responses = [ParseCommand.Response(success=bool(command), command=command, item_id=item,
                                             needs_confirmation=confirm)]
-    n._interpret('문장', 'voice', n.stop_seq)
+    n._interpret('문장', 'voice', n.stop_seq, text_id='t1')
+    return n.text_results[-1]
 
 
 def test_stop_words_skip_parsing(node):
@@ -565,6 +687,39 @@ def test_clear_sentence_runs_and_unclear_one_asks(node):
     assert not cmd(node, 'YES').accepted                     # 한 번만 쓸 수 있다
     say(node)
     assert '못 알아' in node.said[-1]
+
+
+def test_text_reply_carries_text_id(node):
+    r = node.on_command(JobCommand.Request(command='TEXT', text='망치 줘', source='ui'), JobCommand.Response())
+    r2 = node.on_command(JobCommand.Request(command='TEXT', text='정리', source='ui'), JobCommand.Response())
+    assert r.accepted and r.reply == 'parsing' and r.job_id and r.job_id != r2.job_id
+    assert node.texts.get()[4] == r.job_id                   # 해석 결과가 같은 text_id 로 나간다
+
+
+@pytest.mark.parametrize('command, item, confirm, result, reason', [
+    ('', '', False, 'UNRECOGNIZED', 'unrecognized_command'),         # 못 알아들음 -> UI 일반 대화
+    ('TEXT', '', False, 'UNRECOGNIZED', 'unrecognized_command'),
+    ('CONFIRM_STEP', '', False, 'UNRECOGNIZED', 'unrecognized_command'),
+    ('REQUEST_TOOL', 'hammer', False, 'EXECUTED', ''),
+    ('TIDY', '', True, 'CONFIRM', ''),
+    ('REQUEST_TOOL', 'drill', False, 'REJECTED', 'unknown tool drill')])
+def test_every_sentence_gets_one_text_result(node, command, item, confirm, result, reason):
+    m = say(node, command, item, confirm)
+    assert len(node.text_results) == 1 and m.text_id == 't1' and m.source == 'voice' and m.text == '문장'
+    assert (m.result, m.reason) == (result, reason)
+    assert m.command == command and m.item_id == item
+    assert bool(m.job_id) == (result == 'EXECUTED')
+
+
+def test_text_result_when_parser_fails_or_stop(node):
+    node.io.responses = [CallError(ErrorCode.TIMEOUT, 'parse')]
+    node._interpret('정리해', 'ui', node.stop_seq, text_id='t2')
+    assert (node.text_results[-1].result, node.text_results[-1].reason) == ('PARSE_ERROR', 'parser_unavailable')
+    node.io.responses = [ParseCommand.Response(success=True, command='TIDY')]
+    seq = node.stop_seq
+    node._block('STOP')
+    node._interpret('정리해', 'ui', seq, text_id='t3')
+    assert (node.text_results[-1].text_id, node.text_results[-1].result) == ('t3', 'IGNORED')
 
 
 def test_cancel_all_by_sentence_asks_first(node):
@@ -1042,18 +1197,16 @@ def test_handed_tool_moved_away_from_drop_spot_is_fetched(node):
     assert node.io.picks[-1].pick_from == 'TABLE'
 
 
-@pytest.mark.parametrize('vision_order', [False, True])
-def test_tidy_picks_up_tool_at_drop_spot(node, vision_order):
+def test_tidy_picks_up_tool_at_drop_spot(node):
     """정리: 놓는 자리(예전 트레이)의 공구도 작업대 공구로 보고 STOW 를 등록한다"""
     tray = node.cfg.poses['tray']
     node.world.set_tool('hammer', ToolLocation.HANDED, 'tray')
-    node.cfg.control['tidy']['vision_order'] = vision_order
-    node.cfg.load('cameras')['table_overlap']['mode'] = 'guard'
-    node.io.responses = [_locate_with(_hammer(x=tray[0]))]
-    if vision_order:
-        node.io.responses.append(_above(x=tray[0]))
+    node.io.responses = [
+        _locate_with(_hammer(x=tray[0])),
+        _above(x=tray[0]),
+    ]
     out = tidy.run_tidy(TaskContext(node, Job(JobKind.TIDY, 'user', 'admin', {'round': 0})))
-    assert out == (Outcome.PASS, 'stow_queued:hammer' if vision_order else 'stow_queued:1')
+    assert out == (Outcome.PASS, 'stow_queued:hammer')
     assert node.sched.pending_items(JobKind.STOW) == ['hammer']
 
 

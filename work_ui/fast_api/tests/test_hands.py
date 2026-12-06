@@ -32,6 +32,12 @@ def observation(state='recognized'):
 
 
 class HandsTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # 개발자의 실제 DB 설정을 읽거나 연결하지 않는다.
+        settings = patch("fast_api.services.event_log_service.mongo_settings", return_value=("", ""))
+        settings.start()
+        self.addCleanup(settings.stop)
+
     async def test_result_api_reuses_existing_bridge_and_expires(self):
         with patch.dict(os.environ, {'HANDS_AUDIO_MODE':'none','CAMERA_TRANSPORT':'topic'}), patch.object(RosbridgeClient,'start',new_callable=AsyncMock):
             async with app.router.lifespan_context(app):

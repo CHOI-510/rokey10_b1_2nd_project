@@ -24,12 +24,12 @@ def test_keyword_fast_path_skips_llm():
     assert p.parse('멈춰')['command'] == 'STOP' and llm.calls == 0
 
 
-def test_home_accepts_keyword_and_llm_but_refuses_a_negative_request():
-    llm = FakeLlm({'command': 'HOME', 'item_id': '', 'confidence': 0.9})
-    parser = CommandParser(Config(), llm)
-    assert parser.parse('홈으로 가')['method'] == 'KEYWORD'
-    assert parser.parse('팔을 대기 자세에 돌려놔')['command'] == 'HOME'
-    assert parser.parse('홈으로 가지 마')['command'] == ''
+def test_home_and_release_keywords_and_negatives():
+    p = CommandParser(Config(), FakeLlm({'command': 'HOME', 'item_id': '', 'confidence': 0.9}))
+    assert p.parse('홈으로 가')['command'] == 'HOME' and p.parse('홈으로 가')['method'] == 'KEYWORD'
+    assert p.parse('그리퍼 열어')['command'] == 'RELEASE_GRIPPER'
+    assert p.parse('홈으로 가지 마')['command'] == ''               # 부정문은 명령으로 보지 않는다
+    assert p.parse('그리퍼 열지 마')['command'] == ''
 
 
 def test_ambiguous_goes_to_llm_and_is_validated():

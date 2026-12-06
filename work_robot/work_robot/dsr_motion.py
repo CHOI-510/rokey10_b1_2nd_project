@@ -22,7 +22,7 @@ import numpy as np
 from work_common.errors import ErrorCode
 from work_common.types import RobotGrip, RobotMotion, RobotSafety
 
-from .motion import Motion, MotionError, dsr_safety
+from .motion import HandoffDescentError, Motion, MotionError, dsr_safety
 from .moveit_planner import scene_boxes
 
 POLL_S = 0.1
@@ -44,7 +44,7 @@ DEFAULTS = {
               'tip_board_clear_mm': 1.5, 'max_standoff_mm': 120.0, 'lift_force_abort_n': 35.0, 'lift_mm': 30.0},
     'place': {'clear_mm': 100.0, 'slow_mm': 5.0, 'slow_vel': [5, 10], 'slow_acc': [20, 20], 'contact': True,
               'probe_mm': 20.0, 'contact_n': 6.0, 'settle_s': 0.3, 'release_delay_s': 0.2},
-    'table': {'approach_mm': 100.0, 'grasp_dz_mm': 24.0, 'lift_mm': 100.0, 'yaw_offset_deg': -90.0,
+    'table': {'approach_mm': 100.0, 'grasp_dz_mm': 23.0, 'lift_mm': 100.0, 'yaw_offset_deg': -90.0,
               'grip_depth_mm': 20.0, 'max_top_mm': 80.0},
     'moveit': {'enabled': True, 'required': True, 'group': 'manipulator', 'vel_scale': 0.2, 'acc_scale': 0.2,
                'planning_time': 5.0, 'attempts': 3, 'max_points': 12, 'ik_candidates': 3, 'settle_s': 3.0,
@@ -729,6 +729,12 @@ class DsrMotion(Motion):
             return math.nan
         return math.sqrt(sum(float(v) ** 2 for v in list(f)[:3]))
 
+    def _handoff_force(self):
+        try:
+            return self._force()
+        except Exception:                          # 통신·하드웨어 오류도 '못 읽음' 한 번으로 센다
+            return math.nan
+
     def _watch_force(self, stage, start_f, limit, on_hit):
         """비동기 이동 중 외력 변화를 본다. 넘으면 on_hit(변화) 후 정지. 반환 (넘은 변화 또는 None, 그 전 최대)."""
         hit, peak = None, 0.0
@@ -736,7 +742,7 @@ class DsrMotion(Motion):
         try:
             while True:
                 if self.abort.is_set():
-                    raise MotionError(stage, 'aborted', ErrorCode.CANCELLED)
+                    raise MotionError(stage, '중단됨 (정지 요청)', ErrorCode.CANCELLED)
                 f = self._force()
                 if not (math.isnan(f) or math.isnan(start_f)):
                     d = abs(f - start_f)
@@ -896,6 +902,75 @@ class DsrMotion(Motion):
             time.sleep(float(pl['release_delay_s']))
         self._after = above
 
+    def move_line(self, stage, name, pose, vel=None, acc=None):
+        """직선 이동 (base). vel/acc 없으면 robot.vel_slow / acc_slow."""
+        target = [float(v) for v in pose]
+        self._movel(stage, name, target, vel=vel, acc=acc)
+        reached, dist, angle = self._reached(target)
+        if not reached:
+            raise MotionError(stage, f'{name}: 목표 전에 멈춤 ({dist:.1f} mm / {angle:.1f}°)')
+
+    def descend_until_contact(self, stage, name, target, vel_mm_s, contact_n, bad_reads=3):
+        """target 까지 직선(vel_mm_s)으로 가며 외력 변화가 contact_n 을 넘으면 그 자리에서 멈춘다 (손 건네기).
+        반환: 넘은 외력 변화(N) = 접촉, 또는 None = 외력을 계속 읽으며 목표 자세에 도착함.
+        그 밖에는 HandoffDescentError (그리퍼를 열면 안 되는 경우, 공구를 쥔 채 HOME 복귀 후 재시도 대상):
+          - 시작 전 외력값을 못 읽음 -> 움직이지 않음
+          - 내려가는 중 외력값을 bad_reads 번 잇달아 못 읽음 -> 정지
+          - 접촉 없이 멈췄는데 목표 자세가 아님 (중간에 멈춤)
+        정지 요청은 MotionError(CANCELLED) 그대로 (재시도하지 않음).
+        (2026-12-04 리뷰: 예전에는 외력을 못 읽거나 중간에 멈춰도 '접촉 없음' 과 같은 None 을 돌려줘 그리퍼를 열 수 있었다)"""
+        self._need()
+        target = self.check_pose(name, [float(v) for v in target])
+        v = float(vel_mm_s)
+        hit, peak, bad = None, 0.0, 0
+        with self._dr_lock:
+            time.sleep(0.1)
+            start = self._handoff_force()
+            if not math.isfinite(start):
+                raise HandoffDescentError(stage, f'{name}: 외력값을 읽을 수 없어 내려가지 않음')
+            self._ok(stage, f'{name} amovel', self.dr.amovel(list(target), vel=[v, 30.0], acc=[2 * v, 60.0],
+                                                             ref=self.dr.DR_BASE))
+            time.sleep(0.15)                       # 모션 시작 전 check_motion 이 0 을 주는 것을 피한다
+            try:
+                while True:
+                    if self.abort.is_set():
+                        raise MotionError(stage, '중단됨 (정지 요청)', ErrorCode.CANCELLED)
+                    f = self._handoff_force()
+                    if not math.isfinite(f):
+                        bad += 1
+                        if bad >= bad_reads:
+                            raise HandoffDescentError(stage, f'{name}: 내려가는 중 외력값을 {bad} 번 잇달아 읽지 못해 멈춤')
+                    else:
+                        bad = 0
+                        d = abs(f - start)
+                        if d > float(contact_n):
+                            self.stop()
+                            hit = d
+                            break
+                        peak = max(peak, d)
+                    if self.dr.check_motion() == 0:
+                        break
+                    time.sleep(0.02)
+            except HandoffDescentError:
+                self.stop()
+                self._ok(stage, f'{name} 정지 대기', self.dr.mwait())   # 멈춘 뒤에 복구 이동
+                raise
+            except MotionError:
+                self.stop()
+                raise
+            self._ok(stage, f'{name} 이동 대기', self.dr.mwait())
+        z = self.current_posx()[2]
+        if hit is not None:
+            self._info(f'{name}: 접촉 감지 {hit:.1f} N at z {z:.1f} (목표 대비 {z - target[2]:+.1f}) -> 그 자리에서 멈춤')
+            self.check_abort()
+            return hit
+        ok, dist, ang = self._reached(target)
+        if not ok:
+            raise HandoffDescentError(stage, f'{name}: 접촉 없이 목표 전에 멈춤 ({dist:.1f} mm / {ang:.1f}°, z {z:.1f})')
+        self._info(f'{name}: 목표 z {target[2]:.1f} 도착 (최대 외력 변화 {peak:.1f} N)')
+        self.check_abort()
+        return None
+
     def _place_until_contact(self, place):
         pl, dr = self.p['place'], self.dr
         target = self.check_pose('place_probe', shifted(place, dz=-float(pl['probe_mm'])))
@@ -919,7 +994,7 @@ class DsrMotion(Motion):
         우리 RG2 는 손가락이 툴 X 로 벌어지고 카메라가 툴 +Y 쪽이라, 이렇게 잡아야 손잡이를 가로질러 쥐고
         걸기 자세(hang_view [0, 90, 90], 툴 +Y = 위)에서 머리가 아래 · 고리가 위가 된다.
         잡는 높이 (TCP z) = max(작업대 바닥 기준, 잰 윗면 기준). 단일 · 겹친 공구를 따로 나누지 않는다.
-          바닥 기준 = 작업대 윗면(top_view table_z_mm) + grasp_dz_mm (24: 핑거 끝 약 2 mm 위)
+          바닥 기준 = 작업대 윗면(top_view table_z_mm) + grasp_dz_mm (23: 핑거 끝 약 1 mm 위)
           윗면 기준 = point z(손목 depth 로 잰 공구 윗면, table_refine) - grip_depth_mm + 핑거 끝 앞 거리(board.finger_tip_ahead_mm)
                       -> 핑거 끝이 잰 윗면보다 grip_depth_mm 아래. 얇은 공구 하나면 바닥 기준이 이기고,
                          다른 공구 위에 얹힌 공구는 윗면 기준으로 그 높이에서 잡는다 (아래 공구에 핑거가 닿지 않게)

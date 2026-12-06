@@ -38,3 +38,15 @@ def test_vision_preview_publishes_a_jpeg_with_the_original_capture_stamp():
     assert sent[0].format == 'jpeg'
     result = cv2.imdecode(np.frombuffer(bytes(sent[0].data), dtype=np.uint8), cv2.IMREAD_COLOR)
     assert result.shape == frame.color.shape
+
+
+def test_preview_draws_grasp_axis_and_hang_landmarks():
+    image = np.zeros((90, 150, 3), dtype=np.uint8)
+    preview = draw_preview(image, [], set(), 'VISION', marks=[
+        ((40, 55), 'grasp', (1, 0), True),
+        ((90, 65), 'ring center', None, False),
+        ((130, 75), 'hook tip', None, False),
+    ])
+    assert not image.any()
+    for x, y in ((40, 55), (55, 55), (90, 65), (130, 75)):
+        assert tuple(preview[y, x]) == (255, 225, 75)

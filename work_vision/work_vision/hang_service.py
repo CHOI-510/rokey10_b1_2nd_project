@@ -82,6 +82,11 @@ def locate_hang_offset(node, req, res):
                     return fail(ErrorCode.HANG_NOT_SEEN,'Hang measurement exceeded time budget')
                 res.ring_mm,res.pin_mm,res.confidence=result.ring_mm,result.pin_mm,result.confidence
                 log(f'SUCCESS attempt={attempt} ring={np.round(result.ring_mm,2).tolist()} pin={np.round(result.pin_mm,2).tolist()} offset={np.round(np.asarray(result.pin_mm)-result.ring_mm,2).tolist()} conf={result.confidence:.2f} elapsed={time.perf_counter()-started:.3f}s')
+                publish = getattr(node, 'publish_preview', None)
+                if publish is not None:
+                    publish(view, frame, detections, set(), f'HANG {req.hook_id}', req.job_id,
+                            marks=[(result.ring_uv, 'ring center', None, False),
+                                   (result.pin_uv, 'hook tip', None, False)])
                 return node._ok(res)
             except FrameError as e:
                 last=(e.code,e.reason)

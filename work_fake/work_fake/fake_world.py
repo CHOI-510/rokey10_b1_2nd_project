@@ -28,6 +28,8 @@ scenario 파라미터
   fist              : 손은 보이지만 주먹 (palm_open=false)
   hand_no_depth     : 손목 카메라에서 손의 깊이를 측정하지 못함
   hand_not_received : 작업자의 공구 인수가 확인되지 않음
+  handoff_retry     : 첫 TRANSFER 하강에서 예상치 못한 접촉 -> 공구를 쥔 채 HOME 복귀(HANDOFF_RETRY_READY) -> 재시도에서 전달
+  handoff_retry_fail: TRANSFER 하강이 매번 실패 -> 관제가 3회 실패 뒤 공구를 쥔 채 HOLD
 놓는 자리(트레이)의 공구도 작업대 공구처럼 보인다 (트레이 칸 규칙 없음). 작업자가 쓰고 나서 작업대 다른 곳에 내려놓는다고
 가정한다: 조립 판단이 PASS 일 때, 그리고 정리 스캔 때.
 
@@ -57,7 +59,7 @@ from std_msgs.msg import String
 from work_interfaces.action import HandOff, MoveTo, PickPlace
 from work_interfaces.msg import GraspTarget, HookState, RobotState, ViewCheck
 from work_interfaces.srv import (CaptureImage, CheckVision, InspectBoard, JudgeAssembly, LocateHand, LocateHandDepth,
-                                 LocateHang, LocateTools, RecoverRobot, SelfCheck)
+                                 LocateHang, LocateTools, RecoverRobot, ReleaseGripper, SelfCheck)
 
 
 class FakeWorld(WorkNode):
@@ -77,6 +79,7 @@ class FakeWorld(WorkNode):
         self.late_once = self.scenario == 'late_accept'
         self.reject_once = self.scenario == 'busy_reject'
         self.estop_once = self.scenario == 'pendant_estop'
+        self.handoff_contact_once = self.scenario == 'handoff_retry'
 
         # 가상 세계 상태: 공구를 tools.yaml 순서로 후크에 하나씩 걸고, 후크보다 많은 공구는 작업대에 둔다
         self.hooks = {h: '' for h in self.cfg.hooks}
@@ -137,6 +140,7 @@ class FakeWorld(WorkNode):
                 self._servers.append(ActionServer(self, HandOff, names.HANDOFF, self.handoff, **kw))
             self.create_service(SelfCheck, names.CHECK_ROBOT, self.check_robot, callback_group=g)
             self.create_service(RecoverRobot, names.RECOVER_ROBOT, self.recover_robot, callback_group=g)
+            self.create_service(ReleaseGripper, names.RELEASE_GRIPPER, self.release_gripper, callback_group=g)
         self.add_on_set_parameters_callback(self._on_params)
         self.event(f'fake world ready (scenario={self.scenario}, vision={provide_vision}, '
                    f'robot={provide_robot}, judge={provide_judge}, hands={provide_hands}) hooks={self.hooks}')
@@ -165,6 +169,24 @@ class FakeWorld(WorkNode):
     def _release_estop(self):
         if self.safety == RobotSafety.EMERGENCY_STOP:
             self._set_safety(RobotSafety.SAFE_OFF, '비상정지 버튼을 풂')
+
+    def release_gripper(self, _req, res):
+        """그리퍼만 연다. 쥔 공구는 작업대에 떨어진 것으로 둔다. 실제 로봇 노드와 같은 거절 규칙."""
+        with self.lock:
+            return self._release_gripper(res)
+
+    def _release_gripper(self, res):
+        if self.busy:
+            res.message = '동작 중에는 하지 않음'
+        elif self.safety in (RobotSafety.EMERGENCY_STOP, RobotSafety.SAFETY_STOP):
+            res.message = f'{self.safety.value} 는 펜던트에서 먼저 해제해야 함'
+        else:
+            if self.held:
+                self.table[self.held] = (400.0, 0.0)
+                self.held = ''
+            res.success, res.message = True, 'fake: 그리퍼 열림'
+        res.grip = (RobotGrip.HOLDING if self.held else RobotGrip.EMPTY).value
+        return res
 
     def recover_robot(self, _req, res):
         """SAFE_OFF 면 서보를 켠 것처럼 NORMAL 로. 실제 로봇 노드와 같은 규칙."""
@@ -328,6 +350,7 @@ class FakeWorld(WorkNode):
 
     # ---------------- 손 찾기 (사진은 보지 않고 시나리오대로 답한다)
     FAKE_HAND_MM = (450.0, -250.0)          # 작업대 위 건네기 자리 (가상)
+    FAKE_HOME_POSX = [169.0, 6.0, 276.0, 0.0, 146.0, 90.0]   # 손 전달 재시도 응답의 HOME 자세 (가상)
 
     def locate_hand(self, req, res):
         if req.view_id not in self.cfg.cameras or not req.image.data:
@@ -566,6 +589,10 @@ class FakeWorld(WorkNode):
                 self.pose, res.reached_posx = 'handoff_view', [*g.xy_mm, 250.0, 0.0, 180.0, 0.0]
             elif stage == 'PRESENT' and (self.pose != 'handoff_view' or g.stamp.sec <= 0):
                 return ErrorCode.INVALID_REQUEST, 'fake: 손목 촬영 좌표가 필요함'
+            elif stage == 'PRESENT' and self._handoff_descent_fails():
+                # 실기 HandOff 와 같은 계약: 그리퍼는 열지 않고 공구를 쥔 채 위로 빠져 HOME 복귀
+                self.pose, res.reached_posx = 'home', list(self.FAKE_HOME_POSX)
+                return ErrorCode.HANDOFF_RETRY_READY, 'fake: 내려가다 예상치 못한 접촉; HOME confirmed with tool held'
             elif stage == 'WAIT_RECEIPT' and self.scenario == 'hand_not_received':
                 return ErrorCode.TIMEOUT, 'fake: 인수 확인 없음'
             elif stage == 'RELEASE':
@@ -573,9 +600,17 @@ class FakeWorld(WorkNode):
             return None
 
         res = self._run(handle, HandOff, stages, on_stage)
-        if res.success and g.phase != g.TRANSFER:
-            self.free_at = float('inf')
+        if (res.success and g.phase != g.TRANSFER) or res.error_code == ErrorCode.HANDOFF_RETRY_READY:
+            self.free_at = float('inf')                       # 공구를 쥔 채 다음 단계(재시도)를 기다림
         return res
+
+    def _handoff_descent_fails(self):
+        if self.scenario == 'handoff_retry_fail':
+            return True
+        if getattr(self, 'handoff_contact_once', False):
+            self.handoff_contact_once = False
+            return True
+        return False
 
     def _grasp_tool(self, tool, source, hook):
         if source == 'HOOK' and self.hooks.get(hook) == tool:

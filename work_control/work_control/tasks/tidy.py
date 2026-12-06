@@ -94,7 +94,8 @@ def _run_vision_order_tidy(ctx):
                     continue
                 # Queue the existing STOW, then a fresh TIDY scan. The scheduler
                 # already orders equal-priority jobs by creation time; FETCH wins.
-                ctx.sched.submit(Job(JobKind.STOW, tool, 'system'))
+                ctx.sched.submit(Job(JobKind.STOW, tool, 'system',
+                                     {'vision_order_selected': True}))
                 ctx.world.set_tool(tool, ToolLocation.FLOOR)
                 attempts[tool] = attempts.get(tool, 0) + 1
                 ctx.sched.submit(Job(JobKind.TIDY, f'vision_rescan_{ctx.job.job_id}',
@@ -120,7 +121,10 @@ def run_stow(ctx):
         ctx.world.set_tool(tool, ToolLocation.UNKNOWN)
         ctx.announce(f'{ctx.tool_name(tool)} 위치가 바뀌어서 정리하지 않을게요.')
         hold('tool_moved_before_stow')
-    target = ctx.refine_on_table(tool, found[0])        # 손목 RGB-D 로 잡을 점·방향 (방향 모르면 여기서 멈춤)
+    # Ranked TIDY uses the same relaxed policy at the actual fresh remeasurement.
+    # On failure before gripping, the already queued TIDY rescan can choose again.
+    ranked = ctx.job.payload.get('vision_order_selected') is True
+    target = ctx.refine_on_table(tool, found[0], ranked=ranked)
     held = ctx.pick_place(tool, 'TABLE', 'HANG_VIEW', hook, target=target, hook_mm=hook_mm)
     try:
         hang = ctx.locate_hang(hook, held.reached_posx)

@@ -15,10 +15,10 @@ from work_vision.rgbd_grasp import inspect_rgbd
 from work_vision.rgbd_overlap import base_height_map
 from work_vision.area_overlap import AreaSettings
 
-ALGORITHM_VERSION = 'V5.4-area-first'
+ALGORITHM_VERSION = 'V6.0-area-first'
 
 COLORS={'CLEAR':(60,220,60),'UPPER':(255,150,0),'UNKNOWN':(0,220,255),'BLOCKED':(0,0,255)}
-WINDOW='RealSense live V5.4 - diagnostic only'
+WINDOW='RealSense live V6.0 - diagnostic only'
 
 def fit_plane(depth,K,scale,roi):
     x,y,w,h=map(int,roi)
@@ -77,11 +77,14 @@ def paint(color,depth,scale,results,table_z,mode,fps,status,zmap=None):
         values=depth.astype(float)*scale*1000; good=values>0; gray=np.clip((values-150)/650*255,0,255).astype(np.uint8); label='Depth 150..800 mm'
     heat=cv2.applyColorMap(gray,cv2.COLORMAP_JET); heat[~good]=0
     cv2.putText(heat,label,(10,22),0,.55,(255,255,255),1,cv2.LINE_AA)
-    panel=np.zeros((max(105,25+20*len(records)),canvas.shape[1]*2,3),np.uint8)
+    panel=np.zeros((max(105,25+34*len(records)),canvas.shape[1]*2,3),np.uint8)
     cv2.putText(panel,f'{mode} | {fps:.1f} analysis FPS | {status}',(8,18),0,.48,(255,255,255),1,cv2.LINE_AA)
     for i,r in enumerate(records):
-        a=r['area_stats']; loss=a.get('loss_fraction'); loss_txt='--' if loss is None else f'{loss:.1%}'; txt=f"#{r['rank']} {r['class_id']} {r['state']} area={a.get('area_px')} (-{a.get('noise_removed_px',0)}) loss={loss_txt} grasp={'OK' if r['grasp_valid'] else 'NO'} mask={'OK' if r['mask_clear'] else 'NO'} clearance={r['mask_clearance_px']} return={'YES' if r['return_allowed'] else 'NO'} {r['return_reason']}"
-        cv2.putText(panel,txt[:155],(8,39+i*20),0,.43,COLORS[r['state']],1,cv2.LINE_AA)
+        a=r['area_stats']; loss=a.get('loss_fraction'); loss_txt='--' if loss is None else f'{loss:.1%}'
+        txt=f"#{r['rank']} {r['class_id']} {r['state']} parts={a.get('grouped_fragment_count',1)} area={a.get('area_px')} loss={loss_txt} grasp={'OK' if r['grasp_valid'] else 'NO'} mask={'OK' if r['mask_clear'] else ('SKIP' if r['mask_reason']=='not_checked' else 'NO')} return={'YES' if r['return_allowed'] else 'NO'}"
+        why=f"  area={a.get('reason')} | grasp={r['reason'] or '-'} | mask={r['mask_reason']} | return={r['return_reason'] or 'OK'}"
+        cv2.putText(panel,txt[:155],(8,37+i*34),0,.43,COLORS[r['state']],1,cv2.LINE_AA)
+        cv2.putText(panel,why[:175],(8,52+i*34),0,.38,COLORS[r['state']],1,cv2.LINE_AA)
     return np.vstack([np.hstack([canvas,heat]),panel]),records
 
 def main():

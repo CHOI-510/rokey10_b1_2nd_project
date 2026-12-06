@@ -2,8 +2,10 @@
 # TEXT: 문장(text)을 보내면 관제가 ParseCommand 로 해석해서 실행하거나 되묻는다 (결과는 announce / control_status)
 # YES / NO: 되물은 것에 대한 답
 # CONFIRM_STEP: 판단이 계속 안 될 때 사람이 보고 이 단계를 통과시킴 (source=admin 만, item_id=step_id)
+# HOME: 로봇을 홈 자세로 (작업·점검이 없고 그리퍼가 비었을 때만)
+# RELEASE_GRIPPER: 그리퍼만 열기 (멈춰 있을 때도 가능. 쥔 공구가 떨어지므로 사람이 확인한 뒤 보낸다)
 # END_ASSEMBLY: 조립 그만하기. 어디서 보내든 관제가 되묻고(confirm_question), YES 면 조립을 끝내고 정리를 시작한다
-string command          # START_ASSEMBLY / END_ASSEMBLY / DONE / REQUEST_TOOL / NEXT_GUIDE / TIDY / CANCEL / STOP / RESUME / HOME / PREFLIGHT / TEXT / YES / NO / CONFIRM_STEP
+string command          # START_ASSEMBLY / END_ASSEMBLY / DONE / REQUEST_TOOL / NEXT_GUIDE / TIDY / CANCEL / STOP / RESUME / HOME / RELEASE_GRIPPER / PREFLIGHT / TEXT / YES / NO / CONFIRM_STEP
 string item_id          # REQUEST_TOOL, CANCEL 대상 공구
 string source           # cli / ui / voice / admin(관제 화면)
 string text             # TEXT 의 문장

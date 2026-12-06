@@ -107,5 +107,5 @@ def test_camera_overview_draws_three_raw_feeds_and_switches_the_primary_detectio
     selected[0] = 'top_view'
     gui._draw_video()
     assert detections[-1] == ('top_view', (frame, now))
-    assert gui.detection_title.options['text'] == '작업대 · 마지막 YOLO 검출'
+    assert gui.detection_title.options['text'] == '작업대 · 마지막 비전 판정'
     assert all(len(history) == 2 for history in raw.values())

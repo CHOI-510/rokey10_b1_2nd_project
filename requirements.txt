@@ -2,3 +2,6 @@
 openai         # 음성 명령 해석, 조립 판단 (없으면 키워드·규칙만 사용)
 ultralytics>=8.4.0    # 비전 모델 (.pt). YOLO26 은 8.4.0 부터
 mediapipe>=0.10.14,<0.11  # work_hands: Hand Landmarker Tasks API
+pymongo>=4,<5         # work_database: 결과·이벤트 MongoDB 저장
+python-dotenv>=1,<2   # work_database: 기존 채팅 DB 설정 재사용
+dnspython>=2,<3       # MongoDB Atlas의 mongodb+srv 주소 해석

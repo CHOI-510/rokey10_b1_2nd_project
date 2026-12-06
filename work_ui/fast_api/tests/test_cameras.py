@@ -79,6 +79,12 @@ class CameraTests(unittest.TestCase):
 
 
 class HttpTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # 로컬 DB 설정이 카메라 테스트의 구독 구성에 영향을 주지 않게 한다.
+        settings = patch("fast_api.services.event_log_service.mongo_settings", return_value=("", ""))
+        settings.start()
+        self.addCleanup(settings.stop)
+
     async def test_http_contract_and_shared_service(self):
         # 실제 네트워크 소켓 없이 ASGI 요청으로 라우팅과 응답 모델을 검증한다.
         with patch.dict(os.environ, {"CAMERA_TRANSPORT":"topic","HANDS_AUDIO_MODE":"none"}, clear=True), patch.object(RosbridgeClient, "start", new_callable=AsyncMock):
@@ -109,7 +115,7 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("CameraStatus", schema["components"]["schemas"])
                     self.assertIn("image/jpeg", schema["paths"]["/api/cameras/{camera}/frame"]["get"]["responses"]["200"]["content"])
                 self.assertIs(app.state.camera_service, service)
-            self.assertFalse(bridge._subscriptions)
+            self.assertEqual(set(bridge._subscriptions), {"/work/control_status", "/work/announce"})
             self.assertIsNone(service.get_status()["cameras"]["ROBOT GRIPPER"]["age_s"])
 
     async def test_startup_does_not_wait_for_ros_and_shutdown_cancels_reconnect(self):
@@ -119,9 +125,9 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
                     bridge = app.state.rosbridge
                     await wait_until(lambda: bridge.error is not None)
                     self.assertFalse(bridge.connected)
-                    self.assertEqual(len(bridge._subscriptions), 3)
+                    self.assertEqual(len(bridge._subscriptions), 5)
             self.assertIsNone(bridge._task)
-            self.assertFalse(bridge._subscriptions)
+            self.assertEqual(set(bridge._subscriptions), {"/work/control_status", "/work/announce"})
 
 
 class Socket:

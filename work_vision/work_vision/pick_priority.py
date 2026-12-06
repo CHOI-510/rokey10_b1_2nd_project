@@ -58,23 +58,47 @@ AREA_RANK={State.CLEAR:1,State.UPPER:2,State.UNKNOWN:3,State.BLOCKED:4}
 
 
 def sort_area_priority(detections,result):
-    return sorted(detections,key=lambda d:AREA_RANK[result.states[id(d)]])
+    """Pre-PCA order: state, then available area evidence for UNKNOWN."""
+    def key(d):
+        state = result.states[id(d)]
+        if state != State.UNKNOWN:
+            return (AREA_RANK[state],)
+        loss = result.area_stats[id(d)].get('loss_fraction')
+        calibrated = loss is not None and math.isfinite(loss)
+        confidence = float(d.confidence)
+        return (AREA_RANK[state], not calibrated,
+                abs(loss) if calibrated else float('inf'),
+                -confidence if math.isfinite(confidence) else float('inf'))
+    return sorted(detections, key=key)
 
 
-def area_return_reason(c):
-    """Empty string = passes fixed vision screen, NOT collision certification."""
+def area_gate_reason(c, *, allow_unknown_fallback=True):
+    """Area eligibility only; independent of PCA, Depth and mask clearance."""
     if c.state == State.BLOCKED.value:
         return 'probable lower tool'
     a = c.area_stats
+    if a.get('grouped_fragment_count', 0) > 1:
+        return 'grouped occlusion evidence only'
     loss = a.get('loss_fraction')
-    relaxed = c.state == State.UPPER.value and a.get('upper_area_relaxed', False)
+    fallback = (c.state == State.UNKNOWN.value and allow_unknown_fallback
+                and a.get('unknown_fallback_eligible', False))
+    relaxed = (c.state == State.UPPER.value and a.get('upper_area_relaxed', False)
+               or fallback and a.get('reason') == 'area_above_reference')
     if loss is None or not math.isfinite(loss) or (a.get('area_state') != 'NORMAL' and not relaxed):
         return 'normal calibrated area required'
     if c.state == State.UNKNOWN.value:
-        if not a.get('contact_only_unknown', False):
+        if not a.get('contact_only_unknown', False) and not fallback:
             return 'unresolved area or possible lower tool'
     elif c.state not in (State.CLEAR.value, State.UPPER.value):
         return 'unsupported overlap state'
+    return ''
+
+
+def area_return_reason(c, *, allow_unknown_fallback=True):
+    """Empty string = passes area AND precise checks, not collision certification."""
+    reason = area_gate_reason(c, allow_unknown_fallback=allow_unknown_fallback)
+    if reason:
+        return reason
     if not c.grasp_valid:
         return c.reason or 'invalid grasp'
     if not c.heading_known:
@@ -91,13 +115,13 @@ def area_return_reason(c):
 
 
 def guard_area_candidates(candidates, want=()):
-    """Preserve final ranked order; filter classes only AFTER full analysis."""
+    """Preserve final rank; only unfiltered requests may use V5.5 fallback."""
     accepted, failed = [], []
     want = set(want)
     for c in candidates:
         if want and c.detection.class_id not in want:
             continue
-        reason = area_return_reason(c)
+        reason = area_return_reason(c, allow_unknown_fallback=not want)
         if reason:
             failed.append(f'{c.instance_id}: {c.state}; {reason}')
         else:

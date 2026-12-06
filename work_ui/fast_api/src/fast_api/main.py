@@ -9,6 +9,7 @@ from fast_api.routers import cameras, hands, health, root, control
 from fast_api.services.control_service import ControlService
 from fast_api.services.camera_service import CameraService, CameraSettings
 from fast_api.services.hands_service import HandsService
+from fast_api.services.event_log_service import EventLogService
 
 
 @asynccontextmanager
@@ -20,8 +21,10 @@ async def lifespan(app: FastAPI):
     app.state.control_service = ControlService(rosbridge)
     app.state.camera_service = camera_service
     app.state.hands_service = HandsService(rosbridge, camera_service=camera_service)
+    app.state.event_log_service = EventLogService(rosbridge)
     try:
         await app.state.control_service.start()
+        await app.state.event_log_service.start()
         await rosbridge.start()
         await camera_service.start()
         yield
@@ -30,7 +33,10 @@ async def lifespan(app: FastAPI):
         try:
             await camera_service.close()
         finally:
-            await rosbridge.close()
+            try:
+                await app.state.event_log_service.close()
+            finally:
+                await rosbridge.close()
 
 
 app = FastAPI(lifespan=lifespan)

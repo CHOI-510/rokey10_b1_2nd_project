@@ -13,6 +13,7 @@ work_interfaces/GraspTarget target
 float64[2] xy_mm
 # TRANSFER: 손목 비전이 검증한 base XYZ(mm)와 촬영 시각.
 # 로봇은 손 좌표와 자세를 검사하고 손 앞으로 공구를 내민 뒤 그리퍼를 열고 복귀한다.
+# HANDOFF_RETRY_READY이면 공구를 쥔 채 HOME에 복귀한 상태이며 같은 job_id/tool_id로 APPROACH 가능.
 # 사람이 공구를 잡았는지는 감지하지 않는다. 관제가 그리퍼를 열기 전에 "잡아 주세요"를 안내한다.
 float64[3] point_mm
 builtin_interfaces/Time stamp
@@ -21,7 +22,7 @@ bool success
 int32 error_code
 string message
 bool motion_started
-float64[6] reached_posx          # APPROACH 도착 자세 (base TCP, mm/deg)
+float64[6] reached_posx          # 도착 자세 (base TCP, mm/deg). 재시도 응답에는 실제 HOME 자세.
 bool received                    # 그리퍼를 열고 복귀까지 마쳤을 때 true (사람이 잡았는지는 감지하지 않음)
 ---
 string stage

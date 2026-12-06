@@ -9,7 +9,7 @@ from work_common.errors import ErrorCode  # noqa: E402
 from work_common.types import RobotGrip, RobotMotion, RobotSafety  # noqa: E402
 from work_interfaces.msg import GraspTarget  # noqa: E402
 from work_robot.dsr_motion import DsrMotion, board_grasp, down_pose, zyz_matrix  # noqa: E402
-from work_robot.motion import MotionError  # noqa: E402
+from work_robot.motion import HandoffDescentError, MotionError  # noqa: E402
 
 VIEW = [450.0, -50.0, 395.0, 0.0, 90.0, 90.0]      # MoveTo('board') 측정 자세 (x 450 고정)
 TRAY = [487.06, 7.69, 52.67, -90.965, 180.0, 0.0]
@@ -225,12 +225,84 @@ def test_down_pose_points_tool_x_along_yaw():
     assert zyz_matrix(*VIEW[3:])[:, 1] == pytest.approx([0, 0, 1], abs=1e-9)     # 툴 y = 위 (카메라가 그리퍼 위)
 
 
+SCAN = [455., -170., 320., 0., 180., 90.]
+DOWN = [455., -170., 241., 0., 180., 90.]
+
+
+def test_handoff_descent_contact_returns_force_change():
+    """목표 전 접촉은 반환값(N). 정지 후 handoff.py 가 공구를 쥔 채 HOME 복귀 -> 재시도."""
+    m = motion(pose=SCAN)
+    samples = iter([0., 7.])
+    m.dr.force = lambda: [0., 0., next(samples, 7.)]
+    assert m.descend_until_contact('HANDOFF', 'handoff_down', DOWN, 30., 5.) == pytest.approx(7.)
+    assert m.dr.log == [('amovel', DOWN)] and m.stops == [1]
+
+
+@pytest.mark.parametrize('force,reason,moves,stops', [
+    ([None], '외력값을 읽을 수 없어', False, []),
+    ([0., None, None, None], '3 번 잇달아', True, [1]),
+])
+def test_handoff_descent_missing_force_is_retryable(force, reason, moves, stops):
+    """외력 못 읽음은 HandoffDescentError (= 재시도 대상, MotionError 의 하위 클래스)."""
+    m = motion(pose=SCAN)
+    samples = iter(force)
+    m.dr.force = lambda: None if (value := next(samples, 0.)) is None else [0., 0., value]
+    with pytest.raises(HandoffDescentError, match=reason):
+        m.descend_until_contact('HANDOFF', 'handoff_down', DOWN, 30., 5.)
+    assert m.dr.log == ([('amovel', DOWN)] if moves else [])
+    assert m.stops == stops
+
+
+def test_handoff_descent_early_stop_is_retryable():
+    m = motion(pose=SCAN)
+    m.dr.stopped_at = [*SCAN[:2], 275., *SCAN[3:]]
+    with pytest.raises(HandoffDescentError, match='목표 전에 멈춤'):
+        m.descend_until_contact('HANDOFF', 'handoff_down', DOWN, 30., 5.)
+
+
+def test_handoff_descent_brief_sensor_dropout_can_recover():
+    """한두 번 못 읽었다가 다시 읽히면 계속 내려간다."""
+    m = motion(pose=SCAN)
+    samples = iter([0., None, None, 0., None, None, 0.])
+    m.dr.force = lambda: None if (value := next(samples, 0.)) is None else [0., 0., value]
+    assert m.descend_until_contact('HANDOFF', 'handoff_down', DOWN, 30., 5.) is None
+    assert m.current_posx() == DOWN and not m.stops
+
+
+def test_descend_refuses_without_valid_force_or_arrival():
+    """외력값이 유효하고 목표에 도착한 경우에만 None (= 그리퍼를 열어도 됨). 아니면 MotionError (2026-12-04 리뷰)."""
+    tgt = [455.0, -170.0, 241.0, 0.0, 180.0, 90.0]
+    m = motion(pose=[455.0, -170.0, 320.0, 0.0, 180.0, 90.0])
+    m.dr.force = lambda: None                                          # 시작 전 외력을 못 읽음 -> 움직이지 않음
+    with pytest.raises(MotionError) as e:
+        m.descend_until_contact('HANDOFF', 'handoff_down', tgt, 30.0, 5.0)
+    assert '외력' in e.value.message and m.dr.log == []
+    m = motion(pose=[455.0, -170.0, 320.0, 0.0, 180.0, 90.0])
+    calls = {'n': 0}
+
+    def flaky():                                                       # 시작값만 읽히고 내려가는 중엔 못 읽음
+        calls['n'] += 1
+        return [0.0, 0.0, 0.0] if calls['n'] == 1 else [float('nan')] * 3
+    m.dr.force = flaky
+    m.dr.busy_polls = 10
+    m.dr.amovel = (lambda orig: lambda *a, **k: (orig(*a, **k), setattr(m.dr, 'busy_polls', 10))[0])(m.dr.amovel)
+    with pytest.raises(MotionError) as e:
+        m.descend_until_contact('HANDOFF', 'handoff_down', tgt, 30.0, 5.0)
+    assert '외력' in e.value.message and m.stops
+    m = motion(pose=[455.0, -170.0, 320.0, 0.0, 180.0, 90.0])
+    m.dr.stopped_at = [455.0, -170.0, 280.0, 0.0, 180.0, 90.0]         # 접촉 없이 중간에 멈춤
+    with pytest.raises(MotionError) as e:
+        m.descend_until_contact('HANDOFF', 'handoff_down', tgt, 30.0, 5.0)
+    assert '목표 전에 멈춤' in e.value.message
+
+
 def test_table_grasp_height_from_measured_top():
-    """잡는 높이 = max(작업대 + 24, 잰 윗면 - grip_depth 20 + 핑거 끝 22). 단일 · 겹친 공구를 나누지 않는다."""
+    """잡는 높이 = max(작업대 + 23, 잰 윗면 - grip_depth 10 + 핑거 끝 22). 단일 · 겹친 공구를 나누지 않는다."""
     table = 27.2
-    for top, want in ((27.2, table + 24), (47.0, table + 24), (60.0, 62.0), (85.0, 87.0)):   # 위 카메라 값 · 얇은 공구 · 두꺼운 · 얹힌 공구
+    for top, want in ((27.2, table + 23), (37.0, table + 23), (60.0, 72.0), (85.0, 97.0)):   # 위 카메라 값 · 얇은 공구 · 두꺼운 · 얹힌 공구
         m = motion(pose=[400.0, 0.0, 200.0, 0.0, 180.0, 90.0])
         m.cfg.cameras.setdefault('top_view', {})['table_z_mm'] = table
+        m.p['table']['grip_depth_mm'] = 10.0                             # robot.yaml (2026-12-04 20 -> 10)
         m.approach_table(GraspTarget(point_mm=[400.0, 0.0, top], yaw_deg=0.0, heading_known=True), TOOL)
         assert m.dr.pose[2] == pytest.approx(want)
     m = motion(pose=[400.0, 0.0, 200.0, 0.0, 180.0, 90.0])
@@ -249,7 +321,7 @@ def test_table_grasp_puts_head_away_from_camera():
         head = [math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0.0]
         assert -R[:, 1] == pytest.approx(head, abs=1e-9)                       # 머리 = 툴 -Y
         assert R[:, 0] @ head == pytest.approx(0.0, abs=1e-9)                  # 손가락 벌림 축 ⟂ 공구 축
-        assert R[:, 2] == pytest.approx([0, 0, -1], abs=1e-9) and m.dr.pose[2] == pytest.approx(27.2 + 24)
+        assert R[:, 2] == pytest.approx([0, 0, -1], abs=1e-9) and m.dr.pose[2] == pytest.approx(27.2 + 23)
     assert zyz_matrix(0.0, 90.0, 90.0)[:, 1] == pytest.approx([0, 0, 1], abs=1e-9)    # 걸기 자세: 툴 +Y(카메라·고리) = 위
 
 

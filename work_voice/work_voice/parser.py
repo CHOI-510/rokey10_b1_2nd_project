@@ -14,10 +14,11 @@ PARSE_PROMPT = """너는 협동로봇 작업 보조 시스템의 명령 해석�
 공구 별칭: {aliases}
 현재 상황: {context}
 간접 표현도 해석하라. 예) "이거 조일 거 줘" -> screwdriver, "두드릴 거" -> hammer.
-HOME은 로봇을 홈 위치로 보내 달라는 요청이다. 그리퍼만 열거나 닫는 요청은 지원하지 않으므로 command 를 "" 로 하라.
+HOME 은 로봇 팔을 홈(대기) 위치로 보내 달라는 요청, RELEASE_GRIPPER 는 그리퍼(집게)를 열어 달라는 요청이다.
 하지 말라는 말, 나중에 하라는 말이면 command 를 "" 로 하라."""
 
 FAST_PATH_MIN = 0.9
+MOTION_COMMANDS = (Command.HOME.value, Command.RELEASE_GRIPPER.value)   # 로봇을 바로 움직이는 명령
 LLM_COMMANDS = [c.value for c in Command 
                 if c not in (Command.TEXT, Command.YES, Command.NO, Command.CONFIRM_STEP)]
 
@@ -39,7 +40,7 @@ class CommandParser:
             except (LlmUnavailable, AttributeError, ValueError, TypeError):
                 pass                           # 키워드 결과를 그대로 쓴다 (확신이 낮으므로 되묻는다)
         hedged = kw_parse.is_hedged(text, self.cfg.load('voice'))
-        if cmd == Command.HOME.value and hedged:
+        if cmd in MOTION_COMMANDS and hedged:      # "홈으로 가지 마" 를 되묻지 않고 아예 명령으로 보지 않는다
             cmd, item, conf = '', '', 0.0
         confirm = bool(cmd) and cmd != 'STOP' and (conf < self.min_conf or hedged)
         return {'command': cmd, 'item_id': item, 'confidence': float(conf), 'method': method, 'confirm': confirm}

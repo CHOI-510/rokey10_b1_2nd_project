@@ -1,19 +1,16 @@
-import { parseToolRequest, describeControlReply } from "../../lib/control/commands";
-import { dispatchTool } from "../../lib/control/client";
+import { createControlRequest, describeControlReply } from "../../lib/control/commands";
+import { dispatchCommand } from "../../lib/control/client";
 import { randomUUID } from "node:crypto";
 import { beginChatRecord, ChatStorageError } from "../../lib/chat/chat-store";
-import { fetchHandsContext } from "../../lib/chat/hands-context";
-import { ChatServiceError, createChatReply } from "../../lib/chat/openai";
 import { MAX_REQUEST_BYTES, parseChatRequest } from "../../lib/chat/protocol";
+import { createControlFallback } from "../../lib/chat/control-fallback";
+import { ChatServiceError } from "../../lib/chat/openai";
 
 function error(message: string, status: number) {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request) {
-  const startedAt = Date.now();
-  let stage = "request";
-  let handsMs = 0;
   let record: Awaited<ReturnType<typeof beginChatRecord>> | undefined;
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin) return error("허용되지 않은 요청입니다.", 403);
@@ -45,45 +42,39 @@ export async function POST(request: Request) {
     catch { return error("대화 요청 형식이 올바르지 않아요.", 400); }
     const input = parseChatRequest(data);
     if (!input) return error("질문과 대화 기록의 형식 또는 길이를 확인해 주세요.", 400);
-    const apiKey = process.env.OPENAI_API_KEY;
     const ids = data as { requestId?: unknown; sessionId?: unknown };
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if ((ids.requestId !== undefined && (typeof ids.requestId !== "string" || !uuid.test(ids.requestId))) ||
         (ids.sessionId !== undefined && (typeof ids.sessionId !== "string" || !uuid.test(ids.sessionId)))) return error("대화 요청 번호 형식이 올바르지 않아요.", 400);
-    stage = "mongodb";
     const requestId = ids.requestId as string ?? randomUUID();
+    const command = createControlRequest(input.messages[input.messages.length - 1].content);
+    // 정지는 DB 기록을 기다리지 않는다. 기록 실패도 이미 보낸 정지 응답을 가리지 않는다.
+    if (command.command === "STOP") {
+      const result = await dispatchCommand(requestId, command);
+      const text = describeControlReply(result, command);
+      let saved = false;
+      try {
+        record = await beginChatRecord(requestId, ids.sessionId as string ?? randomUUID(), input);
+        await record.dispatch(command, async () => result);
+        await record.complete(text);
+        saved = true;
+      } catch { console.error("[chat:storage] 정지 요청 기록 실패"); }
+      return Response.json({ text, saved, control: result }, { headers: { "Cache-Control": "no-store" } });
+    }
     record = await beginChatRecord(requestId, ids.sessionId as string ?? randomUUID(), input);
     if (record.text) return Response.json({ text: record.text, saved: true }, { headers: { "Cache-Control": "no-store" } });
-    const command = parseToolRequest(input.messages[input.messages.length - 1].content);
-    if (command) {
-      stage = "control";
-      const result = await record.dispatch(command, () => dispatchTool(requestId, command));
-      const text = describeControlReply(result);
-      await record.complete(text);
-      return Response.json({ text, saved: true, control: result }, { headers: { "Cache-Control": "no-store" } });
-    }
-    if (!apiKey) throw new ChatServiceError(503, "서버에 OPENAI_API_KEY를 설정한 뒤 Next.js 서버를 다시 시작해 주세요.");
-    stage = "hands";
-    const handsStartedAt = Date.now();
-    const hands = await fetchHandsContext(request.signal);
-    handsMs = Date.now() - handsStartedAt;
-    stage = "openai";
-    const text = await createChatReply(input, apiKey, request.signal, hands);
-    stage = "mongodb";
-    await record.complete(text);
-    return Response.json({ text, saved: true }, { headers: { "Cache-Control": "no-store" } });
+    const result = await record.dispatch(command, () => dispatchCommand(requestId, command));
+    const fallback = await createControlFallback(input, command, result, request.signal);
+    const text = fallback ?? describeControlReply(result, command);
+    await record.complete(text, fallback ? "gpt-4o" : "control");
+    return Response.json({ text, saved: true, control: result }, { headers: { "Cache-Control": "no-store" } });
   } catch (cause) {
     if (record && !(cause instanceof ChatStorageError)) await record.fail(cause instanceof ChatServiceError ? cause.status : 502);
     if (cause instanceof ChatStorageError) {
       console.error("[chat:storage] " + JSON.stringify({ status: cause.status }));
       return error(cause.message, cause.status);
     }
-    if (cause instanceof ChatServiceError) {
-      // 키, 질문, 외부 오류 원문은 로그에 남기지 않는다.
-      console.error("[chat] " + JSON.stringify({ stage, elapsedMs: Date.now() - startedAt, handsMs, status: cause.status, message: cause.message }));
-      return error(cause.message, cause.status);
-    }
-    if (cause instanceof Error && cause.name === "TimeoutError") return error("AI 응답 대기 시간이 초과됐어요. 다시 시도해 주세요.", 504);
-    return error("AI 연결에 실패했어요. 잠시 후 다시 시도해 주세요.", 502);
+    if (cause instanceof ChatServiceError) return error(cause.message, cause.status);
+    return error("관제 요청을 처리하지 못했어요. 연결 상태를 확인해 주세요.", 502);
   }
 }
