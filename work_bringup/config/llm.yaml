@@ -1,4 +1,4 @@
-# OpenAI 공통 설정 (work_common/openai_client.py. work_voice, work_assembly, work_hands 가 같이 씀)
+# OpenAI 공통 설정 (work_common/openai_client.py. work_voice와 work_assembly가 사용)
 # 팀 키(프로젝트 키)에 허용된 모델: gpt-4o, whisper-1  (2026-11-30 확인)
 model: gpt-4o               # 문장 해석
 vision_model: gpt-4o        # 조립 사진 판단

@@ -17,3 +17,6 @@ out/
 dist/
 work_assembly/models/
 *.engine
+
+# 이전 설치에서 남아 있을 수 있는 공용 노트북의 로컬 가상환경과 모델
+/work_hands/my_mediapipe/

@@ -56,6 +56,26 @@ ros2 launch work_bringup system.launch.py mode:=real camera_mode:=real \
   tool_model:=/path/tool_best.pt hang_model:=/path/hang_best.pt             # 전부 실제, 카메라가 이 PC 에 연결됨
 ros2 launch work_bringup system.launch.py --show-args                       # 인자 전체 보기
 ```
+공용 노트북(`~/ws_work`)에서는 ROS와 작업공간을 source한 뒤
+`ros2 launch work_bringup shared_laptop.launch.py`로 실행합니다. 손 전달에는
+`~/.venvs/toolmate-hand/bin/python`과 `~/models/hand_landmarker.task`가 필요합니다.
+[MediaPipe 설치 절차](work_hand/README.md#빌드-및-실행)를 참고해 해당 경로에 준비합니다.
+기존 환경과 모델이 `work_hands/my_mediapipe`에 남아 있다면 새 경로에서 실행을 확인할 때까지 보관합니다.
+
+웹 UI와 영상 API는 각각 별도 터미널에서 실행합니다.
+
+```bash
+cd ~/ws_work/src/work_project/work_ui/my-next-app
+npm run dev
+```
+
+```bash
+cd ~/ws_work/src/work_project/work_ui/fast_api/src/fast_api
+uv run fastapi dev
+```
+
+MongoDB 설정은 [DB README](work_database/README.md)를 참고합니다.
+
 실제 로봇에는 `doosan-robot2`, `m0609_rg2_bringup`·`onrobot-ros2`(수업 패키지), MoveIt(`ros-jazzy-moveit`), `ros-jazzy-realsense2-description`, 그리고 계획 모델 패키지 `m0609_gz` 가 필요하다. 한 작업공간(`cobot2_ws/src`)에 다 넣어 빌드해도 되고 작업공간을 나눠 차례로 source 해도 된다 (패키지 이름으로 찾음). 두산 드라이버 모델은 `work_bringup/urdf/m0609_rg2_driver.urdf.xacro`(두산 원본 xacro + 수업 패키지 `urdf/` 의 RG2 · 브라켓 매크로)라 수업 패키지 판(공용 노트북 판은 `xacro/` 폴더 없음)과 상관없이 뜬다. RG2 · 카메라 매크로가 없으면 그 부분만 빼고 띄우며 launch 첫 줄 `[work] 두산 bringup: ...` 에 무엇을 넣었는지 나온다. `m0609_gz` 는 작업공간 `src/` 에 clone 해서 같이 빌드한다 (빌드에는 ament_cmake 만 필요, Gazebo 는 시뮬레이션을 돌릴 때만): `git clone https://github.com/CHOI-510/m0609-rg2-simulation.git` 후 `colcon build` (저장소 안 `src/m0609_gz` 가 패키지). **수업 bringup(`m0609_rg2_bringup bringup*.launch.py`)은 따로 켜지 않는다**: real 모드에서 OnRobot 드라이버(그리퍼 접속을 뺏음)와 RealSense 노드(손목 카메라를 뺏음)를 같이 띄운다. 떠 있으면 launch 가 경고한다 (`pkill -f OnRobotRGControllerServer`).
 | 인자 | 값 (기본값) | 뜻 |
 |---|---|---|

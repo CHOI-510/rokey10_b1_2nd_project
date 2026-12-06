@@ -78,16 +78,16 @@ def test_judge_scenarios(world, scenario, step, expected):
 def test_hand_scenarios(world, scenario, expected):
     world.scenario = scenario
     photo = ask(world.capture_image, CaptureImage, view_id='top_view').image
-    r = ask(world.locate_hand, LocateHand, view_id='top_view', image=photo)
+    r = ask(world.locate_hand_xy, LocateHand, view_id='top_view', image=photo)
     assert (r.success, r.found, r.palm_open) == expected and r.origin == 'FAKE'
     assert r.has_point is r.found
 
 
 def test_hand_needs_photo_and_known_camera(world):
     photo = ask(world.capture_image, CaptureImage, view_id='top_view').image
-    assert not ask(world.locate_hand, LocateHand, view_id='top_view').success
-    assert not ask(world.locate_hand, LocateHand, view_id='no_view', image=photo).success
-    r = ask(world.locate_hand, LocateHand, view_id='robot_view', image=photo)
+    assert not ask(world.locate_hand_xy, LocateHand, view_id='top_view').success
+    assert not ask(world.locate_hand_xy, LocateHand, view_id='no_view', image=photo).success
+    r = ask(world.locate_hand_xy, LocateHand, view_id='robot_view', image=photo)
     assert r.found and not r.has_point                                # 손목 카메라는 좌표 없이
 
 

@@ -37,39 +37,29 @@ def nodes(m, **given):
     return {n.executable: n.params for n in made}
 
 
-PARTS = {'vision': 'vision_node', 'robot': 'robot_node', 'assembly': 'assembly_node', 'hands': 'hands_node'}
-AUTO_PARTS = ('vision', 'robot', 'assembly')      # mode 를 따르는 파트. hands 는 실험 기능이라 기본 false
+PARTS = {'vision': 'vision_node', 'robot': 'robot_node', 'assembly': 'assembly_node'}
 
 
 def test_fake_and_real_defaults(launch_file):
     fake, real = nodes(launch_file), nodes(launch_file, mode='real')
     assert 'fake_world' in fake and not set(PARTS.values()) & set(fake)
-    assert 'fake_world' not in real and {PARTS[p] for p in AUTO_PARTS} <= set(real) and 'hands_node' not in real
+    assert 'fake_world' not in real and set(PARTS.values()) <= set(real)
+    assert 'work_hand' not in fake and 'work_hand' not in real
     assert fake['control_node']['mode'] == 'fake' and real['control_node']['mode'] == 'real'
 
 
 @pytest.mark.parametrize('part', PARTS)
 def test_each_part_is_either_real_or_fake(launch_file, part):
     n = nodes(launch_file, **{part: 'true'})
-    provide = {'vision': 'provide_vision', 'robot': 'provide_robot', 'assembly': 'provide_judge',
-               'hands': 'provide_hands'}
+    provide = {'vision': 'provide_vision', 'robot': 'provide_robot', 'assembly': 'provide_judge'}
     for p, executable in PARTS.items():
         assert (executable in n) is (p == part) and n['fake_world'][provide[p]] is (p != part)
     off = nodes(launch_file, mode='real', **{part: 'false'})
-    assert PARTS[part] not in off and 'fake_world' not in off      # real 모드는 fake 로 대신하지 않는다
+    assert PARTS[part] not in off and 'fake_world' not in off
 
 
 def test_all_real_parts_need_no_fake_world(launch_file):
-    assert 'fake_world' not in nodes(launch_file, vision='true', robot='true', assembly='true', hands='true')
-    only_hands = nodes(launch_file, vision='true', robot='true', assembly='true')   # 손 찾기만 fake 가 대신
-    assert only_hands['fake_world']['provide_hands'] and not only_hands['fake_world']['provide_judge']
-
-
-def test_hands_is_off_unless_asked(launch_file):
-    assert 'hands_node' not in nodes(launch_file, mode='real')
-    assert 'hands_node' in nodes(launch_file, mode='real', hands='true')
-    with pytest.raises(ValueError):
-        launch_file.read_args({'hands': 'auto'})
+    assert 'fake_world' not in nodes(launch_file, vision='true', robot='true', assembly='true')
 
 
 def test_voice_switch(launch_file):

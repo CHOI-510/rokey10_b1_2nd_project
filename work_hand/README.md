@@ -1,11 +1,11 @@
 # work_hand
 
 관제가 넘긴 탑뷰 사진과 기존 FastAPI의 사이드·손목 사진을 MediaPipe로 검사하고 결과를 통합하는 ROS 2 노드입니다.
-접근용 XY(mm)는 보정된 탑뷰의 손바닥 중심으로만 계산합니다. 기존 `work_hands`를 import하거나 실행하지 않습니다.
+접근용 XY(mm)는 보정된 탑뷰의 손바닥 중심으로만 계산합니다.
 
 ### 독립 모델 준비
 
-`work_hand`와 `work_vision`의 기본 모델은 `~/models/hand_landmarker.task`입니다.
+`work_hand`의 기본 모델은 `~/models/hand_landmarker.task`입니다.
 기존 모델 파일을 이 위치에 복사하거나 공식 MediaPipe 모델을 설치합니다.
 저장소에는 모델 바이너리를 포함하지 않습니다.
 
@@ -136,6 +136,3 @@ python -m unittest discover -s test -v
 서비스 콜백 테스트는 ROS와 빌드된 `work_interfaces`를 source한 Python에서 실행합니다.
 ROS가 없는 환경에서는 해당 테스트만 건너뛰고 검출·통합·HTTP 테스트를 수행합니다.
 실제 카메라·로봇 통합 시험은 단위 테스트와 별도로 수행해야 합니다.
-
-기존 단일 탑뷰 요청/응답 형식은 유지합니다. UI의 `/api/hands/observations` 전송과 세 영상 미리보기는
-이번 서비스에 포함되지 않으므로 기존 `work_hands`의 화면·LLM 연동까지 대체하는 것은 아닙니다.
