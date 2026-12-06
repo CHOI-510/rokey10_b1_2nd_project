@@ -5,7 +5,7 @@ import numpy as np
 from .hang_geometry import HangCalibrationError, HangMeasurementError
 
 # Maximum size of one detached component and combined detached area ratio.
-NOISE_LIMITS = {'ring': (50, .005), 'pin': (4, .02)}
+NOISE_LIMITS = {'ring': (300, .015), 'pin': (4, .02)}
 
 
 def components(mask):
