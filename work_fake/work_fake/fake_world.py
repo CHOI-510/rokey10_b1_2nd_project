@@ -101,11 +101,10 @@ class FakeWorld(WorkNode):
         self.capture_count = 0
         self.handoff_job = ''
 
-        # 내 파트만 진짜로 붙일 때 해당 쪽 fake 를 끈다 (launch: vision:=true / robot:=true / assembly:=true / hands:=true)
+        # 내 파트만 진짜로 붙일 때 해당 쪽 fake 를 끈다 (launch: vision:=true / robot:=true / assembly:=true)
         provide_vision = self.declare_parameter('provide_vision', True).value
         provide_robot = self.declare_parameter('provide_robot', True).value
         provide_judge = self.declare_parameter('provide_judge', True).value
-        provide_hands = self.declare_parameter('provide_hands', True).value
         handoff = self.declare_parameter('handoff_enabled', False).value
         provide_hand_xy = self.declare_parameter('provide_hand_xy', False).value
         g = ReentrantCallbackGroup()
@@ -120,9 +119,6 @@ class FakeWorld(WorkNode):
         if provide_judge:
             self.create_service(JudgeAssembly, names.JUDGE_ASSEMBLY, self.judge, callback_group=g)
             self.create_service(SelfCheck, names.CHECK_ASSEMBLY, self.check_judge, callback_group=g)
-        if provide_hands:
-            self.create_service(LocateHand, names.LOCATE_HAND, self.locate_hand, callback_group=g)
-            self.create_service(SelfCheck, names.CHECK_HANDS, self.check_hands, callback_group=g)
         if provide_hand_xy:
             self.create_service(LocateHand, names.LOCATE_HAND_XY, self.locate_hand_xy, callback_group=g)
         self._servers = []
@@ -143,7 +139,7 @@ class FakeWorld(WorkNode):
             self.create_service(ReleaseGripper, names.RELEASE_GRIPPER, self.release_gripper, callback_group=g)
         self.add_on_set_parameters_callback(self._on_params)
         self.event(f'fake world ready (scenario={self.scenario}, vision={provide_vision}, '
-                   f'robot={provide_robot}, judge={provide_judge}, hands={provide_hands}) hooks={self.hooks}')
+                   f'robot={provide_robot}, judge={provide_judge}, hand_xy={provide_hand_xy}) hooks={self.hooks}')
 
     def _on_params(self, params):
         """ros2 param set /work_fake_world scenario normal -> 사람이 문제를 고친 것처럼."""
@@ -352,28 +348,20 @@ class FakeWorld(WorkNode):
     FAKE_HAND_MM = (450.0, -250.0)          # 작업대 위 건네기 자리 (가상)
     FAKE_HOME_POSX = [169.0, 6.0, 276.0, 0.0, 146.0, 90.0]   # 손 전달 재시도 응답의 HOME 자세 (가상)
 
-    def locate_hand(self, req, res):
+    def locate_hand_xy(self, req, res):
+        res.origin, res.stamp = Origin.FAKE.value, req.image.header.stamp
         if req.view_id not in self.cfg.cameras or not req.image.data:
             res.error_code, res.reason = int(ErrorCode.INVALID_REQUEST), f'view={req.view_id!r}'
-            return self._stamp(res)
+            return res
         res.success, res.error_code = True, int(ErrorCode.OK)
         if self.scenario == 'no_hand':
             res.reason = 'fake: 손이 안 보임'
-            return self._stamp(res)
+            return res
         res.found, res.palm_open, res.confidence = True, self.scenario != 'fist', 0.9
         res.pixel_uv = [32.0, 24.0]
         if not self.cfg.is_wrist(req.view_id):
             z = self.cfg.cameras[req.view_id].get('table_z_mm') or 0.0
             res.has_point, res.point_mm = True, [*self.FAKE_HAND_MM, float(z)]
-        return self._stamp(res)
-
-    def check_hands(self, _req, res):
-        res.origin, res.success = Origin.FAKE.value, True
-        return res
-
-    def locate_hand_xy(self, req, res):
-        self.locate_hand(req, res)
-        res.stamp = req.image.header.stamp
         return res
 
     def locate_hand_depth(self, req, res):

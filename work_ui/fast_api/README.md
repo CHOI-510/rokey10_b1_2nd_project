@@ -2,12 +2,12 @@
 
 기본 CAMERA_TRANSPORT=auto는 물리 유선 링크와 실제 직접 영상 수신 여부를 확인한다.
 유선으로 H.264/RTP UDP가 도착하면 FastAPI가 직접 받고, 무선이거나 직접 영상이 없으면 기존
-rosbridge의 JPEG ROS 토픽을 사용한다. UI와 work_hands는 동일한 HTTP 영상 캐시를 공유한다.
+rosbridge의 JPEG ROS 토픽을 사용한다. UI와 work_hand는 동일한 HTTP 영상 캐시를 공유한다.
 rosbridge 연결은 여전히 하나이며, UDP 포트는 FastAPI의 수신기만 소유한다.
 
 ```text
-유선 직접 영상: 카메라 H.264/RTP UDP → FastAPI → HTTP JPEG → UI / work_hands
-무선/대체 영상: ROS CompressedImage → 기존 rosbridge → FastAPI → HTTP JPEG → UI / work_hands
+유선 직접 영상: 카메라 H.264/RTP UDP → FastAPI → HTTP JPEG → UI / work_hand
+무선/대체 영상: ROS CompressedImage → 기존 rosbridge → FastAPI → HTTP JPEG → UI / work_hand
 명령 설계: UI → FastAPI → rosbridge → work_control → work_robot / work_vision
 ```
 
@@ -201,25 +201,15 @@ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 프레임 검증·캐시 공유·신호 만료·HTTP 응답 모델·연결 단절과 재구독·일반 토픽의 구독 공유·ROS 장애 시 시작과 종료를 테스트한다.
 실제 영상은 위 실행 절차 후 UI와 `/api/cameras`에서 확인한다.
 
-## 손 검출기와 기존 UI LLM 연결
+## 공구 전달용 영상과 손 상태 API
 
-rosbridge 연결은 이 FastAPI가 기존처럼 하나만 소유한다. work_hands는 ROS/WebSocket에 직접 연결하지 않고
-기존 JPEG API를 읽어 손을 검출한 뒤 결과를 HTTP로 반환한다. 새로운 launch나 rosbridge 인스턴스는 없다.
+`work_hand`는 사이드뷰와 손목뷰의 JPEG를 기존 `GET /api/cameras/{camera}/frame`에서 읽습니다.
+`X-Camera-Frame-Id`와 `X-Camera-Age-S` 헤더로 프레임을 구분하고 영상의 경과 시간을 확인합니다.
+공용 노트북에서는 `handoff_hand:=true`로 실행하며, FastAPI 주소는 기본 `http://127.0.0.1:8000`입니다.
 
-- 기존 `GET /api/cameras/{camera}/frame`에 `X-Camera-Frame-Id`, `X-Camera-Age-S` 헤더를 추가했다.
-  같은 프레임의 ID는 변하지 않으며, 새 영상이 수신될 때만 갱신된다. 기존 JPEG 응답 본문과 URL은 유지한다.
-- `POST /api/hands/observations`: 좌우 손·자세·카메라 상태와 유효 기간을 검증해 저장한다.
-- `GET /api/hands`: 최신 유효 결과. 만료되면 available=false와 observation=null을 반환한다.
-- HandsService는 기존 app.state.rosbridge를 재사용해 `/work/event_log`, `/work/announce`를 발행한다.
-  로봇 Action/서비스 명령은 노출하지 않는다.
-- Next.js의 기존 `/api/chat`은 질문마다 이 API를 서버에서 조회해 UI LLM에 관측을 함께 제공한다.
-  API 키는 기존 Next.js 서버에만 두며 FastAPI/검출기로 옮기지 않는다.
+`POST /api/hands/observations`와 `GET /api/hands`는 외부 검출기용 호환 API입니다.
+외부 관측이 없거나 만료되면 `available=false`를 반환합니다. 공구 전달은 ROS 손 위치·마스크 서비스를 사용합니다.
 
-`HANDS_AUDIO_MODE`는 local(기본), topic, none을 지원한다. local은 이 FastAPI PC의 한국어 음성 엔진
-(espeak-ng 또는 Speech Dispatcher)을 사용하며 작업 스레드에서 발화한다. topic은 기존 ROS TTS가 담당한다.
-안내는 시작 유예 5초, 상태 지속 2초, 재안내 간격 15초를 적용한다. 검출기의 모델 오류와 손 미검출을 구분한다.
-
-업데이트 후 FastAPI와 Next.js를 한 번 재시작하고 work_hands는 `-p fastapi_url:=http://127.0.0.1:8000`으로 실행한다.
 카메라 표시 이름은 TOP VIEW / SIDE VIEW / ROBOT GRIPPER이며 기존 환경변수는
 CAMERA_TOP_TOPIC / CAMERA_SIDE_TOPIC / CAMERA_ROBOT_TOPIC을 그대로 사용한다.
 
@@ -234,7 +224,7 @@ CAMERA_TOP_TOPIC / CAMERA_SIDE_TOPIC / CAMERA_ROBOT_TOPIC을 그대로 사용한
 5. 카메라별로 독립 전환하므로 한 카메라만 직접 영상이 없어도 나머지 카메라는 유선 경로를 유지한다.
 
 제어·상태·로그·음성 안내의 관제 통신은 기존 rosbridge 연결을 계속 사용한다. 바뀌는 것은 영상 입력 경로다.
-직접 영상은 rosbridge가 끊겨도 볼 수 있으며, work_hands와 UI LLM은 이 영상의 손 검출 결과를 사용할 수 있다.
+직접 영상은 rosbridge가 끊겨도 볼 수 있고, work_hand가 보조 영상으로 요청할 수 있다.
 
 | 환경변수 | 기본값 | 역할 |
 |---|---|---|
@@ -279,7 +269,7 @@ curl -s http://127.0.0.1:8000/api/cameras
 - `direct_error`: 포트 충돌·디코더·네트워크 조회 오류
 - `video_connected`: 영상 경로가 연결됐는지. 제어용 rosbridge_connected와 별개
 
-HTTP JPEG에는 `X-Camera-Transport` 헤더도 넣는다. work_hands 확인 창과 UI LLM에도 카메라별 경로를 전달한다.
+HTTP JPEG에는 `X-Camera-Transport` 헤더도 넣는다. 응답에서 카메라별 영상 전송 경로를 확인할 수 있다.
 로컬에서 ROS 원본과 FastAPI FPS를 비교할 때는 `CAMERA_TRANSPORT=topic`으로 동일 경로를 비교해야 한다.
 
 임시 루프백 포트에서 합성 H.264/RTP를 보내 실제 JPEG 디코딩을 검증하는 테스트를 포함한다.
@@ -299,7 +289,7 @@ FastAPI 시작 시 `src/fast_api/config/camera-transport.env`를 자동으로 �
 CAMERA_FPS=15는 rosbridge 토픽 구독에만 적용한다. `/api/cameras`의 카메라별 fps_limit은
 직접 영상에서 null(프로그램 상한 없음), 토픽 영상에서 15로 표시된다.
 
-UI와 work_hands는 직접 영상에 대해 마지막 ID 이후 새 프레임이 생기면 바로 받는다.
+UI와 work_hand는 직접 영상에 대해 마지막 ID 이후 새 프레임이 생기면 바로 받는다.
 `GET /api/cameras/{camera}/frame?after_id=<마지막ID>&wait_ms=1000`은 최대 1초 동안 새 프레임을 기다린다.
 새 프레임이 있으면 200/JPEG를 반환하고, 기존 프레임만 있으면 204를 반환한다. 204는 영상 오류가 아니다.
 영상 자체가 없거나 만료됐으면 기존대로 503을 반환한다. 매개변수 없는 기존 JPEG 조회도 그대로 지원한다.

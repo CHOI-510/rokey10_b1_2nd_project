@@ -14,7 +14,6 @@
   <exec_depend>work_robot</exec_depend>
   <exec_depend>work_voice</exec_depend>
   <exec_depend>work_assembly</exec_depend>
-  <exec_depend>work_hands</exec_depend>
   <exec_depend>work_hand</exec_depend>
   <exec_depend>work_database</exec_depend>
   <exec_depend>rosbridge_server</exec_depend>  <!-- 웹 작업자 화면 (work_ui). 없으면 launch 가 건너뛴다 -->
