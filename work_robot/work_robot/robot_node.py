@@ -72,7 +72,7 @@ class RobotNode(WorkNode):
                                         str(self.declare_parameter('hang_model', '').value),
                                         float(self.declare_parameter('hang_limit_mm', 6.0).value))
         if self.hang_corr.note:
-            self.event(f'hang: {self.hang_corr.note}', stage='HANG_PLAN')
+            self.event(f'리인포스(걸기): {self.hang_corr.note}', stage='REINFORCE')
         self._servers.append(ActionServer(self, HandOff, names.HANDOFF, self.handoff.execute, **kw))
         self.create_service(SelfCheck, names.CHECK_ROBOT, self.on_check, callback_group=ReentrantCallbackGroup())
         self.create_service(RecoverRobot, names.RECOVER_ROBOT, self.on_recover, callback_group=ReentrantCallbackGroup())
@@ -512,8 +512,8 @@ class RobotNode(WorkNode):
                     now_d = [pin[1] - ring[1], pin[2] - ring[2]]
                     dy, dz = corr.yz(plan_d, now_d)
                     if abs(dy - now_d[0]) > 1e-9 or abs(dz - now_d[1]) > 1e-9:
-                        self.event(f'걸기 y, z 보정 ({corr.mode}) 잰 값 ({now_d[0]:.1f}, {now_d[1]:.1f}) -> ({dy:.1f}, {dz:.1f}) '
-                                   f'(처음 {plan_d[0]:.1f}, {plan_d[1]:.1f})', stage='HANG_PLAN', job_id=goal.job_id)
+                        self.event(f'리인포스(걸기): y, z 보정 ({corr.mode}) 잰 값 ({now_d[0]:.1f}, {now_d[1]:.1f}) -> ({dy:.1f}, {dz:.1f}) '
+                                   f'(처음 {plan_d[0]:.1f}, {plan_d[1]:.1f})', stage='REINFORCE', job_id=goal.job_id)
                     pin = [pin[0], ring[1] + dy, ring[2] + dz]
                     self._check_yz('pin_mm(보정 후)', pin)
             tool = dict(tool, id=goal.tool_id, grip=grip)   # 그리퍼 값을 Motion 에 넘긴다

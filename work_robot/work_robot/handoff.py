@@ -51,7 +51,7 @@ class Handoff:
         # 마지막 하강 z 보정 (시험용): none | direct | ppo. goal.plan_point_mm 이 있을 때만 쓰인다.
         self.zcorr = ZCorrection(str(param('handoff_z_correction', 'z_correction', 'none')),
                                  str(param('handoff_z_model', 'z_model', '')), float(param('handoff_z_limit_mm', 'z_limit_mm', 15.)))
-        if self.zcorr.note: node.event(f'handoff: {self.zcorr.note}', stage='HANDOFF_PLAN')
+        if self.zcorr.note: node.event(f'리인포스(손 전달): {self.zcorr.note}', stage='REINFORCE')
 
     def _scan_shift(self):
         """측정 자세 TCP = 손 xy - 이 값 (base, mm). 손목 depth 로 잰 손은 TCP xy + 이 값 근처여야 한다 (xy_tol_mm).
@@ -187,7 +187,7 @@ class Handoff:
             if len(goal.plan_point_mm)==3:
                 point=self.zcorr.point(goal.plan_point_mm,goal.point_mm)
                 if point[2]!=goal.point_mm[2]:
-                    n.event(f'handoff: 손 z 보정 ({self.zcorr.mode}) 잰 값 {goal.point_mm[2]:.1f} -> {point[2]:.1f} (처음 {goal.plan_point_mm[2]:.1f})',
+                    n.event(f'리인포스(손 전달): 손 z 보정 ({self.zcorr.mode}) 잰 값 {goal.point_mm[2]:.1f} -> {point[2]:.1f} (처음 {goal.plan_point_mm[2]:.1f})',
                             stage='HANDOFF_PLAN',job_id=goal.job_id)
             table_z=float((n.cfg.cameras.get('top_view') or {}).get('table_z_mm') or 0.)
             cam=self._scan_shift()

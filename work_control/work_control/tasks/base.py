@@ -183,7 +183,7 @@ class TaskContext:
         # Ranked table queries keep the vision response order, not a new score.
         return valid if preserve_order else sorted(valid, key=lambda t: -t.confidence)
 
-    def locate_hang(self, hook, capture_posx):
+    def locate_hang(self, hook, capture_posx, stage='HANG_CHECK', prefix=''):
         """정리 2단계 직전. 공구를 쥔 채 후크 앞 촬영 자세에 있을 때 손목 카메라로 고리·걸쇠를 잰다.
         -> LocateHang 응답 (ring_mm, pin_mm). 실패하면 공구를 쥔 채이므로 pause hold."""
         view = self.cfg.control['views']['hang_check']['view']
@@ -198,8 +198,8 @@ class TaskContext:
             hold('locate_hang: 좌표가 유효하지 않음', pause=True)
         if res.confidence < self.min_conf:
             hold(f'locate_hang: 신뢰도 낮음 {res.confidence:.2f}', pause=True)
-        self.event(f'{hook} ring={[round(v) for v in res.ring_mm]} pin={[round(v) for v in res.pin_mm]}',
-                   stage='HANG_CHECK')
+        self.event(f'{prefix}{hook} ring={[round(v) for v in res.ring_mm]} pin={[round(v) for v in res.pin_mm]}',
+                   stage=stage)
         return res
 
     def drop_place(self):

@@ -39,6 +39,7 @@ def deliver(ctx, tool, source, target, hook):
             if _hand_depth_samples(ctx) >= 2:      # 시험용: 처음 잰 손 좌표를 plan 으로, 한 번 더 잰 값을 최근 값으로 (로봇이 z 변화를 제한)
                 plan = list(hand.point_mm)
                 hand = ctx.locate_hand_depth(xy, list(approach.reached_posx))
+                ctx.event(f'리인포스 2차 측정: 손 {[round(v, 1) for v in hand.point_mm]} (처음 z {plan[2]:.1f})', stage='REINFORCE')
             ctx.announce('공구를 내밀게요. 손잡이를 잡아 주세요.')
             result = ctx.handoff_action(goal(phase=goal.TRANSFER, job_id=ctx.job.job_id, tool_id=tool,
                                              point_mm=list(hand.point_mm), plan_point_mm=plan, stamp=hand.stamp), holding=True)
