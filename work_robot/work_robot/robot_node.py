@@ -27,6 +27,7 @@ from work_common.node_base import WorkNode, run_node
 from work_common.qos import EVENT_QOS, HEARTBEAT_QOS
 from work_common.types import SAFETY_HALT, Origin, RobotGrip, RobotMotion, RobotSafety
 from work_interfaces.action import MoveTo, PickPlace, HandOff
+from .correction import HangCorrection
 from .handoff import Handoff
 from work_interfaces.msg import RobotState
 from work_interfaces.srv import RecoverRobot, ReleaseGripper, SelfCheck
@@ -66,6 +67,12 @@ class RobotNode(WorkNode):
         self._servers = [ActionServer(self, MoveTo, names.MOVE_TO, self.do_move_to, **kw),
                          ActionServer(self, PickPlace, names.PICK_PLACE, self.do_pick_place, **kw)]
         self.handoff = Handoff(self)
+        # 걸기 y, z 보정 (시험용, 기본 꺼짐): none | direct | qtable. PickPlace(HAND -> HOOK) 에 plan_ring_mm/plan_pin_mm 이 있을 때만 쓰인다
+        self.hang_corr = HangCorrection(str(self.declare_parameter('hang_correction', os.environ.get('WORK_RL_HANG', 'none')).value),
+                                        str(self.declare_parameter('hang_model', '').value),
+                                        float(self.declare_parameter('hang_limit_mm', 6.0).value))
+        if self.hang_corr.note:
+            self.event(f'리인포스(걸기): {self.hang_corr.note}', stage='REINFORCE')
         self._servers.append(ActionServer(self, HandOff, names.HANDOFF, self.handoff.execute, **kw))
         self.create_service(SelfCheck, names.CHECK_ROBOT, self.on_check, callback_group=ReentrantCallbackGroup())
         self.create_service(RecoverRobot, names.RECOVER_ROBOT, self.on_recover, callback_group=ReentrantCallbackGroup())
@@ -499,6 +506,16 @@ class RobotNode(WorkNode):
                 # 비전이 잰 고리·걸쇠 위치는 TCP 가 갈 자리가 아니다 -> y, z 만. 계산한 걸기 자세는 Motion 이 check_pose 로
                 ring = self._check_yz('ring_mm', goal.ring_mm)
                 pin = self._check_yz('pin_mm', goal.pin_mm)
+                corr = getattr(self, 'hang_corr', None)
+                if corr is not None and corr.mode != 'none' and len(goal.plan_ring_mm) == 3 and len(goal.plan_pin_mm) == 3:
+                    plan_d = [goal.plan_pin_mm[1] - goal.plan_ring_mm[1], goal.plan_pin_mm[2] - goal.plan_ring_mm[2]]
+                    now_d = [pin[1] - ring[1], pin[2] - ring[2]]
+                    dy, dz = corr.yz(plan_d, now_d)
+                    if abs(dy - now_d[0]) > 1e-9 or abs(dz - now_d[1]) > 1e-9:
+                        self.event(f'리인포스(걸기): y, z 보정 ({corr.mode}) 잰 값 ({now_d[0]:.1f}, {now_d[1]:.1f}) -> ({dy:.1f}, {dz:.1f}) '
+                                   f'(처음 {plan_d[0]:.1f}, {plan_d[1]:.1f})', stage='REINFORCE', job_id=goal.job_id)
+                    pin = [pin[0], ring[1] + dy, ring[2] + dz]
+                    self._check_yz('pin_mm(보정 후)', pin)
             tool = dict(tool, id=goal.tool_id, grip=grip)   # 그리퍼 값을 Motion 에 넘긴다
             pick_hook = self._hook(goal.pick_hook_id) if goal.pick_from == 'HOOK' else None
             place_hook = self._hook(goal.place_id) if goal.place_to in ('HOOK', 'HANG_VIEW') else None
