@@ -1,5 +1,7 @@
 # Worktable RGB-D overlap V3 (mask-first)
 
+> 이전 V3 개발 기록입니다. 현재 운영 설정과 실행 방법은 [비전 README](README.md)와 [V5.3 문서](README_OVERLAP_V5.md)를 참고합니다.
+
 Reviewed against main `4164167e60fb88e607a74f89317a82064b59a118` (PR #52, table wrist refinement).
 
 ## Scope and current robot contract

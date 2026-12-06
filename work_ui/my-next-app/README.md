@@ -4,6 +4,8 @@ Next.js App Router, React, Tailwind CSS로 구현한 반응형 작업 화면입�
 
 ## 실행
 
+공용 노트북에서는 `~/ws_work/src/work_project/work_ui/my-next-app`에서 `npm run dev`를 실행합니다. 같은 장비에서 [FastAPI](../fast_api/README.md#실행)와 [ROS 통합 launch](../../README.md#실행)도 시작합니다.
+
 프로젝트 루트의 `.env.local`에 다음 값을 직접 설정합니다.
 
 ```dotenv

@@ -1,11 +1,12 @@
 # work_robot — 로봇 (M0609 + RG2)
 
-로봇을 **혼자 독점**하고, 관제가 보내는 동작 두 가지만 한다. 무엇을 언제 할지는 관제가 정하고, **어떻게 움직일지**는 여기서 정한다.
+로봇을 **혼자 독점**하고, 관제가 보낸 이동·파지·손 전달 Action을 실행한다. 무엇을 언제 할지는 관제가 정하고, **어떻게 움직일지**는 여기서 정한다.
 
 | 관제가 보내는 것 | 하는 일 | 쓰는 곳 |
 |---|---|---|
 | `MoveTo(pose_name)` → `reached_posx` | `poses.yaml` 의 이름 붙인 자세로 이동. `'board'` + `point_mm` 이면 그 후크 앞 depth 측정 위치(y, z = 후크 위치, x = `board.view_x_mm`, 방향 `board.abc_deg`)를 노드가 계산 | 손목 카메라 촬영 자세 (`view_assembly`, 타공판 공구 앞), 카메라 앞 비키기 (`home`) |
 | `PickPlace(tool, pick_from, place_to, target, ring/pin)` | 공구를 집어서 놓기 | 아래 4가지 조합 |
+| `HandOff` | 공구를 파지해 HOME으로 이동하고 손목 측정 자세를 거쳐 전달 및 인수를 확인 | 직접 손 전달 |
 | `RobotState` 발행 (5Hz) | 정지/동작, 파지, 안전 상태(펜던트 비상정지) | 관제가 시작·재개·다음 동작을 결정 |
 
 | PickPlace | pick_from → place_to | target | 순서 (노드가 부르는 `Motion` 함수) |
@@ -15,17 +16,11 @@
 | 정리 1단계 | TABLE → HANG_VIEW | 필수, `heading_known=true` | `approach_table` → `grip` → `lift` → `to_hang_view` (쥔 채 멈춤, 결과 `reached_posx`) |
 | 정리 2단계 | HAND → HOOK | `ring_mm`·`pin_mm` 필수 | (쥐고 있는지 폭 확인) → `hang` → `release` → `retreat` |
 
-정리는 두 번에 나눠 온다. 1·2단계 사이에 관제가 비전 `LocateHang` 을 불러 고리(`ring_mm`)·걸쇠(`pin_mm`) 위치를 받아 그대로 넘긴다.
+정리는 두 번에 나눠 온다. 1·2단계 사이에 관제가 비전 `LocateHang` 을 불러 고리(`ring_mm`)·걸쇠(`pin_mm`) 위치를 받아 넘긴다. 재측정이 켜져 있으면 최초 좌표도 전달해 로봇이 보정한다.
 
-> **지금은 `dsr_motion.py` 로 구현돼 있다** (아래 [로봇 담당 구현](#로봇-담당-구현-dsr_motionpy-2026-12-02)). 이 절은 처음 붙일 때의 안내이고, 함수 표는 `DsrMotion` 이 지키는 약속으로 그대로 유효하다.
+## 로봇 구현과 함수 계약
 
-## 내가 교체하는 파일 하나
-`robot_node.py`(Action 서버·검사·정지·관제 신호 감시)와 `motion.py`(함수 틀)는 그대로 두고, `dsr_motion_template.py` 를 본뜬 새 파일(예: `dsr_motion.py`)에
-`class DsrMotion(Motion)` 을 만들어 **`motion.py` 의 함수를 전부** 구현한다. 그다음 `robot_node.py` 의 import 한 줄을 바꾼다.
-```python
-from .dsr_motion import DsrMotion             # <- 팀원 코드로 교체할 곳 (지금 robot_node.py 31번 줄)
-```
-참고 구현: 코어 프로젝트 `core_robot/real_fasten.py` (DSR), `robot_control/onrobot.py` (RG2).
+`robot_node.py`가 Action과 검사·정지를 관리하고, 실제 이동은 `dsr_motion.py`와 `handoff.py`가 실행합니다.
 
 | 함수 | 할 일 | 주의 |
 |---|---|---|
@@ -71,7 +66,7 @@ from .dsr_motion import DsrMotion             # <- 팀원 코드로 교체할 �
 |---|---|---|
 | `poses.yaml` | `home`, `view_assembly`, `tray` | 티칭값 (후크 앞 자세는 티칭하지 않는다). `home` 은 top_view·side_view 시야 밖. **`view_assembly` 는 조립 내내 머무는 자세**다 (공구를 건네고 나면 다시 돌아온다). 조립 구역이 다 보이고 작업자 손·동선과 겹치지 않게 잡는다. 바꾸면 조립 판단 정답 사진도 다시 찍어야 한다 (조립 담당에게 알린다) |
 | `robot.yaml` | `grip.<공구>.width_mm`, `open_mm`, `command_mm`, `force_n` | 공구 폭(실측), 다가가기 전 벌리는 폭(폭 + 20), 보낼 폭(공구보다 좁게), 힘. **null 이면 그 공구는 집지 않는다** |
-| `robot.yaml` | `board.view_x_mm`, `board.abc_deg`, `board.approach_mm`, `board.lift_mm`, `hang_view.offset_mm`, `hang_view.abc_deg` | 타공판: 손목 depth 측정 위치 x(450)·방향, 잡으러 들어가는 거리, 들어 올릴 높이 / 걸기 촬영 자세(후크 위치 기준) |
+| `robot.yaml` | `board.view_x_mm`, `board.abc_deg`, `board.approach_mm`, `board.lift_mm`, `hang_view.offset_mm`, `hang_view.abc_deg` | 타공판: 설정된 손목 depth 측정 위치 x·방향, 잡으러 들어가는 거리, 들어 올릴 높이 / 걸기 촬영 자세(후크 위치 기준) |
 | `robot.yaml` | `workspace_mm`, `vel`/`acc`, `gripper.host`·`port` | 작업영역 (**없으면 움직이지 않음**), 속도, RG2 툴체인저 Modbus TCP 주소 (기본 `192.168.1.1:502`) |
 
 ## 혼자 시험하기

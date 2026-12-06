@@ -36,7 +36,7 @@ ros2 pkg prefix controller_manager
 mkdir -p "$HOME/ws_work/src"
 cd "$HOME/ws_work/src"
 
-git clone --branch main https://github.com/CHOI-510/rokey10_b1_2nd_project.git
+git clone --branch main https://github.com/CHOI-510/rokey10_b1_2nd_project.git work_project
 git clone https://github.com/CHOI-510/m0609-rg2-simulation.git
 git clone https://github.com/CHOI-510/cobot_camera.git
 git clone --branch jazzy https://github.com/DoosanRobotics/doosan-robot2.git
@@ -45,7 +45,7 @@ git clone https://github.com/ahnisinc/cobot_rg2.git
 
 | 폴더 | 이 워크스페이스에서의 역할 |
 | --- | --- |
-| `rokey10_b1_2nd_project` | 관제, 비전, 조립, 로봇, 통합 런치 |
+| `work_project` | 관제, 비전, 조립, 로봇, 통합 런치 |
 | `m0609-rg2-simulation` | `m0609_gz` 모델. 실물 통합 런치의 MoveIt에서도 사용 |
 | `cobot_camera` | 카메라 3대의 ROS 영상 발행. 통합 런치의 `camera_mode:=real`에서 사용 |
 | `doosan-robot2` | 공식 Jazzy 소스 참고용. 3절에서 이 복사본을 빌드에서 제외 |
@@ -173,7 +173,7 @@ ros2 service call /work/assembly/check work_interfaces/srv/SelfCheck '{}'
 
 ## 7. 공용 장비로 통합 실행하기 전 확인
 
-기존에 띄운 Fake/단독 조립 노드는 통합 런치 전에 종료합니다. 팀이 사용하는 ROS 도메인과 카메라 설정을 확인한 뒤 [프로젝트 실물 실행 절차](../README.md)에서 실행합니다. 공용 장비의 런치에서 아래 값이 실제 PC와 맞는지 확인합니다.
+기존에 띄운 Fake/단독 조립 노드는 통합 런치 전에 종료합니다. 공용 노트북의 기존 설치가 `install/`을 사용하면 그 경로를 source합니다. 이 문서에서 새로 만든 분리 빌드는 `install_toolmate/`를 사용합니다. 팀이 사용하는 ROS 도메인과 카메라 설정을 확인한 뒤 [프로젝트 실물 실행 절차](../README.md)에서 실행합니다. 공용 장비의 런치에서 아래 값이 실제 PC와 맞는지 확인합니다.
 
 | 항목 | 확인할 값 |
 | --- | --- |
@@ -183,6 +183,8 @@ ros2 service call /work/assembly/check work_interfaces/srv/SelfCheck '{}'
 | 실물 로봇과 MoveIt | 팀이 확인한 `robot_host`, `dsr01` 네임스페이스, 관절 상태·서비스와 현장 티칭값 |
 | 비전 | 실제 `tool_model`과 `hang_model` 절대 경로, `vision_python`과 `vision_device` |
 | 조립 | `assembly_judge_backend:=smolvlm2`, 어댑터 폴더를 가리키는 `assembly_judge_model`, CUDA를 확인한 `assembly_judge_python` |
+| 손 전달 | `~/.venvs/toolmate-hand/bin/python`, `~/models/hand_landmarker.task`, FastAPI의 사이드·손목 JPEG |
+| UI·DB | [웹 실행](../work_ui/README.md#실행)과 [MongoDB 설정](../work_database/README.md#실행-준비) |
 
 로봇 드라이버가 실행 중이라면 다른 터미널에서 서비스와 토픽을 조회할 수 있습니다.
 

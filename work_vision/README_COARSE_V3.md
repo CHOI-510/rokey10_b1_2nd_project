@@ -1,5 +1,7 @@
 # SEG-only table_scan + wrist RGB-D V3
 
+> 이전 V3 개발 기록입니다. 현재 운영 설정과 실행 방법은 [비전 README](README.md)와 [V5.3 문서](README_OVERLAP_V5.md)를 참고합니다.
+
 Reviewed main 82e5471e0a88b68cd903605cd3676492c879995d. The upstream vision_node.py and cameras.yaml blobs match the previous V3 patch basis.
 
 - top_view LocateTools: YOLO mask bounding-box center -> existing Homography plane projector. No grasp-only refine, PCA or direction selection; fragmented masks are kept. Small/clipped/invalid masks are rejected. No new model or ROS interface.

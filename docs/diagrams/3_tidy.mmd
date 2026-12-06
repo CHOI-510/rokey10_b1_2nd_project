@@ -1,53 +1,31 @@
 sequenceDiagram
-  autonumber
   actor W as 작업자
   participant C as 관제
-  participant Q as 스케줄러 큐
-  participant VI as 비전
+  participant Q as 작업 큐
+  participant V as 비전
   participant R as 로봇
 
-  rect rgb(230,241,251)
-  Note over C,VI: state=BUSY · current_job=TIDY
-  W->>C: JobCommand(TIDY)
-  C->>VI: LocateTools (table_scan 카메라)
-  VI-->>C: GraspTarget[] (hammer, wrench)
-  C->>Q: STOW hammer, STOW wrench, TIDY(재스캔) 등록 (우선순위 3)
+  W->>C: TIDY
+  C->>V: LocateTools(table_scan)
+  alt vision_order=true
+    C->>V: LocateTools(table_refine)
+    V-->>C: 손목 정밀 측정 후보
+    C->>Q: 방향이 확인된 후보 하나의 STOW + 재스캔
+    Note over C,Q: 후보가 없으면 TIDY HOLD
+  else vision_order=false
+    C->>Q: 공구별 STOW + 재스캔
   end
-
-  rect rgb(230,241,251)
-  Note over C,VI: current_job=STOW hammer · queue=[STOW wrench, TIDY]
-  Note over C: 시작 점검 hang_check 가 OK 가 아니면(손목 depth 없음 등) 집기 전에 알리고 HOLD
-  C->>VI: InspectBoard (board_check = side_view)
-  VI-->>C: hooks[] → 빈 후크 중 board.yaml 순서로 첫 번째 H02 · point_mm = H02 고정 위치 board.yaml (빈 후크가 없으면 알리고 HOLD)
-  C->>VI: LocateTools (table_scan 카메라, [hammer]) 다시 찾기
-  VI-->>C: GraspTarget (없으면 움직이지 않고 HOLD · 위/아래 모르는 공구는 비전이 빼서 정리 안 함)
-  C->>R: PickPlace(hammer, TABLE → HANG_VIEW H02, target, hook_mm = H02 point_mm)
-  R-->>C: success (공구를 쥔 채 촬영 자세 = hook_mm + robot.yaml hang_view, reached_posx)
-  C->>VI: LocateHang (hang_check 손목 카메라, H02, capture_posx)
-  VI-->>C: ring_mm(initial) · pin_mm(final) (실패하거나 pin 이 H02 자리와 pin_match_mm 넘게 다르면 쥔 채 멈추고 알림)
-  W->>C: "드라이버 줘" → FETCH screwdriver
-  C->>Q: FETCH 등록 (우선순위 1) → 큐 맨 앞
-  Note over C,VI: 정리 중 → 끊지 않음, "하던 것 끝나고 드릴게요"
-  C->>R: PickPlace(hammer, HAND → HOOK H02, ring/pin)
-  R-->>C: success (pin - ring 보정 → HANG → RELEASE)
-  C->>VI: InspectBoard 확인 → H02 = hammer (다르면 STOPPED)
+  Q-->>C: STOW
+  C->>V: InspectBoard로 빈 후크 확인
+  C->>V: table_scan과 table_refine으로 다시 측정
+  C->>R: PickPlace(TABLE → HANG_VIEW)
+  R-->>C: reached_posx
+  C->>V: LocateHang
+  opt 두 번째 측정 활성화
+    C->>V: LocateHang 재호출
   end
-
-  rect rgb(250,238,218)
-  Note over C,VI: current_job=FETCH screwdriver (끼어들기) · queue=[STOW wrench, TIDY]
-  C->>R: PickPlace(screwdriver, HOOK → TRAY)
-  R-->>C: success
-  end
-
-  rect rgb(230,241,251)
-  Note over C,VI: current_job=STOW wrench → TIDY(재스캔)
-  C->>VI: InspectBoard · LocateTools 다시 확인
-  C->>R: PickPlace(wrench, TABLE → HANG_VIEW) → LocateHang → PickPlace(HAND → HOOK)
-  R-->>C: success
-  C->>VI: LocateTools (table_scan 카메라)
-  VI-->>C: 없음 → "정리 끝났어요"
-  end
-
-  rect rgb(234,243,222)
-  Note over C,VI: state=READY
-  end
+  Note over C,V: 각 측정의 걸쇠가 목표 후크와 맞는지 검사
+  C->>R: PickPlace(HAND → HOOK)
+  R-->>C: 걸기 결과
+  C->>V: InspectBoard로 공구가 걸렸는지 확인
+  Note over C,Q: FETCH는 정리 중인 Action이 끝난 뒤 우선 실행

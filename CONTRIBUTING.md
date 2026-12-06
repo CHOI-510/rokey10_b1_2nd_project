@@ -58,7 +58,7 @@ git switch -c feat/vision-grasp
 | 파트 | 내 코드를 켜는 인자 |
 |---|---|
 | 비전 | `vision:=true` + 맞는 `camera_mode` (모델을 쓰면 `tool_model` 도) |
-| 조립 판단 | `vision:=true assembly:=true` + 맞는 `camera_mode` (API 비용 발생) |
+| 조립 판단 | `vision:=true assembly:=true` + 맞는 `camera_mode`와 판정 모델 설정 (기본 SmolVLM2) |
 | 손으로 공구 전달 | `handoff:=true handoff_hand:=true` (실제 손 검출 노드와 FastAPI 영상 필요) |
 | 로봇 | `robot:=true` (**실제로 움직일 수 있다.** [MERGE.md](docs/MERGE.md) 의 안전 순서대로) |
 | 음성 | TTS 는 기본으로 켜짐, 마이크는 `voice_input:=mic` |

@@ -27,16 +27,16 @@ RGB PNG를 `work_hand`의 `LocatePalmMask`에 전달한 뒤 같은 토큰과 촬
 | `InspectBoard` → `HookState[]` | 후크에 공구가 있는지, 무슨 공구인지, 그 후크의 고정 위치(`board.yaml`)를 붙여 준다 | 검출 모델, `cameras.yaml side_view.hook_rois`. 후크 위치는 `board.yaml` (위치가 없거나 종류를 모르면 `has_point=false`) |
 | `LocateTools` → `GraspTarget[]` | 작업대 공구의 잡을 점·방향 (건네기, 정리. 놓는 자리의 공구 포함), **타공판 공구 앞에서 손목 depth 로 잡을 점 (꺼내기)** | 검출 모델, 축 계산, 보정값 (`tray_occupied` 는 항상 빈 값) |
 | `LocateHang` → `ring_mm`, `pin_mm` | 정리할 때 걸기 직전. 로봇이 공구를 쥔 채 그 후크 앞 촬영 자세(후크 좌표 + `robot.yaml hang_view`)에 와 있다 | 걸기 모델(`hang_model`: `ring`, `pin`), 손목 핸드아이 |
-| `CaptureImage` → 사진 1장 | 조립 확인 사진 (GPT-4o 는 work_assembly 담당) | 없음 (이미 됨) |
+| `CaptureImage` → 사진 1장 | 조립 확인 사진 (판정 백엔드는 work_assembly 담당) | 없음 (이미 됨) |
 | `CheckVision` | 관제 시작 점검 (영상·depth·보정값·ROI) | 없음 (노드가 함) |
 
-## 내가 교체하는 파일 두 개
-`vision_node.py`(통신·프레임·좌표 변환·트레이 제외), `geometry.py`, `board.py`, `cameras.py`, `data.py` 는 그대로 두고, 아래 두 파일만 바꾼다.
+## 현재 검출·파지·걸기 구현
+`vision_node.py`(통신·프레임·좌표 변환), `geometry.py`, `board.py`, `cameras.py`, `data.py`가 결과를 서비스로 연결한다.
 새 파일(예: `detector_yolo.py`, `pca_loop.py`)을 만들고 `vision_node.py` 의 표시된 import 두 줄을 바꾼다.
 **지금:** 축은 `pca_grasp.py` 로 바뀌었고, 검출은 `detector_template.py`(Ultralytics YOLO, `tool_model:=`·`hang_model:=` 경로만 주면 됨)를 그대로 쓴다.
 ```python
-from .detector_template import Detector      # <- 팀원 코드로 교체할 곳 (지금 그대로 사용)
-from .pca_grasp import analyze               # <- 팀원 코드로 교체할 곳 (pca_template -> pca_grasp)
+from .detector_template import Detector
+from .pca_grasp import analyze
 ```
 
 ### 1. 검출: `Detector(model_path, conf)` → `.ready`, `.run(bgr) -> [Detection]`
@@ -52,15 +52,15 @@ from .pca_grasp import analyze               # <- 팀원 코드로 교체할 곳
   검출이 정한 공구 이름 `class_id`(키워드 인자). **팀원 함수도 `class_id` 인자를 받아야 한다** (안 쓰더라도). 안 받으면 TypeError 로 서비스가 실패한다.
 - 결과는 **전부 픽셀 (u, v)**: `axis`(손잡이 → 머리 단위벡터), `grasp`(잡을 점), `handle_end`(손잡이 끝), `head_point`(머리 쪽 점), `heading_known`.
 - **손잡이 방향은 폭 비교로 정한다** (공구 모델에 고리 클래스가 없어 `loop_mask` 는 항상 `None`).
-  폭으로 방향을 모르면 커터를 포함해 모두 `ValueError`(좌표 안 냄, 예외 처리는 추후). 방향에 따라 잡을 점이 달라지면 `ValueError`.
-  `False` 인 공구는 집어서 건넬 수는 있지만 **후크에 걸 수 없다** (지금 `pca_grasp` 는 손잡이 쪽을 못 정하면 그 공구를 결과에서 뺀다. 관제는 다시 보지 않고, 그 공구는 작업대에 남는다).
+  방향을 확정하지 못한 후보는 파지점으로 사용할 수 없습니다. 관제는 작업대 공구를 집기 전에 손목 응답의 `heading_known`을 확인합니다.
 - 잡을 수 없는 마스크(너무 작음, 축이 안 나옴)는 `ValueError`. 그 공구만 빠지고 나머지는 응답된다.
 - base 좌표 변환은 하지 않는다. 노드가 `geometry.py` 로 한다.
 
 노드가 내 결과를 쓰는 순서 (`vision_node._find_targets`):
 ```
 최신 프레임 (요청 이후) → ignore_roi(그리퍼) 제거 → Detector.run
- → 공구마다: 트레이 안이면 tray_occupied 로 / analyze → 픽셀 → base 좌표 → GraspTarget
+ → 탑뷰: 마스크 중심을 촬영 위치로 반환
+ → 손목: 장면·마스크 검사 → 파지점과 방향 → base 좌표 → GraspTarget
 ```
 
 ### 3. 걸기 모델: `hang_model` (`ring`, `pin`)
@@ -165,7 +165,7 @@ PYTHONPATH=work_common:work_vision:$PYTHONPATH python3 -m pytest -q work_vision/
 - [ ] 후크 4개를 채우고 비우며 `InspectBoard` 가 맞다. 애매하면 "차 있음 + 종류 모름" 으로 나온다
 - [ ] side_view 화면에서 후크 4곳과 걸린 공구가 각자 `hook_rois` 영역 안에 들어온다 (공구를 걸어 놓고 확인)
 - [ ] 꺼내기 촬영 자세(후크 y, z + x `board.view_x_mm`)에서 손목 화면에 공구 손잡이가 잘리지 않는다
-- [ ] 트레이 안 공구가 targets 에서 빠지고 `tray_occupied` 에 나온다
+- [ ] 탑뷰 위치는 촬영 위치로만 쓰이고, 손목 파지 조건을 통과한 좌표만 로봇에 전달된다
 - [ ] 응답 시간이 8초보다 충분히 짧다 (첫 요청 포함)
 - [ ] 모델 파일(.pt)·사진·실제 IP 를 올리지 않았다 (모델은 공용 노트북 경로로 `tool_model:=`·`hang_model:=` 에 준다)
 

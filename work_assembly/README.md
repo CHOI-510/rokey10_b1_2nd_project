@@ -2,7 +2,7 @@
 
 관제가 조립 상태를 확인할 때 손목뷰 사진 한 장을 촬영해 `/work/assembly/judge`로 보냅니다. 기본 판정기는 **팀의 SmolVLM2-2.2B LoRA 어댑터 `smolvlm2_v2`**입니다. 팀의 **YOLO 조립 분류기**도 같은 서비스에서 선택할 수 있습니다. 두 로컬 백엔드는 조립 판정에 OpenAI API 키가 필요 없으며, 모델 로딩이나 추론에 실패하면 관제에 오류를 반환합니다.
 
-이 문서는 로컬 판정 통합 변경을 적용한 코드 기준입니다. 기준 커밋 `4a12317`의 `main`에서는 관측 모델을 실행할 수 있지만, 관제 완료 판정은 GPT-4o를 사용합니다. README와 통합 코드를 함께 반영해야 아래 명령을 사용할 수 있습니다.
+공용 노트북의 통합 실행은 [프로젝트 README](../README.md#실행)를 참고합니다. 이 문서의 단독 실행 예에서는 모델 경로를 따로 지정합니다.
 
 ## 1. 판정 흐름과 모델 선택
 
@@ -44,22 +44,7 @@
 
 기준 환경은 **Ubuntu 24.04, ROS 2 Jazzy, 시스템 Python 3.12**, 워크스페이스는 `~/cobot2_ws`입니다. Jazzy 워크스페이스를 Ubuntu 22.04의 기본 Python 환경에 그대로 복사해 실행하는 방식은 이 가이드의 재현 환경과 다릅니다. 집 RTX 2060에서도 동일한 ROS 환경을 준비하거나, 우선 모델만 별도 Python 환경에서 점검합니다.
 
-### 새 작업 트리에 통합본 적용
-
-코드 변경이 아직 포함되지 않은 작업 트리에서는 동봉된 `assembly-local-backends.patch`를 사용합니다. 이 패치는 `4a12317` 기준이고, YOLO 판정 연결, SmolVLM2 기본 판정, 비전 Python·장치 지정 변경을 한 번에 포함합니다. 이전의 개별 YOLO·SmolVLM2·비전 패치를 모두 적용한 작업 트리에서는 README만 교체하면 됩니다. 모델 파일은 Git 변경과 별도로 준비합니다.
-
-아래 예시는 `README.md`와 패치 파일을 모두 `~/Downloads`에 둔 경우입니다. 이미 프로젝트 폴더에 있는 파일이라면 절대 경로만 바꾸면 됩니다. 깨끗한 작업 트리에서 작업 브랜치를 만든 다음 아래를 실행합니다.
-
-```bash
-cd "$HOME/cobot2_ws/src/work_project"
-git status --short --branch
-git rev-parse --short HEAD
-
-git apply --check "$HOME/Downloads/assembly-local-backends.patch" &&
-  git apply "$HOME/Downloads/assembly-local-backends.patch" &&
-  cp "$HOME/Downloads/README.md" work_assembly/README.md &&
-  git diff --check
-```
+최신 `main`에 로컬 판정 코드가 포함되어 있습니다. 모델 파일과 Python 환경을 준비한 뒤 빌드합니다.
 
 ### 빌드
 
@@ -363,7 +348,7 @@ ros2 launch work_bringup system.launch.py \
 4. 각 단계 사진을 보여주고 **다 했어**를 누릅니다. 앞 요청이 타임아웃돼도 추론이 서버에서 계속되는 경우가 있으므로 연속해서 누르지 않습니다.
 5. 판정기에서 `PASS`가 보이더라도 관제 로그에 같은 작업 ID의 `OK`와 `PASS`가 있는지 확인합니다. 이미 타임아웃된 요청의 늦은 결과로는 다음 단계로 넘어가지 않습니다.
 
-## 7. 공용 RTX 4060 및 집 RTX 2060 실행
+## 7. RTX 4060·2060에서 카메라와 판정기 검증
 
 먼저 [단독 JPEG 검증](#5-판정-노드-단독-실행과-jpeg-검증)을 CUDA 환경에서 실행합니다. 동일한 사진을 기준으로 첫 요청과 반복 요청의 시간을 확인한 다음 단독 노드를 끕니다.
 

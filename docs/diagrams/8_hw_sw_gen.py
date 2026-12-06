@@ -56,9 +56,9 @@ note(1568, 128, '로봇 노드 · 카메라는 다른 PC 에 둘 수 있음 (ROS
 
 frame(40, 140, 1300, 100, '#185FA5', '운영 · 화면 계층')
 box(60, 166, 200, 62, 'ctrl', '관제 모니터', 'admin_gui (tkinter)\n카메라 미리보기')
-box(300, 166, 160, 62, 'web', '작업자 웹', 'robot-ui')
-box(500, 166, 160, 62, 'web', 'API 서버', 'FastAPI · source=ui 고정\n기록은 MongoDB 조회')
-box(700, 166, 190, 62, 'web', 'rosbridge :9090', '+ rosapi\n허용: 토픽 3 · 서비스 2')
+box(300, 166, 160, 62, 'web', '작업자 웹', 'Next.js')
+box(500, 166, 160, 62, 'web', 'API 서버', 'FastAPI · source=ui 고정\n영상 제공 · 이벤트 저장')
+box(700, 166, 190, 62, 'web', 'rosbridge :9090', '+ rosapi\n관제 상태 · 영상 · 명령')
 box(1180, 166, 150, 62, 'web', 'MongoDB', 'task_results\nevent_logs')
 arrow(460, 197, 498, 197, color='#185FA5')
 arrow(660, 197, 698, 197, color='#185FA5', both=True)
@@ -68,10 +68,10 @@ box(60, 276, 1080, 48, 'ctrl', 'work_control  —  유일한 허브', '명령 �
 
 frame(40, 344, 1300, 120, '#0F6E56', '기능 계층 (파트 노드)')
 note(230, 362, '— mode:=fake 면 work_fake 가 vision · robot · assembly 를 대신', '#854F0B')
-box(60, 372, 200, 84, 'part', 'work_voice', 'wakeword · STT\n명령 해석 (키워드 → gpt-4o)\nTTS')
+box(60, 372, 200, 84, 'part', 'work_voice', '문장 명령 해석\n키워드 · 선택 LLM\nROS 안내 로그')
 box(300, 372, 300, 84, 'part', 'work_vision', 'YOLO (ultralytics) 검출\nPCA 파지점 · 후크 ROI\n호모그래피 · 핸드아이')
-box(650, 372, 310, 84, 'part', 'work_robot', 'MoveTo · PickPlace (Action)\n관제 신호 감시 · 안전 상태\nDsrMotion (로봇 담당 코드)')
-box(1000, 372, 150, 84, 'part', 'work_assembly', '조립 사진 판단\nGPT-4o + 정답 사진')
+box(650, 372, 310, 84, 'part', 'work_robot', 'MoveTo · PickPlace · HandOff\n관제 신호 감시 · 안전 상태\nDsrMotion (로봇 담당 코드)')
+box(1000, 372, 150, 84, 'part', 'work_assembly', '조립 사진 판단\n기본 SmolVLM2')
 box(1180, 372, 150, 84, 'part', 'work_database', '결과 · 로그 저장\n(→ MongoDB)')
 
 frame(40, 476, 1300, 100, '#888780', '드라이버 계층 (외부 패키지)')
@@ -79,11 +79,12 @@ box(60, 502, 200, 62, 'drv', '오디오', '마이크 입력 · 스피커 출력'
 box(300, 502, 300, 62, 'drv', 'cobot_camera', 'RealSense SDK · V4L2\n(udp 모드: udp_camera 가 수신)')
 box(650, 502, 140, 62, 'drv', 'RG2 제어', 'Modbus TCP\n(DsrMotion 안)')
 box(810, 502, 150, 62, 'drv', '두산 드라이버 · MoveIt', 'robot.launch · /dsr01\nmove_group (계획 전용)')
-box(1000, 502, 330, 62, 'drv', 'HTTPS 클라이언트', 'openai (voice · assembly)', dash=True)
+box(1000, 502, 330, 62, 'drv', 'HTTPS 클라이언트', 'OpenAI (웹 음성·대화, 선택 모델)', dash=True)
 
-frame(1360, 140, 200, 436, '#888780', '공통 계층', dash=True)
+frame(1360, 140, 200, 436, '#888780', '손 검출 · 공통 계층', dash=True)
 box(1375, 170, 170, 120, 'drv', 'work_interfaces', 'msg · srv · action\n모든 노드의 계약')
-box(1375, 302, 170, 120, 'drv', 'work_common', '이름 · Enum · 에러\nQoS · 설정 읽기')
+box(1375, 302, 170, 55, 'part', 'work_hand', '손 XY · 마스크')
+box(1375, 364, 170, 58, 'drv', 'work_common', '설정 · 이름 · QoS')
 box(1375, 434, 170, 128, 'drv', 'work_bringup', 'launch (fake / real)\nbringup · moveit\nconfig yaml\n(포즈 · 공구 · 레시피)')
 
 # 관제 PC 안 화살표

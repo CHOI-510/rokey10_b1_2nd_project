@@ -1,12 +1,14 @@
-# 강화학습 모델 (시험용, 기본 꺼짐)
+# 도구 걸기·손 전달 보정 모델
 
-팀원 전달본을 그대로 복사한 것이다. 수정하지 않았다. 사용: `work_robot/correction.py`
+공용 launch의 기본 보정은 direct다. 실험 모델은 `rl_hang:=qtable` 또는 `rl_handoff:=ppo`로 선택한다.
+
+팀원 전달본을 복사한 것이다. 수정하지 않았다. 사용: `work_robot/correction.py`
 
 | 파일 | 출처 | 알고리즘 | 용도 |
 |:---|:---|:---|:---|
-| `q_learning_100mm_hook_eval2000.npz` | `rokey2_hang_rl_handoff/models/` | Q-learning (표 7×17×17×9), 비전 오차 0 으로 학습 | 걸기 y, z 보정 (`hang_correction:=qtable` 기본 모델) |
+| `q_learning_100mm_hook_eval2000.npz` | `rokey2_hang_rl_handoff/models/` | Q-learning (표 7×17×17×9), 비전 오차 0 으로 학습 | 걸기 y, z 보정 (`rl_hang:=qtable` 선택 시 기본 모델) |
 | `q_learning_100mm_hook_bias6_eval2000.npz` | 같음 | 같음, 비전 오차 ±6 mm 로 학습 | 같음 (`hang_model` 로 지정) |
-| `ppo_handover.zip` | `pegboard-handover-ppo-handoff-2026-12-04/run/` | PPO (Stable-Baselines3, 2,048 스텝) | 손 전달 마지막 하강 z 보정 (`handoff_z_correction:=ppo` 기본 모델) |
+| `ppo_handover.zip` | `pegboard-handover-ppo-handoff-2026-12-04/run/` | PPO (Stable-Baselines3, 2,048 스텝) | 손 전달 마지막 하강 z 보정 (`rl_handoff:=ppo` 선택 시 기본 모델) |
 
 sha256 (복사본):
 ```

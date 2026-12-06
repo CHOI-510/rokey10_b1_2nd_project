@@ -66,7 +66,7 @@
 | `/work/job_command` | `JobCommand` | 관제 | 모든 명령의 입구 |
 | `/work/emergency_stop` | `EmergencyStop` | 관제 | STOP 과 같음 (관제 모니터·작업자 웹 화면 STOP 버튼) |
 | `/work/voice/parse_command` | `ParseCommand` | 음성 | 문장 → 명령·공구·되물을지 |
-| `/work/vision/locate_tools` | `LocateTools` | 비전 | 카메라 → `GraspTarget[]` (트레이에 있는 공구는 제외) + 차 있는 트레이 칸 `tray_occupied` |
+| `/work/vision/locate_tools` | `LocateTools` | 비전 | 카메라 → `GraspTarget[]`. 탑뷰는 촬영 위치, 손목 뷰는 정밀 파지 후보를 제공 |
 | `/work/vision/locate_hang` | `LocateHang` | 비전 | 걸기 직전 손목 카메라 → 공구 고리 `ring_mm` · 걸쇠 `pin_mm` (base, 같은 프레임). 관제는 그대로 로봇에 전달 |
 | `/work/vision/inspect_board` | `InspectBoard` | 비전 | 카메라 → `HookState[]` (점유·공구 종류·side_view 좌표 `point_mm`) |
 | `/work/vision/capture_image` | `CaptureImage` | 비전 | 카메라 → 요청 이후에 찍힌 사진 1장 |
@@ -90,8 +90,8 @@
 
 | PickPlace | pick_from | place_to | target / hang |
 |---|---|---|---|
-| 타공판 공구 건네기 | HOOK | TRAY (`place_id` = 빈 칸) | target 필수 (`hook_refine` 에서 손목 depth 로 잰 잡을 점) |
-| 작업대 공구 건네기 | TABLE | TRAY (`place_id` = 빈 칸) | target 필수 |
+| 타공판 공구 건네기 | HOOK | TRAY (`place_id` = 설정된 놓는 자리) | target 필수 (`hook_refine` 에서 손목 depth 로 잰 잡을 점) |
+| 작업대 공구 건네기 | TABLE | TRAY (`place_id` = 설정된 놓는 자리) | target 필수 |
 | 정리 1단계: 집어서 쥔 채 걸기 촬영 자세로 | TABLE | HANG_VIEW (`place_id` = 후크) | target 필수, `heading_known=true`, `hook_mm` = 빈 후크의 `HookState.point_mm`. 결과 `reached_posx` |
 | 정리 2단계: 쥔 공구를 건다 | HAND | HOOK (`place_id` = 후크) | `has_hang` + `ring_mm`·`pin_mm` (LocateHang 그대로) |
 
@@ -99,11 +99,12 @@
 1·2단계 사이에는 로봇이 공구를 쥐고 있다. 관제는 2단계 전에 그리퍼가 `HOLDING` 인지 확인하고, LocateHang 이 실패하거나
 **잰 걸쇠(`pin_mm`)가 그 후크의 side_view 자리와 y, z 로 `control.yaml tidy.pin_match_mm`(60) 넘게 떨어지면** 공구를 쥔 채 멈추고(pause) 작업자에게 알린다.
 - **시작 점검에서 `hang_check` 가 OK 가 아니면**(손목 depth·보정·걸기 모델 없음, 예: `camera_mode:=udp`) TIDY·STOW 는 **집기 전에** 알리고 HOLD 한다.
-걸기 보정(`pin - ring`)과 경로 계획은 로봇이 한다.
+걸기 보정(`pin - ring`)과 경로 계획은 로봇이 한다. 재측정을 켜면 관제가 두 측정의 걸쇠 위치를 각각 확인하고 첫 값을 `plan_ring_mm`·`plan_pin_mm`로 보낸다.
+기본 `vision_order: true`에서는 손목 정밀 측정에서 방향이 확인된 후보만 `STOW`로 등록한다. 후보가 없으면 `TIDY`가 `vision_order_no_eligible_target`으로 HOLD한다.
 
 트레이에서 바로 집는 동작은 없다. 작업자가 다 쓴 공구를 작업대에 놓으면 정리한다.
 - **놓는 자리:** `control.yaml fetch.trays` 중 `poses.yaml` 자세가 있는 첫 칸에 놓는다. **트레이 칸 점유 규칙은 없앴다** (차 있어도 멈추지 않음, 놓는 자리의 공구도 비전이 다른 공구처럼 찾는다 → 정리 대상). `LocateTools.tray_occupied`·`CheckVision.tray_areas_set` 필드는 호환용으로 남아 있고 쓰지 않는다. 방금 건넨 공구가 놓는 자리에서 `fetch.handed_radius_mm` 안에 있으면 다시 집지 않는다. `handoff:=true`인 경우 직접 공구 요청은 손 전달 순서를 따른다.
-  다 차 있으면 **집기 전에** 작업자에게 알리고 그 작업만 HOLD 한다 (겹쳐 놓지 않음). 놓는 자세가 비어 있는(null) 칸은 쓰지 않는다.
+  놓는 자세가 비어 있는(null) 칸은 선택하지 않는다.
 - **후크:** 어느 공구든 빈 후크 아무 데나(`board.yaml hooks` 순서로 첫 빈 후크) 건다. side_view 는 어느 후크가 비었는지·무슨 공구가 걸렸는지만 보고, 후크 위치는 `board.yaml` 고정값을 `HookState.point_mm` 으로 준다. 위치가 없는 후크로는 꺼내거나 걸지 않는다.
 - **타공판에서 꺼내기:** 관제가 먼저 `MoveTo('board')`(그 후크 위치의 y, z + x = `robot.yaml board.view_x_mm`, 노드가 계산. 손목 depth 측정 위치)로 보내고, 비전이 손목 RealSense depth 로 잡을 점(3D)을 잰다(`hook_refine`). 그 점을 `PickPlace(HOOK → TRAY).target` 으로 보내면 로봇은 들어가 잡고 빼기만 한다. **카메라는 비전, 로봇은 동작만.**
 - **걸기 촬영 자세:** `PickPlace(TABLE → HANG_VIEW)` 의 `hook_mm` + `robot.yaml hang_view` 로 로봇이 계산한다 (티칭 자세 없음).
@@ -125,11 +126,12 @@
 "다 했어" → 관제
  ① 관제 → 로봇 : MoveTo(view_assembly)   조립품이 잘 보이는 자세
  ② 관제 → 비전 : CaptureImage(robot_view) → 사진
- ③ 관제 → work_assembly : JudgeAssembly(단계 ID, 사진) → GPT-4o → 결과
+ ③ 관제 → work_assembly : JudgeAssembly(단계 ID, 사진) → 설정된 판정기 → 결과
  ④ 관제가 결정: PASS 다음 단계(마지막이면 종료) / FAIL 고칠 점 안내 / UNSURE 다시 확인
 ```
+- 기본 완료 판정은 SmolVLM2다. YOLO와 GPT-4o는 명시적으로 선택할 수 있다. `/work/assembly/stage`는 선택형 관측 토픽이다.
 - **단계는 관제만 넘긴다.** work_assembly 는 사진 1장을 판단만 하고 다른 노드를 부르지 않는다.
-- PASS 가 아니면 같은 단계에서 DONE 을 다시 받는다. 촬영·API·형식 오류도 통과시키지 않고 `UNSURE` 로 다룬다.
+- PASS 가 아니면 같은 단계에서 DONE 을 다시 받는다. 촬영·추론·형식 오류도 통과시키지 않고 `UNSURE` 로 다룬다.
 - 조립 시작 상태도 같은 방법으로 확인한다 (`recipe.yaml start.id`).
 - **조립 중에는 로봇이 조립 촬영 자세(`view_assembly`)에서 지켜본다.** 작업자가 공구를 달라고 하거나 정리하면 그 일을 하고 다시 그 자세로 돌아간다
   (다음 작업이 남아 있으면 마지막 작업이 끝난 뒤. 공구를 못 찾아도 돌아가고, 로봇 문제로 멈추면 움직이지 않는다). `control.yaml assembly.stay_in_view`.
@@ -196,14 +198,14 @@
 
 ## 좌표
 - 로봇 base 기준, 길이 mm, 각도 deg. 자세는 두산 posx `[x, y, z, a, b, c]` (ZYZ). 변환은 `work_common/geometry.py` 만 쓴다.
-- `yaw_deg`: 손잡이 → 머리 방향, base +X 에서 반시계 `[0, 360)`. `heading_known=false` 면 집을 수는 있지만 걸 수 없다. 지금 비전(`pca_grasp`)은 손잡이 쪽을 못 정하면 그 공구를 결과에서 빼므로 작업대(`table_scan`) 결과는 항상 `true` 다 (뺀 공구는 정리하지 않고 작업대에 남는다. 자주 생기면 그때 예외 처리를 더한다).
+- `yaw_deg`는 손잡이에서 머리 방향으로 잰 base +X 기준 반시계 각도입니다. 탑뷰 스캔의 좌표는 촬영 위치를 고르는 데 사용합니다. 작업대 파지는 손목 재측정의 방향과 파지점이 유효해야 진행합니다.
 - **잡을 때 머리가 손목 카메라 반대쪽(TCP −Y)을 향한다** (RG2 손가락은 TCP X 로 벌어지므로 로봇은 TCP +X 를 `yaw_deg` − 90° 로 맞춘다, `robot.yaml table.yaw_offset_deg`). 그래서 집은 뒤 고리는 항상 카메라 쪽이고, 걸기 자세(`hang_view`, TCP +Y = 위)에서 고리가 위로 오는 고정 동작이다.
 - **`point_mm` 의 z:** 손목 카메라는 depth 로 잰 공구 표면, 고정 카메라(top_view)는 작업대 윗면(`table_z_mm`). 잡는 높이는 로봇이 정한다.
 - **posx·`capture_posx`·핸드아이는 모두 로봇에 설정한 같은 TCP 기준이다.** 플랜지 기준 핸드아이는 `T_tcp_cam = inv(T_flange_tcp) @ T_flange_cam` 으로 바꿔서 넣는다.
-- **트레이 안의 공구는 집거나 정리하지 않는다** (트레이 칸 영역, base 좌표라 어떤 카메라에도 적용). 공구 중심이나 잡을 점이 트레이 안이면 뺀다.
+- 트레이 점유로 놓는 자리를 선택하지 않습니다. 방금 건넨 공구는 `fetch.handed_radius_mm` 판정 범위 안에서 재파지를 제한합니다.
 - 그리퍼 값은 `robot.yaml grip.<공구>`: `width_mm`(잡는 부분 폭 = 잡았을 때 측정되는 폭), `open_mm`(다가가기 전 벌림, 폭 + 20), `command_mm`(보내는 폭, 공구보다 좁게), `force_n`.
-- 비전은 잡을 점과 방향만 주고(PCA, `grasp_offset_mm` 은 null 유지), 접근 자세·TCP 오프셋·높이는 로봇이 정한다. 방향을 모르는 공구는 좌표를 내지 않는다.
-- 좌표가 NaN 이거나 작업영역 밖이면 움직이지 않는다 (`robot.yaml workspace_mm`). 이동 **경로**는 검사하지 않는다.
+- 비전은 잡을 점과 방향만 주고(PCA, `grasp_offset_mm` 은 null 유지), 접근 자세·TCP 오프셋·높이는 로봇이 정한다.
+- 좌표가 NaN 이거나 작업영역 밖이면 움직이지 않는다 (`robot.yaml workspace_mm`). MoveIt을 쓰는 큰 이동은 설정된 계획 장면과 관절 한계를 적용합니다.
   비전이 잰 점 중 TCP 가 직접 가지 않는 것(타공판 공구 중앙, `ring_mm`·`pin_mm`)은 y, z 만 검사하고, 그걸로 계산한 TCP 자세는 로봇 코드가 `check_pose` 로 검사한다.
 
 ## 카메라
@@ -214,6 +216,7 @@
 | `board_check` | 후크 점유·공구 종류 | `side_view` (`home`) |
 | `table_scan` | 작업대 공구 찾기 | `top_view` (`home`) |
 | `hook_refine` | 타공판에서 꺼내기 전 잡을 점 (depth) | `robot_view` (`board`: 로봇이 후크 위치 + `robot.yaml board.view_x_mm` 로 계산) |
+| `table_refine` | 작업대 공구 손목 정밀 파지 측정 | `robot_view` (`table`) |
 | `hang_check` | 걸기 직전 고리·걸쇠 (`LocateHang`) | `robot_view` (자세는 로봇이 후크 좌표 + `robot.yaml hang_view` 로 계산) |
 | `assembly` | 조립 확인 사진 | `robot_view` (`view_assembly`) |
 

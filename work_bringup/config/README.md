@@ -1,4 +1,4 @@
-# 설정 (config v0.4)
+# 설정 파일과 현장 확인
 
 ## 원칙
 - **매번 바뀌는 좌표는 config 에 없다.** 공구·후크·고리·걸쇠 위치는 비전이 재서 메시지로 보낸다.
@@ -10,9 +10,9 @@
 | 파일 | 담당 | 들어 있는 것 |
 |---|---|---|
 | `robot.yaml` | 로봇 | 연결·속도, 그리퍼, 작업영역, 공구별 그리퍼 값(`grip`), 꺼내기 거리(`board`), 걸기 촬영 자세(`hang_view`) |
-| `poses.yaml` | 로봇 | 고정 자세 3개 (`home`, `view_assembly`, `tray`) |
+| `poses.yaml` | 로봇 | 고정 자세 (`home`, `view_assembly`, `tray`, `hang_via`) |
 | `calib/robot_view_hand_eye.yaml` | 로봇 (읽는 쪽은 비전) | 손목 카메라 핸드-아이 |
-| `cameras.yaml` | 비전 | 카메라 토픽·보정, 후크 영역, 트레이 칸 크기, 비전 전용 공구 값 |
+| `cameras.yaml` | 비전 | 카메라 토픽·보정, 후크 영역, 작업대 겹침 판정, 걸기 설정 |
 | `calib/top_view_homography.yaml` | 비전 | top_view 보정 |
 | `tools.yaml` | 공통 | 공구 이름(4종), 음성 이름 |
 | `board.yaml` | 공통 (비전이 실측) | 후크 4곳 `H01~H04` 와 고정 위치 `[x, y, z]` |
@@ -31,14 +31,14 @@
 ### 채울 값
 | 값 | 상태 | 무엇 | 비어 있으면 |
 |---|---|---|---|
-| `robot.yaml hang_view.offset_mm` | ⚠️ | 걸기 촬영 자세 = 후크 위치(`board.yaml`) + 이 값. 처음 값 `[-250, 0, 0]`. 손목 depth 가 잘 재지는 거리(`view_x_mm` 근처)로 맞추는 것을 권장 | 정리(걸기) 안 함 |
-| `robot.yaml hang_view.abc_deg` | ⚠️ | 그 자세의 방향 (ZYZ). 처음 값 `[0, 90, 0]` (그리퍼가 판(+x)을 향함). 저속으로 확인하고 고리·걸쇠가 한 화면에 들어오게 조정 | 〃 |
-| `poses.yaml home` | ⬜ | top_view·side_view 시야 밖 자세 | 후크 확인·작업대 찾기 전에 못 비켜서 그 작업이 멈춤 |
-| `poses.yaml view_assembly` | ⬜ | 조립 확인 손목 카메라 자세 (조립 중 머무는 자리) | 조립 판단 안 됨 |
+| `robot.yaml hang_view.offset_mm` | ⚠️ | 걸기 촬영 자세 = 후크 위치(`board.yaml`) + 이 값. 현재 설정 `[-112, 0, -120]`. 손목 depth 가 잘 재지는 거리(`view_x_mm` 근처)로 맞추는 것을 권장 | 정리(걸기) 안 함 |
+| `robot.yaml hang_view.abc_deg` | ⚠️ | 그 자세의 방향 (ZYZ). 현재 설정 `[0, 90, 90]` (그리퍼가 판(+x)을 향함). 저속으로 확인하고 고리·걸쇠가 한 화면에 들어오게 조정 | 〃 |
+| `poses.yaml home` | ✅ 입력 | top_view·side_view 시야 밖 자세 | 후크 확인·작업대 찾기 전에 못 비켜서 그 작업이 멈춤 |
+| `poses.yaml view_assembly` | ✅ 입력 | 조립 확인 손목 카메라 자세 (조립 중 머무는 자리) | 조립 판단 안 됨 |
 | `robot.yaml grip.<공구>.command_mm` | ⚠️ | 잡을 때 보내는 폭 = 폭 − 10. 실제로 잡아 보고 조정 | — |
 | `calib/robot_view_hand_eye.yaml` | ⚠️ | 통합 후 비전 좌표와 티칭 자세를 2~3곳 비교 | — |
 
-이미 채운 값: `workspace_mm`, `poses.yaml tray`, `grip`(폭·벌림·힘), `board.view_x_mm`(450, 손목 depth 측정 위치), `board.abc_deg`(⚠️ 가정 `[0, 90, 0]`, 판을 향함), `board.approach_mm`(100, 잡으러 들어가는 거리), `board.lift_mm`(30),
+이미 채운 값: `workspace_mm`, `poses.yaml tray`, `grip`(폭·벌림·힘), `board.view_x_mm`(700, 손목 depth 측정 위치), `board.abc_deg`(⚠️ 설정 `[0, 90, 90]`, 판을 향함), `board.approach_mm`(100, 잡으러 들어가는 거리), `board.lift_mm`(30),
 `gripper.host`(192.168.1.1, 툴체인저 Modbus TCP, port 502), `tcp_name`·`tcp_z_mm`(Pegboard_RG2_v1, 208.4), `tool_weight_name`·`tool_weight_kg`·`tool_cog_mm`(Tool Weight, 1.53 kg, [13.52, 79.74, 0.12] mm, 1차 펜던트 값 · 같은 장착). TCP · 툴은 goal 마다 확인하고 다르면 다시 건다
 
 > **왜 `hang_view` 가 필요한가:** 걸 때 로봇은 공구를 쥔 채 후크 앞으로 가서 손목 카메라로 고리·걸쇠를 본다.
@@ -52,7 +52,7 @@
 | wrench | 26 | 46 | 16 | 20 |
 | cutter | 29 | 49 | 19 | 20 |
 
-### 고칠 코드 (`work_robot/dsr_motion_template.py` → 팀원 DsrMotion)
+### 연결된 로봇 구현 (`work_robot/dsr_motion.py`)
 `motion.py` 함수 이름·인자가 바뀌었다. 후크 티칭 자세는 없다.
 
 | 이전 | 지금 | 할 일 |
@@ -78,7 +78,7 @@
 | `cameras.yaml top_view.table_z_mm` | ✅ 27.2 실측 | 작업대 윗면의 **base z (mm)**. TCP(Z 208.4 설정)를 작업대 윗면에 대고 펜던트의 z 를 읽는다. top_view 좌표의 z 는 이 값 (잡는 높이는 로봇이 정함) | 〃 |
 | `cameras.yaml tools.<공구>.grasp_offset_mm` | ✅ null 유지 | PCA 방식에서는 쓰지 않는다. **값을 넣으면 그 공구 좌표를 내지 않는다** | — |
 | `cameras.yaml robot_view.depth_scale_m` | ⚠️ | 0.001. cobot_camera 실행 로그 값과 같은지 확인 | — |
-| `cameras.yaml hang.*` | ⚠️ 임시값 | 걸기(LocateHang, Hang v4) 설정. `ring_plane_tcp`·`pin.protrusion_mm` 실측 후 `validated`·`rectified_rgb` 를 `true` 로. 코드 기본값은 `work_vision/hang_settings.py` | 걸기 '준비 안 됨' → 정리 안 함 (공구를 집기 전에 멈춤) |
+| `cameras.yaml hang.*` | ✅ 입력 | 현재 `validated: true`, `rectified_rgb: true`. 카메라·후크 배치를 바꾸면 가림·보정·걸기를 현장에서 다시 확인 | 걸기 '준비 안 됨' → 정리 안 함 (공구를 집기 전에 멈춤) |
 
 이미 채운 값: `robot_view.ignore_roi`, `tools.<공구>.handle_end`, `min_confidence`(0.5)
 
@@ -90,7 +90,7 @@
 - `InspectBoard` 는 후크마다 점유·공구 종류를 보고, 그 후크의 `board.yaml` 고정 위치를 `HookState.point_mm` 에 붙여 준다
   (위치가 없거나 공구 종류를 모르면 `has_point=false`).
 - 꺼낼 때 잡을 점은 `LocateTools(robot_view)`(과정 `hook_refine`)가 그 후크 앞 depth 측정 위치에서 손목 depth 로 잰다.
-- PCA: 방향(손잡이·머리)을 모르는 공구는 좌표를 내지 않는다 (커터 포함. 예외 처리는 추후).
+- 정리 후보는 손목 정밀 측정에서 손잡이 방향과 파지 조건을 확인합니다. 방향을 모르면 공구를 작업대에 둡니다.
 - 모델 클래스(`Cutter`, `Wrench`, `Screwdriver`, `Hammer`)는 detector 가 자동으로 소문자로 바꿔 `tools.yaml` 키와 맞춘다.
   모델을 다시 학습하거나 이름을 바꿀 필요 없다. **detector 를 교체해도 이 규칙을 유지**한다.
 - 걸기 모델 클래스 `pin`, `ring` 은 그대로 쓴다.
