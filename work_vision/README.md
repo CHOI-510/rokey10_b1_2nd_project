@@ -1,42 +1,23 @@
 # work_vision — 비전
 
-## 손 전달 깊이: RGB 손바닥 우선 선택
+## 손 전달 깊이: 관제 경유 MediaPipe
 
-`LocateHandDepth`는 같은 시각으로 정렬된 손목 RGB·Depth를 사용합니다.
-`hand_mask.py`가 MediaPipe 랜드마크의 손목·네 손가락 뿌리로 손바닥 다각형을 만들고,
-`hand_depth.py`의 `palm_xyz()`가 그 영역 안의 깊이만 손 후보로 사용합니다.
-다각형은 랜드마크 기반 관심 영역이며 픽셀 단위의 손 분할이나 물체 식별을 보장하지는 않습니다.
+실제 모드에서 관제는 `CaptureHandFrame`으로 정렬된 RGB-D를 비전에 보관하고,
+RGB PNG를 `work_hand`의 `LocatePalmMask`에 전달한 뒤 같은 토큰과 촬영 시각의 마스크를
+`MeasureHandFrame`으로 전달합니다. 비전은 `palm_xyz()`로 동일 프레임의 XYZ를 측정합니다.
+비전과 관제는 3프레임·0.5초·10mm 조건을 확인하고, 기존 `LocateHandDepth`로 최종 결과를 1회 확정합니다.
 
-- 목표 탑뷰 XY 주변에서 RGB 손바닥 후보가 정확히 하나일 때만 측정합니다.
-- 손바닥 영역 밖의 가까운 공구·물체는 손 깊이 후보와 기존 25mm 가림 검사에서 제외합니다.
-- 손 영역 안을 가리는 가까운 깊이는 여전히 거부합니다. 실제 가림을 무시하고 뒤의 깊이를 손으로 추정하지 않습니다.
-- 손 미검출·복수 후보·깊이 결측·최소 촬영 거리(250mm 이하)·높이 제한·시간에 따른 흔들림 검사는 유지합니다.
-- 최소 3프레임·0.5초 동안 안정된 최신 관측 좌표와 원본 시각을 반환합니다.
-- RGB 모델 초기화 실패는 `NOT_IMPLEMENTED`, 모델 실행 오류는 `INTERNAL`, 유효한 손 깊이가 없으면 `NO_DEPTH`로 구분합니다.
-  이때 RGB를 생략하고 주변 물체의 깊이로 대체하지 않습니다.
+- 토큰은 작업 ID와 영상 시각에 묶이고 한 번만 사용하며 1.5초 이내의 프레임만 허용합니다.
+- 기존 손바닥 후보 선택, 7×7/30픽셀 가림 검사, 높이·최소 거리·좌표 변환 조건은 유지합니다.
+- 마스크 없음, 복수 후보, 오래된 프레임, 추론 실패 시 깊이만으로 손을 추정하지 않습니다.
+- 손바닥 중앙 12px 반경의 깊이 지지율 65%, 중앙 P90-P10 20mm 이하를 추가 검사합니다. 동일 RGB의 공구 모델 마스크는 2px 확장해 제외하고 중앙 겹침은 거부합니다.
+- 랜드마크 다각형과 공구 모델은 픽셀 단위 물체 식별을 보장하지 않습니다. 미검출 공구와 손이 동일 깊이에 있는 경우에는 완전한 구별이 불가능하므로 실기 검증이 필수입니다.
 
-실행 전 **비전 노드의 Python**에 MediaPipe가 설치되어 있어야 합니다. 손 검출 노드의 가상환경과
-비전 노드의 Python은 다를 수 있습니다. launch의 `vision_python` 인자로 MediaPipe와 공구 검출 의존성이
-함께 설치된 Python을 지정할 수 있습니다.
+**비전 노드의 Python에는 MediaPipe 또는 hand_landmarker.task가 필요하지 않습니다.**
+`handoff_model`과 `handoff_python`은 `work_hand`에만 사용합니다. `vision_python`은 기존 YOLO 환경을 사용합니다.
+로봇의 경로·힘·충돌 검사와 동작 제한은 변경하지 않습니다. 실제 손·공구 가림 및 정렬은 실기 검증이 필요합니다.
 
-`handoff_model`을 지정하면 work_hand와 work_vision에 동일한 모델 경로를 전달합니다.
-생략하면 `WORK_HAND_MODEL`, 그마저 없으면 `~/models/hand_landmarker.task`를 사용합니다.
-모델 준비 방법은 `work_hand/README.md`를 참고합니다. work_hands 설치나 실행은 필요하지 않습니다.
-
-```bash
-export WORK_HAND_MODEL="$HOME/models/hand_landmarker.task"
-# 이후 기존 ros2 launch 명령을 같은 터미널에서 실행한다.
-```
-
-이 변경은 손 깊이 측정 후보의 선택 방식입니다. 로봇의 경로·힘·충돌 검사나 동작 제한을 해제하지 않습니다.
-실제 손·공구 가림과 핸드아이·RGB-Depth 정렬 조건은 실물에서 확인해야 합니다.
-
-회귀 테스트는 저장소 루트에서 ROS와 최신 `work_interfaces`를 빌드하고 source한 상태로 실행합니다.
-
-```bash
-PYTHONPATH="work_vision:work_common:$PYTHONPATH" python3 -m pytest \
-  work_vision/test/test_hand_depth.py work_vision/test/test_hand_mask.py -q
-```
+최신 인터페이스 빌드 및 source 후 `colcon test --packages-select work_hand work_vision work_control`로 검사합니다.
 
 카메라 3대(`top_view`, `side_view`, `robot_view`)로 **후크 상태, 공구 위치, 사진**을 관제에 준다.
 관제가 서비스로 부를 때만 일한다. 로봇을 움직이거나 다른 파트를 부르지 않는다 (손목 카메라 촬영 자세는 관제가 먼저 로봇을 보낸다).

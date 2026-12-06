@@ -15,7 +15,8 @@ curl -fL https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_la
 ```
 
 모델 경로 우선순위는 `model_path` (통합 launch의 `handoff_model`) > `WORK_HAND_MODEL` > 기본 경로입니다.
-통합 launch에서는 `handoff_model`을 손목 RGB-D 검출에도 전달합니다.
+MediaPipe는 `work_hand`에서만 실행합니다. `LocatePalmMask` 서비스는 관제가 전달하는 손목 RGB PNG 한 장에서 손 검출 상태, 단일 손바닥 중심 및 마스크(이진 PNG)를 산출합니다.
+탑뷰 서비스와 동일한 모델 인스턴스를 사용하며, 별도의 FastAPI 영상 조회는 하지 않습니다.
 FastAPI 영상 공급과 ROS 서비스 의존성은 그대로 유지합니다.
 
 ```text
@@ -79,7 +80,7 @@ source install/local_setup.bash
 2. 받은 `CompressedImage`를 `view_id=top_view`와 함께 `/work/hand/locate` (`work_interfaces/srv/LocateHand`)에 넘깁니다. 응답의 `stamp`는 입력 영상의 촬영 시각입니다.
 3. 서비스가 FastAPI에서 사이드·손목 최신 JPEG를 병렬로 가져와 탑뷰와 함께 검출합니다.
 4. `success`, `found`, `palm_open`, `has_point`가 모두 참이면 `point_mm[:2]`를 접근용 XY로 읽습니다. `pixel_uv`는 탑뷰의 손목과 네 손가락 뿌리 랜드마크 평균입니다. 좌표는 카메라 간 평균하지 않습니다.
-5. 관제에서 정한 접근 높이와 손목 카메라의 깊이로 후속 동작을 진행합니다. `point_mm[2]`는 서비스 형식에 포함된 보정 평면의 높이(`table_z_mm`)입니다. 실제 손 높이는 기존 LocateHandDepth에서 확인합니다.
+5. 관제에서 정한 접근 높이와 손목 카메라의 깊이로 후속 동작을 진행합니다. `point_mm[2]`는 서비스 형식에 포함된 보정 평면의 높이(`table_z_mm`)입니다. 실제 손 높이는 `CaptureHandFrame` → `LocatePalmMask` → `MeasureHandFrame` → `LocateHandDepth`로 확인합니다.
 
 탑뷰에 손이 보이지 않으면 `success=true, found=false`입니다. 탑뷰 손은 있지만 통합 조건이 충족되지 않으면
 픽셀만 반환하고 `palm_open=false, has_point=false`입니다. `palm_open=true`는 여러 카메라에서 손가락 펼침을
@@ -121,7 +122,7 @@ source install/local_setup.bash
 - 복수 손 검출 시 좌표를 반환하지 않습니다. 탑뷰 자체가 모호하면 `found=false`, 보조 영상만 모호하면 탑뷰 픽셀은 남지만 `has_point=false`입니다.
 - 촬영 시각이 0이거나 잘못된 요청은 INVALID_REQUEST로 반환합니다. 응답 stamp는 원본 영상과 같습니다.
 - work_hand는 요청당 카메라별 한 프레임을 처리합니다. 기존 관제가 서비스 요청을 반복하여 XY 정지를 확인하는 계약은 유지합니다. 이 패키지는 카메라를 직접 열거나 이동 요청을 보내지 않습니다.
-- 손목 카메라의 정밀 XYZ는 관제가 호출한 비전의 LocateHandDepth가 측정합니다. 촬영 자세 이동과 전달은 관제가 호출한 로봇의 HandOff(APPROACH/TRANSFER)가 담당합니다.
+- 손목 카메라의 정밀 XYZ는 관제가 호출한 비전의 MeasureHandFrame이 측정하고 LocateHandDepth가 확정합니다. 촬영 자세 이동과 전달은 관제가 호출한 로봇의 HandOff(APPROACH/TRANSFER)가 담당합니다.
 
 ### 단위 테스트 (ROS 없이)
 

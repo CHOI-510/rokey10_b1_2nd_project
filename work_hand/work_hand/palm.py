@@ -5,6 +5,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .hand_mask import palm_polygon
+
 
 @dataclass(frozen=True)
 class Palm:
@@ -112,6 +114,22 @@ class PalmDetector:
         if not candidates:
             return None
         return max(candidates, key=lambda candidate: candidate[0])[1]
+
+    def detect_masks(self, bgr):
+        """Reuse the same IMAGE-mode model; preserve all visible palm candidates."""
+        height, width = bgr.shape[:2]
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        result = self.landmarker.detect(self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb))
+        # Do not silently discard an invalid candidate or replace it with another hand.
+        count = len(result.hand_landmarks)
+        if count != 1:
+            return count, None, None
+        points = [(p.x * width, p.y * height) for p in result.hand_landmarks[0]]
+        mask = palm_polygon(points, (height, width))
+        center = palm_center(points, width, height)
+        if center is None:
+            raise ValueError("invalid palm center")
+        return count, mask, center
 
     def close(self):
         self.landmarker.close()

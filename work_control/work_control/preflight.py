@@ -26,10 +26,13 @@ from .startup import POINT_POSES
 
 REQUIRED = ('robot', 'board_check', 'table_scan')
 HANDOFF_ENDPOINTS = (names.CAPTURE_IMAGE, names.LOCATE_HAND_XY, names.LOCATE_HAND_DEPTH, names.HANDOFF)
+REAL_HANDOFF_ENDPOINTS = (names.CAPTURE_IMAGE, names.LOCATE_HAND_XY, names.CAPTURE_HAND_FRAME,
+                          names.LOCATE_PALM_MASK, names.MEASURE_HAND_FRAME, names.LOCATE_HAND_DEPTH, names.HANDOFF)
 
 
-def missing_handoff(io):
-    return [name for name in HANDOFF_ENDPOINTS if not io.ready(name)]
+def missing_handoff(io, mode='fake'):
+    endpoints = REAL_HANDOFF_ENDPOINTS if mode == 'real' else HANDOFF_ENDPOINTS
+    return [name for name in endpoints if not io.ready(name)]
 
 
 def item(name, problems=(), warnings=(), required=False):
@@ -85,7 +88,7 @@ class Preflight:
         robot = self.robot()
         items = [robot, *self.vision(), self.voice(), self.config()]
         if self.node.handoff_enabled:
-            missing = missing_handoff(self.node.io)
+            missing = missing_handoff(self.node.io, self.node.mode)
             items.append(item('handoff', [f'연결 없음: {", ".join(missing)}'] if missing else []))
         return items
 

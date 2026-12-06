@@ -17,9 +17,10 @@ from work_common.config import Config
 from work_common.errors import ErrorCode
 from work_common.geometry import homography_apply
 from work_common.types import Origin
-from work_interfaces.srv import LocateHand
+from work_interfaces.srv import LocateHand, LocatePalmMask
 
 from .palm import AmbiguousHands, PalmDetector
+from .palm_service import locate_palm_mask
 from .camera_client import CameraClient
 from .multiview import Observation, VIEWS, fuse
 
@@ -73,6 +74,8 @@ class WorkHand(Node):
             self.detector = PalmDetector(model_path, min_hand, min_handedness, reject_multiple)
             self.fetch_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix='hand-camera')
             self.create_service(LocateHand, names.LOCATE_HAND_XY, self.locate)
+            # The default mutually-exclusive callback group serializes both model users.
+            self.create_service(LocatePalmMask, names.LOCATE_PALM_MASK, self.locate_palm_mask)
         except Exception:
             self.destroy_node()
             raise
@@ -151,6 +154,9 @@ class WorkHand(Node):
         response.has_point = True
         response.point_mm = [float(xy[0]), float(xy[1]), self.plane_z_mm]
         return response
+
+    def locate_palm_mask(self, request, response):
+        return locate_palm_mask(self, request, response)
 
     def observe(self, view, image, captured_at):
         """동일 검출기로 순서대로 처리하며 카메라별 오류와 복수 손을 구분한다."""

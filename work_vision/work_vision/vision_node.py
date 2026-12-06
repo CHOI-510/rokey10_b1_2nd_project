@@ -21,8 +21,9 @@ from work_common.node_base import WorkNode, run_node
 from work_common.qos import STATUS_QOS
 from work_common.types import Origin
 from work_interfaces.msg import GraspTarget, HookState, ViewCheck
-from work_interfaces.srv import CaptureImage, CheckVision, InspectBoard, LocateHang, LocateTools, LocateHandDepth
-from .hand_depth import HandDepth
+from work_interfaces.srv import (CaptureImage, CheckVision, InspectBoard, LocateHang, LocateTools,
+                                 LocateHandDepth, CaptureHandFrame, MeasureHandFrame)
+from .hand_frames import HandFrames
 
 from .hang_settings import hang_ready
 from .board import hook_states
@@ -78,15 +79,17 @@ class VisionNode(WorkNode):
         if (isinstance(self.geometry.get('robot_view'), DepthGeometry)
                 and self.hub.cfg.get('robot_view', {}).get('depth')):
             try:
-                self.hand_depth = HandDepth(self)
+                self.hand_depth = HandFrames(self)
                 self.create_service(LocateHandDepth, names.LOCATE_HAND_DEPTH, self.hand_depth.locate, callback_group=g)
+                self.create_service(CaptureHandFrame, names.CAPTURE_HAND_FRAME, self.hand_depth.capture, callback_group=g)
+                self.create_service(MeasureHandFrame, names.MEASURE_HAND_FRAME, self.hand_depth.measure, callback_group=g)
             except (KeyError, TypeError, ValueError, OSError) as error:
                 self.event(f'hand depth unavailable: {error}', 'WARN', 'VISION')
         self.event(f'vision ready camera={mode} tool_model={self.tool_det.ready} '
                    f'hang_model={self.hang_det.ready} geometry={list(self.geometry)}')
 
     def destroy_node(self):
-        """실행기가 서비스 콜백을 마친 뒤 손목 검출 모델을 정리한다."""
+        """실행기가 서비스 콜백을 마친 뒤 보관된 RGB-D를 정리한다."""
         if getattr(self, 'hand_depth', None) is not None:
             self.hand_depth.close()
         return super().destroy_node()

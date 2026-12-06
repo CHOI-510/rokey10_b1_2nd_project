@@ -22,7 +22,7 @@ def run(ctx):
     name = ctx.tool_name(tool)
     cfg = ctx.cfg.control['fetch']
     to_hand = ctx.job.payload.get('handoff', False)
-    if to_hand and (missing := missing_handoff(ctx.io)):
+    if to_hand and (missing := missing_handoff(ctx.io, ctx.node.mode)):
         ctx.announce('손 전달에 필요한 노드가 아직 연결되지 않았어요.')
         hold(f'handoff_not_ready: {", ".join(missing)}')
     for place in ctx.world.search_order(tool):

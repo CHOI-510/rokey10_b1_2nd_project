@@ -29,6 +29,7 @@ vision:
   min_confidence: 0.5          # 관제가 받아들이는 비전 결과 신뢰도 하한
 timeouts_s:
   service: 8.0                 # 비전·점검 응답. cameras.yaml 의 settle_s(udp 는 2.5) + frame_timeout_s + 추론 시간보다 길어야 함
+  handoff_depth: 5.0           # 손목 RGB-D -> 손 마스크 -> XYZ 반복 전체 예산 (초)
   service_discovery: 2.0
   move_to: 30.0
   pick_place: 90.0

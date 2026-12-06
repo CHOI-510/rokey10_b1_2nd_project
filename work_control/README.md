@@ -120,7 +120,7 @@ cd ~/cobot2_ws/src/work_project && python3 -m pytest -q work_control/test work_f
 | 2. 공구를 집고 쥔 채 HOME 도착 | 관제 → 로봇 | `/work/robot/handoff`의 `HandOff(PICK_HOME)`. 관제는 성공 후 같은 job ID로 `HANDOFF_READY` 작업 이벤트 발행 |
 | 3. HOME 이후 탑뷰 사진에서 손 XY 계산 | 관제 → 비전·손 | `/work/vision/capture_image` → `/work/hand/locate` (`LocateHand`). 입력 사진과 같은 촬영 시각 및 성공·손 검출·펴짐·좌표 플래그 확인 |
 | 4. 공구를 쥔 채 손목 촬영 자세로 접근 | 관제 → 로봇 | `HandOff(APPROACH)`에 base XY(mm)를 전달. 결과의 실제 TCP 자세 `reached_posx`를 다음 단계에 사용 |
-| 5. 손목 RGB-D로 손 XYZ 확정 | 관제 → 비전 | `/work/vision/locate_hand_depth` (`LocateHandDepth`). XY와 도착 자세로 접근 이후의 새 프레임에서 유효하고 안정적인 base XYZ(mm) 및 촬영 시각 반환 |
+| 5. 손목 RGB-D로 손 XYZ 확정 | 관제 → 비전·손·비전 | `CaptureHandFrame` → `LocatePalmMask` → `MeasureHandFrame` 반복. 동일 프레임 토큰·시각 및 3표본/0.5초/10mm 안정성 검증 → 기존 LocateHandDepth로 최종 확정 |
 | 6. 공구 전달·인수 확인·복귀 | 관제 → 로봇 | `HandOff(TRANSFER)`에 XYZ와 촬영 시각 전달. 로봇은 손·경로가 여전히 유효한지 확인하고 인수를 확인한 뒤 그리퍼를 열고 복귀. 관제는 성공과 `received=true` 이후에만 전달 완료를 기록 |
 
 각 단계는 같은 `job_id`로 연결합니다. 단계별 센서 유효성 및 로봇 작업영역 판단은 해당 노드가 맡습니다. 실기에서 여러 PC를 쓰면 카메라와 ROS 노드의 시각을 동기화하세요. 새 서비스나 Action이 연결되지 않으면 시작 점검의 `handoff`에 표시되고 손 전달 요청은 파지 전에 종료됩니다. HOME 이후 측정이나 전달이 실패하면 관제는 다음 작업을 멈추고 기존 복구 절차를 사용합니다.
@@ -133,9 +133,9 @@ TRANSFER 하강 중 아래 세 경우는 로봇이 그리퍼를 열지 않고 �
 
 관제는 이 응답을 받으면 탑뷰로 손 XY를 다시 찾고(`locate_hand_xy`) → APPROACH → 손목 뎁스(`locate_hand_depth`) → TRANSFER를 다시 실행합니다. 3번 연속 실패하면 로봇은 공구를 쥔 채 HOME에 있고 작업은 `HOLD(pause)`로 멈춥니다. HOME 복귀를 확인하지 못했거나 다른 코드(안전 정지 등)로 실패하면 재시도하지 않고 바로 `HOLD`합니다.
 
-MediaPipe는 탑뷰 XY를 계산하는 `work_hand`에서 실행합니다. 손목 깊이 서비스는 관제가 넘긴 탑뷰 XY와 실제 도착 자세를 기준으로 정렬된 RGB-D를 측정합니다. 작업대·공구 높이와 쥔 공구 가까이의 표면을 제외하고, 탐색 범위에서 폭과 깊이가 유효한 후보 하나가 여러 프레임에서 안정적일 때 좌표를 반환합니다. 깊이로 찾은 표면의 형상만으로 손을 식별할 수 없으므로 실기에서는 손을 내미는 높이와 배경 물체, 공구 가림 조건을 검증해야 합니다.
+MediaPipe는 `work_hand`에서만 실행합니다. 관제는 동일 손목 RGB-D의 RGB와 마스크를 중계하며, 비전은 기존 깊이·가림·좌표 검사를 수행합니다. 실제 모드에서 기존 LocateHandDepth와 새 서비스 세 개가 시작 점검과 FETCH 전 점검에 포함됩니다. `timeouts_s.handoff_depth`는 전체 반복 예산(기본 5초)입니다. 호출 실패, 오래된 시각, 토큰 불일치 및 안정성 부족 시 HOLD하며 깊이만으로 대체하지 않습니다.
 
-실기 통합 시 비전 담당은 `LocateHandDepth`, 로봇 담당은 `HandOff` 서버를 제공해야 합니다. 손 담당이 다른 PC에서 `work_hand`를 띄우면 관제 PC에는 `handoff:=true`를 사용합니다. 같은 PC에서 띄우려면 `handoff_hand:=true`와 `handoff_model`, 필요하면 `handoff_python`도 지정합니다.
+실기 통합 시 비전은 `CaptureHandFrame`, `MeasureHandFrame`, `LocateHandDepth`, 손은 `LocateHand` 및 `LocatePalmMask`, 로봇은 `HandOff`를 제공해야 합니다. 손 담당이 다른 PC에서 `work_hand`를 띄우면 관제 PC에는 `handoff:=true`를 사용합니다. 같은 PC에서 띄우려면 `handoff_hand:=true`와 `handoff_model`, 필요하면 `handoff_python`도 지정합니다. 모든 PC의 인터페이스를 동일 버전으로 빌드하고 시계를 동기화합니다.
 
 장비 없이 순서를 확인할 때는 아래처럼 실행합니다. `scenario:=no_hand`, `fist`, `hand_no_depth`, `hand_not_received`로 중단 경로를 확인할 수 있습니다. `handoff_retry`(첫 하강만 실패 → 재시도에서 전달), `handoff_retry_fail`(매번 실패 → 3회 뒤 HOLD)로 재시도 경로를 확인합니다.
 

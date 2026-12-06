@@ -1,0 +1,255 @@
+"""Capture and consume one synchronized wrist RGB-D pair, without MediaPipe or ROS client calls."""
+import math
+import threading
+import time
+from dataclasses import dataclass
+from uuid import uuid4
+
+import cv2
+import numpy as np
+from sensor_msgs.msg import CompressedImage
+from work_common.errors import ErrorCode
+from work_common.stamps import to_ns
+from work_common.types import Origin
+from .cameras import FrameError
+from .hand_depth import finite, palm_xyz, wrist_transform, stable_xyz
+from .hand_surface import validate_surface, exclude_tool_masks
+
+MAX_FRAME_AGE_S = 1.5
+
+
+@dataclass(frozen=True)
+class SavedFrame:
+    job_id: str
+    view_id: str
+    token: str
+    frame: object
+    saved_at: float
+
+
+def decode_masks(messages, frame):
+    if len(messages) > 2:
+        raise ValueError('at most two palm masks are supported')
+    masks = []
+    for msg in messages:
+        if (msg.format != 'png' or not msg.data
+                or to_ns(msg.header.stamp) != to_ns(frame.header.stamp)
+                or msg.header.frame_id != frame.header.frame_id):
+            raise ValueError('palm mask header or format mismatch')
+        mask = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_UNCHANGED)
+        if (mask is None or mask.dtype != np.uint8 or mask.shape != frame.color.shape[:2]
+                or not np.all((mask == 0) | (mask == 255)) or not mask.any()):
+            raise ValueError('aligned binary palm PNG required')
+        masks.append(mask == 255)
+    return masks
+
+
+class HandFrames:
+    def __init__(self, node):
+        self.node = node
+        self.lock = threading.Lock()
+        # Bounded memory: one pending token, consumed exactly once or replaced/expired.
+        self.pending = None
+        self.session = None
+        robot = node.cfg.load('robot')
+        table = robot['table']
+        handoff = robot.get('handoff') or {}
+        table_z = float(node.cfg.cameras['top_view']['table_z_mm'])
+        min_hand = float(handoff.get('min_hand_above_table_mm', 10.))
+        if not math.isfinite(min_hand) or min_hand <= 0:
+            raise ValueError('invalid minimum hand height above table')
+        self.min_z = table_z + min_hand
+        self.tool_gap = float(handoff.get('tool_below_mm', table['grasp_dz_mm'])) + float(handoff.get('min_gap_mm', 60.))
+        if not math.isfinite(self.min_z) or not math.isfinite(self.tool_gap) or self.tool_gap <= 0:
+            raise ValueError('invalid hand depth height limits')
+
+    @staticmethod
+    def fail(res, code, reason):
+        res.origin = Origin.REAL.value
+        res.success, res.error_code, res.reason = False, int(code), reason
+        return res
+
+    def fresh(self, frame):
+        stamp = to_ns(frame.header.stamp)
+        age = (self.node.get_clock().now().nanoseconds - stamp) / 1e9
+        return stamp > 0 and 0 <= frame.header.stamp.nanosec < 1_000_000_000 and 0 <= age <= MAX_FRAME_AGE_S
+
+    def capture(self, req, res):
+        n = self.node
+        res.origin = Origin.REAL.value
+        if req.view_id != 'robot_view' or not req.job_id or not 0 <= req.settled_at_ns <= req.after_ns:
+            return self.fail(res, ErrorCode.INVALID_REQUEST, 'robot_view, job_id and valid after_ns required')
+        if not self.lock.acquire(blocking=False):
+            return self.fail(res, ErrorCode.INVALID_REQUEST, 'hand frame request already active')
+        try:
+            self.pending = None
+            if req.after_ns == req.settled_at_ns:
+                self.session = {"key": (req.job_id, req.view_id, req.settled_at_ns),
+                                "samples": [], "pose": None, "xy": None, "stamp": None,
+                                "reason": "INSUFFICIENT_DEPTH: no samples", "last_capture": req.after_ns}
+            elif (self.session is None or self.session["key"] != (req.job_id, req.view_id, req.settled_at_ns)
+                  or self.session["last_capture"] != req.after_ns):
+                return self.fail(res, ErrorCode.STALE_FRAME, "capture sequence mismatch")
+            now = n.get_clock().now().nanoseconds
+            if req.after_ns > now:
+                return self.fail(res, ErrorCode.STALE_FRAME, 'capture after_ns is in the future')
+            # Settle once after APPROACH; repeating the full delay per sample
+            # can make the existing <=1 s inter-frame stability limit impossible.
+            delay = n.settle_s if req.after_ns == req.settled_at_ns else 0.0
+            after = max(req.after_ns + 1, now + int(delay * 1e9))
+            try:
+                frame = n.hub.wait(req.view_id, after, delay + n.frame_timeout_s, True)
+            except FrameError as e:
+                return self.fail(res, e.code, e.reason)
+            if to_ns(frame.header.stamp) < after or not self.fresh(frame):
+                return self.fail(res, ErrorCode.STALE_FRAME, 'old or future RGB-D frame')
+            if frame.depth is None or frame.depth.shape != frame.color.shape[:2]:
+                return self.fail(res, ErrorCode.NO_DEPTH, 'aligned RGB-D required')
+            try:
+                ok, data = cv2.imencode('.png', frame.color)
+            except cv2.error as e:
+                return self.fail(res, ErrorCode.INTERNAL, str(e))
+            if not ok or not self.fresh(frame):
+                return self.fail(res, ErrorCode.STALE_FRAME if ok else ErrorCode.INTERNAL, 'RGB encoding failed or frame expired')
+            token = uuid4().hex
+            # CameraHub.wait returns a new Frame with independently decoded arrays.
+            self.pending = SavedFrame(req.job_id, req.view_id, token, frame, time.monotonic())
+            self.session["last_capture"] = to_ns(frame.header.stamp)
+            res.frame_token = token
+            res.image = CompressedImage(header=frame.header, format='png', data=data.tobytes())
+            res.success, res.error_code = True, int(ErrorCode.OK)
+            return res
+        finally:
+            self.lock.release()
+
+    def measure(self, req, res):
+        res.origin = Origin.REAL.value
+        if not self.lock.acquire(blocking=False):
+            return self.fail(res, ErrorCode.INVALID_REQUEST, 'hand frame request already active')
+        try:
+            saved = self.pending
+            if (saved is None or not req.frame_token or req.frame_token != saved.token
+                    or req.job_id != saved.job_id or req.view_id != saved.view_id):
+                return self.fail(res, ErrorCode.STALE_FRAME, 'unknown, replaced or consumed hand frame token')
+            self.pending = None  # consume before all further validation (including invalid masks)
+            frame = saved.frame
+            stamp = to_ns(frame.header.stamp)
+            if (to_ns(req.stamp) != stamp or not 0 <= req.stamp.nanosec < 1_000_000_000
+                    or time.monotonic() - saved.saved_at > MAX_FRAME_AGE_S or not self.fresh(frame)):
+                return self.fail(res, ErrorCode.STALE_FRAME, 'hand frame stamp mismatch or expired')
+            try:
+                xy = finite(req.xy_mm, 2)
+                pose = finite(req.capture_posx, 6)
+                geo = self.node.geometry.get(req.view_id)
+                if geo is None or not hasattr(geo, 'T_tcp_cam'):
+                    return self.fail(res, ErrorCode.NO_CALIBRATION, 'hand-eye calibration required')
+                transform = wrist_transform(pose, geo.T_tcp_cam)
+                max_z = pose[2] - self.tool_gap
+                if max_z <= self.min_z:
+                    raise ValueError('capture pose leaves no hand depth height range')
+                masks = decode_masks(req.palm_masks, frame)
+                session = self.session
+                if session is None or session["key"][:2] != (req.job_id, req.view_id):
+                    raise ValueError("measurement session mismatch")
+                if session["pose"] is None:
+                    session["pose"], session["xy"] = pose.copy(), xy.copy()
+                elif not (np.array_equal(pose, session["pose"]) and np.array_equal(xy, session["xy"])):
+                    raise ValueError("measurement pose or XY changed")
+                if req.palm_status not in (0, 1, 2, 3) or len(masks) != int(req.palm_status == 1):
+                    raise ValueError("palm status/mask count mismatch")
+            except (ValueError, TypeError, cv2.error) as e:
+                return self.fail(res, ErrorCode.INVALID_REQUEST, str(e))
+            res.stamp = frame.header.stamp
+            def reject(reason):
+                session["samples"].clear()
+                session["reason"] = reason
+                self.log(reason, req.job_id)
+                res.success, res.error_code, res.reason = True, int(ErrorCode.OK), reason
+                return res
+            if req.palm_status != 1:
+                return reject({0: "PALM_NOT_DETECTED", 2: "MULTIPLE_HANDS", 3: "INVALID_PALM"}[req.palm_status])
+            try:
+                center = finite(req.center_uv, 2)
+                mask = validate_surface(frame, masks[0], center, transform, self.min_z, max_z)
+                # Keep the original closer-depth guard on the unmodified palm first.
+                palm_xyz(frame, xy, transform, self.min_z, max_z, palm_masks=[mask])
+                if not self.node.tool_det.ready:
+                    return self.fail(res, ErrorCode.NOT_IMPLEMENTED, 'tool_model not loaded for handoff')
+                try:
+                    tools = self.node.tool_det.run(frame.color)
+                except Exception as e:
+                    return self.fail(res, ErrorCode.INTERNAL, 'handoff tool inference failed: ' + str(e))
+                mask = exclude_tool_masks(mask, center, [d.mask for d in tools])
+                validate_surface(frame, mask, center, transform, self.min_z, max_z)
+                point = palm_xyz(frame, xy, transform, self.min_z, max_z, palm_masks=[mask])
+                # A depth-only match elsewhere in the polygon must not replace its center.
+                camera_point = np.linalg.inv(transform) @ np.r_[point, 1.]
+                K = np.asarray(frame.K).reshape(3, 3)
+                pixel = (K @ camera_point[:3])[:2] / camera_point[2]
+                if np.linalg.norm(pixel - center) > 25.:
+                    raise ValueError("PALM_OCCLUDED: depth point far from palm center")
+            except (ValueError, cv2.error) as e:
+                reason = str(e)
+                if not reason.startswith(("PALM_OCCLUDED", "INSUFFICIENT_DEPTH")):
+                    reason = ("PALM_OCCLUDED: " if "obscured" in reason or "multiple" in reason else
+                              "PALM_NOT_DETECTED: " if "no RGB palm" in reason else "INSUFFICIENT_DEPTH: ") + reason
+                return reject(reason)
+            if not self.fresh(frame):
+                return self.fail(res, ErrorCode.STALE_FRAME, 'hand frame expired during measurement')
+            samples = session["samples"]
+            if samples and (stamp <= samples[-1][0] or stamp-samples[-1][0] > 1_000_000_000
+                            or any(np.linalg.norm(point-q)>10. for _,q in samples)):
+                samples.clear()
+                self.log("UNSTABLE_PALM: sample gap or position changed", req.job_id)
+            samples.append((stamp, point))
+            samples[:] = [s for s in samples if stamp-s[0] <= 2_000_000_000]
+            session["stamp"] = frame.header.stamp
+            session["reason"] = "UNSTABLE_PALM: insufficient stable samples"
+            res.success, res.error_code, res.valid = True, int(ErrorCode.OK), True
+            res.stable = stable_xyz(samples) is not None
+            res.point_mm = point.tolist()
+            return res
+        finally:
+            self.lock.release()
+
+    def log(self, reason, job_id):
+        if hasattr(self.node, 'event'):
+            self.node.event(reason, 'WARN', 'HANDOFF', job_id)
+
+    def locate(self, req, res):
+        """Original public service finalizes only the current measured sequence, once."""
+        res.origin = Origin.REAL.value
+        with self.lock:
+            session = self.session
+            if session is None or session["key"][:2] != (req.job_id, req.view_id):
+                reason = 'INSUFFICIENT_DEPTH: no matching wrist sequence'
+                self.log(reason, req.job_id)
+                return self.fail(res, ErrorCode.NO_DEPTH, reason)
+            incomplete = self.pending is not None
+            self.session = self.pending = None
+            reason = session["reason"]
+            if incomplete or (session["stamp"] is not None and to_ns(session["stamp"]) != session["last_capture"]):
+                session["samples"].clear()
+                if incomplete:
+                    reason = "INSUFFICIENT_DEPTH: last capture not measured"
+            if session["pose"] is not None and not (np.array_equal(req.capture_posx, session["pose"])
+                                                      and np.array_equal(req.xy_mm, session["xy"])):
+                reason = 'INVALID_REQUEST: final XY or pose mismatch'
+                self.log(reason, req.job_id)
+                return self.fail(res, ErrorCode.INVALID_REQUEST, reason)
+            point = stable_xyz(session["samples"])
+            stamp = session["stamp"]
+            if point is not None and stamp is not None:
+                ns = to_ns(stamp)
+                age = (self.node.get_clock().now().nanoseconds - ns) / 1e9
+                if ns > session["key"][2] and 0 <= age <= MAX_FRAME_AGE_S:
+                    res.success, res.error_code = True, int(ErrorCode.OK)
+                    res.stamp, res.point_mm = stamp, point.tolist()
+                    return res
+                reason = 'UNSTABLE_PALM: final sample expired'
+            self.log(reason, req.job_id)
+            return self.fail(res, ErrorCode.NO_DEPTH, reason)
+
+    def close(self):
+        with self.lock:
+            self.pending = self.session = None
