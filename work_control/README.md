@@ -133,7 +133,7 @@ TRANSFER 하강 중 아래 세 경우는 로봇이 그리퍼를 열지 않고 �
 
 관제는 이 응답을 받으면 탑뷰로 손 XY를 다시 찾고(`locate_hand_xy`) → APPROACH → 손목 뎁스(`locate_hand_depth`) → TRANSFER를 다시 실행합니다. 3번 연속 실패하면 로봇은 공구를 쥔 채 HOME에 있고 작업은 `HOLD(pause)`로 멈춥니다. HOME 복귀를 확인하지 못했거나 다른 코드(안전 정지 등)로 실패하면 재시도하지 않고 바로 `HOLD`합니다.
 
-MediaPipe는 `work_hand`에서만 실행합니다. 관제는 동일 손목 RGB-D의 RGB와 마스크를 중계하며, 비전은 기존 깊이·가림·좌표 검사를 수행합니다. 실제 모드에서 기존 LocateHandDepth와 새 서비스 세 개가 시작 점검과 FETCH 전 점검에 포함됩니다. `timeouts_s.handoff_depth`는 전체 반복 예산(기본 5초)입니다. 호출 실패, 오래된 시각, 토큰 불일치 및 안정성 부족 시 HOLD하며 깊이만으로 대체하지 않습니다.
+MediaPipe는 `work_hand`에서만 실행합니다. 관제는 동일 손목 RGB-D의 RGB와 마스크를 중계하며, 비전은 기존 깊이·가림·좌표 검사를 수행합니다. 실제 모드에서 기존 LocateHandDepth와 새 서비스 세 개가 시작 점검과 FETCH 전 점검에 포함됩니다. `timeouts_s.handoff_depth`는 전체 반복 예산(기본 8초, 최종 검증 1초 포함)입니다. 프레임 유효시간 1.5초와 표본 안정성 조건은 그대로 유지합니다. NO_FRAME·NO_DEPTH·STALE_FRAME 응답은 연속 3회 실패 시 측정을 종료하며, 실패한 표본 및 이전 표본은 폐기합니다. 서비스 시간 초과·연결 실패·응답 토큰 불일치 시 HOLD하며 깊이만으로 대체하지 않습니다. 최종 좌표는 관제와 비전 양쪽이 안정성을 확인한 경우에만 사용합니다.
 
 실기 통합 시 비전은 `CaptureHandFrame`, `MeasureHandFrame`, `LocateHandDepth`, 손은 `LocateHand` 및 `LocatePalmMask`, 로봇은 `HandOff`를 제공해야 합니다. 손 담당이 다른 PC에서 `work_hand`를 띄우면 관제 PC에는 `handoff:=true`를 사용합니다. 같은 PC에서 띄우려면 `handoff_hand:=true`와 `handoff_model`, 필요하면 `handoff_python`도 지정합니다. 모든 PC의 인터페이스를 동일 버전으로 빌드하고 시계를 동기화합니다.
 

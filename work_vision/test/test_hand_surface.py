@@ -46,3 +46,20 @@ def test_tool_over_center_rejected():
     f,m,t = fixture(); tool = np.zeros_like(m); tool[48:52,48:52] = True
     with pytest.raises(ValueError, match='PALM_OCCLUDED'):
         exclude_tool_masks(m,[50,50],[tool])
+
+
+def test_mask_and_depth_support_use_original_disk():
+    f,m,t = fixture()
+    # 75% mask coverage, 75% of that mask has depth: not 65% of whole disk.
+    yy, xx = np.ogrid[:100, :100]
+    disk = (xx-50)**2 + (yy-50)**2 <= 12**2
+    m[disk & (xx < 46)] = False
+    f.depth[disk & (xx > 54)] = 0
+    with pytest.raises(ValueError, match='INSUFFICIENT_DEPTH'):
+        validate_surface(f,m,[50,50],t,100,230)
+
+
+def test_near_foreground_below_depth_cutoff_is_occlusion():
+    f,m,t = fixture(); f.depth[46:55,46:55] = 225
+    with pytest.raises(ValueError, match='PALM_OCCLUDED'):
+        validate_surface(f,m,[50,50],t,100,230)

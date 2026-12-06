@@ -17,24 +17,33 @@ def validate_surface(frame, mask, center, transform, min_z, max_z):
     core = (xx-u)**2 + (yy-v)**2 <= CENTER_RADIUS_PX**2
     if np.count_nonzero(core & mask) < MIN_CENTER_SUPPORT * np.count_nonzero(core):
         raise ValueError('PALM_OCCLUDED: insufficient central mask area')
+    # Support is relative to the ORIGINAL disk, not the remaining mask.
+    # Otherwise 65% mask coverage * 65% depth coverage admits only 42%.
+    required = MIN_CENTER_SUPPORT * np.count_nonzero(core)
     core &= mask
-    valid = core & np.isfinite(depth) & (depth > 250.) & (depth <= 1500.)
-    if np.count_nonzero(valid) < MIN_CENTER_SUPPORT * np.count_nonzero(core):
-        raise ValueError('INSUFFICIENT_DEPTH: central palm depth missing or too close')
-    r, c = np.nonzero(valid)
+    # Check foreground even below the 250 mm usable-depth cutoff. A close
+    # tool must not disappear merely because its depth cannot be used for XYZ.
+    observed = core & np.isfinite(depth) & (depth >= 100.) & (depth <= 1500.)
+    r, c = np.nonzero(observed)
     z = depth[r,c]
     K = np.asarray(frame.K, dtype=float).reshape(3,3)
+    if not np.isfinite(K).all() or K[0,0] <= 0 or K[1,1] <= 0:
+        raise ValueError('INSUFFICIENT_DEPTH: invalid intrinsics')
     x, y = (c-K[0,2])*z/K[0,0], (r-K[1,2])*z/K[1,1]
     base_z = transform[2,0]*x + transform[2,1]*y + transform[2,2]*z + transform[2,3]
-    # Reject substantial central occlusion, including two separated in-band surfaces.
-    allowed = (base_z > min_z) & (base_z <= max_z)
-    if np.any(base_z > max_z):
+    # Reject substantial central foreground, including too-close samples.
+    foreground_points = (base_z > max_z) | (z <= 250.)
+    if np.any(foreground_points):
         foreground = np.zeros(depth.shape, np.uint8)
-        foreground[r[base_z > max_z], c[base_z > max_z]] = 1
+        foreground[r[foreground_points], c[foreground_points]] = 1
         support = cv2.boxFilter(foreground, cv2.CV_32F, (7,7), normalize=False, borderType=cv2.BORDER_CONSTANT)
         if np.max(support) >= 30:
             raise ValueError('PALM_OCCLUDED: nearer surface in central palm')
-    if np.count_nonzero(allowed) < MIN_CENTER_SUPPORT * np.count_nonzero(core):
+    usable = z > 250.
+    if np.count_nonzero(usable) < required:
+        raise ValueError('INSUFFICIENT_DEPTH: central palm depth missing or too close')
+    allowed = usable & (base_z > min_z) & (base_z <= max_z)
+    if np.count_nonzero(allowed) < required:
         raise ValueError('PALM_OCCLUDED: central surface outside safe hand height')
     lo, hi = np.percentile(z[allowed], [10,90])
     if hi-lo > MAX_CENTER_SPREAD_MM:
