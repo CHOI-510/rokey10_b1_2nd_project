@@ -35,7 +35,8 @@ def test_ppo_without_model_falls_back_to_direct():
 
 
 ACTIONS = np.array([(0, 0), (0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)], dtype=np.float32)
-REAL_Q = os.path.expanduser('~/Downloads/협동2/rokey2_hang_rl_handoff/models/q_learning_100mm_hook_eval2000.npz')
+from work_robot.correction import DEFAULT_HANDOVER_MODEL, DEFAULT_HANG_MODEL
+REAL_Q = str(DEFAULT_HANG_MODEL)
 
 
 def _toy_table(path):
@@ -73,12 +74,21 @@ def test_hang_qtable_moves_tool_toward_measured_offset(tmp_path):
     assert c.yz([], [0., 0.]) == [0., 0.]
 
 
-@pytest.mark.skipif(not os.path.exists(REAL_Q), reason='팀원 Q-table 없음')
 def test_hang_qtable_with_team_model():
-    c = HangCorrection('qtable', REAL_Q, limit_mm=100.)
+    c = HangCorrection('qtable', limit_mm=100.)                 # 모델 경로 없이 -> 함께 들어 있는 기본 모델
     assert c.mode == 'qtable'
     rng = np.random.default_rng(0)
     for d in rng.uniform(-12., 12., size=(200, 2)):
         out = c.yz([], list(d))
         assert abs(out[0] - d[0]) <= 2.5 and abs(out[1] - d[1]) <= 2.5, (d, out)     # 4 mm 격자라 직접 보정보다 최대 2 mm 거칠다
     assert c.yz([], [20., -15.]) == [20., -15.]                                    # 학습 범위(±12 mm) 밖은 직접 보정
+
+
+def test_bundled_models_exist():
+    assert DEFAULT_HANG_MODEL.exists() and DEFAULT_HANDOVER_MODEL.exists()
+
+
+def test_ppo_default_model_loads_when_sb3_installed():
+    pytest.importorskip('stable_baselines3')
+    c = ZCorrection('ppo')
+    assert c.mode == 'ppo' and abs(c.offset(40.)) <= 15.

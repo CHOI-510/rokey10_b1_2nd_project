@@ -7,6 +7,11 @@
 mode: none = 보정 없음, direct = clip(delta, ±limit), ppo = 전달본 PPO (stable_baselines3 필요, 없으면 direct 로 대체)
 """
 import math
+from pathlib import Path
+
+MODEL_DIR = Path(__file__).resolve().parent / 'rl_models'      # 팀원 전달본 복사 (README.md 참고)
+DEFAULT_HANDOVER_MODEL = MODEL_DIR / 'ppo_handover.zip'
+DEFAULT_HANG_MODEL = MODEL_DIR / 'q_learning_100mm_hook_eval2000.npz'
 
 
 class ZCorrection:
@@ -18,7 +23,7 @@ class ZCorrection:
         if self.mode == 'ppo':
             try:
                 from stable_baselines3 import PPO
-                self.model = PPO.load(model_path, device='cpu')
+                self.model = PPO.load(str(model_path or DEFAULT_HANDOVER_MODEL), device='cpu')
             except Exception as e:      # 모델 · 패키지 없음 -> 직접 보정으로 (PPO 와 같은 입력 · 한계)
                 self.note = f'PPO 모델을 못 불러와 직접 보정으로 대체 ({type(e).__name__}: {e})'
                 self.mode = 'direct'
@@ -62,7 +67,7 @@ class HangCorrection:
         if self.mode == 'qtable':
             try:
                 import numpy as np
-                data = np.load(model_path, allow_pickle=False)
+                data = np.load(str(model_path or DEFAULT_HANG_MODEL), allow_pickle=False)
                 self.values, self.actions = data['values'], data['actions']
                 if self.values.shape != (self.STEPS + 1, 17, 17, 9) or self.actions.shape != (9, 2):
                     raise ValueError(f'모양이 다름 {self.values.shape} {self.actions.shape}')
