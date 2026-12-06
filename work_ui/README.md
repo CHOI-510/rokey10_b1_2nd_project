@@ -2,27 +2,11 @@
 
 작업자가 보는 웹 화면(태블릿·브라우저)과 그 뒤의 API 서버를 두는 폴더다. **ROS 패키지가 아니다** (`COLCON_IGNORE` 로 colcon 빌드에서 빠짐).
 
-> **지금 상태 (화면 모양만):** 웹의 STOP·재시작·`작업 완료`·`관리자 호출` 버튼과 음성 인식 결과는 **아직 관제에 연결되지 않았다** (화면 안에서만 바뀜).
-> 하단 **로키와 대화**(GPT-4o, Next.js `/api/chat`)는 최신 손 검출 결과를 참고해 답을 글로 보여 주며 로봇 명령을 보내지 않는다 ([my-next-app/README.md](my-next-app/README.md)).
-> FastAPI에는 카메라·헬스·손 검출 결과 경로가 있고, 아래 `/api/command`·`/api/stop`·상태 구독은 연결할 때 만들 설계다.
-> **연결 전까지 실물 시연의 정지는 관제 모니터(`admin_gui.py`)의 STOP 또는 펜던트 비상정지**로 한다.
-1차 프로젝트의 `box_ui` 와 같은 구조다 (웹 화면 `robot-ui` + FastAPI `robot-api`). 관제 모니터(관리자 화면)는 따로 있고 파이썬이다 (`work_control/admin_gui.py`).
+브라우저는 Next.js로 접속합니다. Next.js는 FastAPI를 통해 관제 상태·카메라 영상을 읽고, 작업 요청과 STOP을 보냅니다. FastAPI는 rosbridge로 ROS에 연결합니다. 채팅과 채팅 이력은 Next.js 서버가 처리합니다.
 
-```
-                 상태·명령·정지·기록 (HTTP)                 rosbridge WebSocket (ws://localhost:9090)
-브라우저 ────────────────────────▶ API 서버 (FastAPI) ─────────────────────────▶ rosbridge ──▶ 관제 (work_control)
-   │                                    │                                         (launch 가 같이 띄움)
-   │                                    └──── MongoDB ◀── db_node (work_database) ◀── 관제
-   │
-   └──── 카메라 영상 (HTTP JPEG) ──▶ Next.js 프록시 ──▶ FastAPI ──▶ rosbridge ──▶ 기존 ROS 카메라 토픽
-```
-
-- 유선 직접 UDP/무선 ROS 토픽 자동 선택과 카메라 공유 실행 절차: [fast_api/README.md](fast_api/README.md). 기존 관제 launch를 사용하며 기본 `topic` 모드는 관제가 허용하는 `/camera/.../compressed` 영상을 공유한다.
-- **브라우저는 API 서버하고만 이야기한다.** ROS(rosbridge)와 MongoDB 에 직접 붙지 않는다. API 서버가 rosbridge 로 관제와 이야기하고, DB 를 읽어 준다.
-- **API 서버는 관제하고만 이야기한다.** 로봇·비전·음성을 부르지 않는다 (rosbridge 에서도 막혀 있다, 아래 "rosbridge 에 열려 있는 것").
-- **API 서버는 관제 상태를 그대로 전달만 한다.** 상태를 고치거나 스스로 판단하지 않는다. 명령의 `source` 는 서버가 `'ui'` 로 고정한다.
-- **화면은 상태를 스스로 정하지 않는다.** 버튼을 눌렀다고 화면을 먼저 바꾸지 말고, 다음에 오는 상태를 그대로 보여 준다.
-- **STOP 은 다른 요청 뒤에 줄 서지 않게** 따로 엔드포인트를 두고 바로 rosbridge 서비스를 부른다. API 서버가 죽으면 웹 STOP 도 안 되므로, 아래 안전 규칙 2 의 경고(물리 비상정지)가 꼭 떠야 한다.
+- 웹 마이크 입력은 Whisper로 전사합니다. 관제가 명령으로 해석하지 못한 문장은 GPT-4o 일반 답변으로 이어집니다.
+- 관제 명령의 `source`는 FastAPI가 `ui`로 지정합니다. 브라우저는 ROS와 MongoDB에 직접 연결하지 않습니다.
+- 영상 전송, HTTP API, 환경변수는 [FastAPI README](fast_api/README.md)에 있습니다. 채팅과 음성은 [Next.js README](my-next-app/README.md)를 참고합니다.
 
 ## 관제 모니터와 나누는 일
 
@@ -35,17 +19,24 @@
 | 켜기 | `rosbridge:=true` (기본) + API 서버 + 웹 서버 | `gui:=true` (기본) |
 
 ## 실행
-```bash
-sudo apt install ros-jazzy-rosbridge-suite                 # 한 번만
-ros2 launch work_bringup system.launch.py                  # rosbridge 9090 이 같이 뜬다 (fake 모드)
-ros2 launch work_bringup system.launch.py rosbridge_port:=9191   # 포트 바꾸기 / rosbridge:=false 로 끄기
-```
-- rosbridge 가 설치돼 있지 않으면 launch 가 알리고 나머지는 그대로 띄운다.
-- API 서버(`robot-api`)와 웹 서버(`robot-ui`)는 따로 실행한다. 실행 방법·환경변수는 프로젝트를 만들면서 이 README 에 적는다.
-- API 서버는 **관제 PC 에서** 실행한다 (rosbridge 에 `ws://localhost:9090` 으로 붙는다). Docker 로 띄우면 호스트의 9090 에 닿게 한다 (`network_mode: host` 등, 1차 `compose.yaml` 참고).
-- 태블릿은 관제 PC 와 같은 네트워크에서 웹 서버·API 서버 포트로 붙는다. 방화벽에서 그 포트만 연다. **9090 은 밖에 열 필요가 없다.**
-- 화면 시험에 좋은 fake 상황: `scenario:=judge_fail`(조립 실패 안내), `scenario:=pendant_estop`(펜던트 비상정지),
-  `scenario:=camera_down`(시작 점검 실패로 멈춤). 전체 목록은 `work_fake/work_fake/fake_world.py` 맨 위.
+
+1. [공용 launch](../README.md#실행) 또는 `system.launch.py mode:=fake`로 관제와 rosbridge를 실행합니다.
+2. 별도 터미널에서 FastAPI를 실행합니다.
+
+   ```bash
+   cd ~/ws_work/src/work_project/work_ui/fast_api/src/fast_api
+   uv run fastapi dev
+   ```
+
+3. 다른 터미널에서 Next.js를 실행합니다. 최초 설치에서는 `npm ci`를 먼저 실행합니다.
+
+   ```bash
+   cd ~/ws_work/src/work_project/work_ui/my-next-app
+   npm run dev
+   ```
+
+기본 주소는 웹 `http://localhost:3000`, FastAPI `http://127.0.0.1:8000`, rosbridge `ws://localhost:9090`입니다.
+Next.js 서버에서 백엔드 주소를 바꿀 때는 `FASTAPI_URL`을 설정합니다.
 
 ## API 서버가 할 일 (FastAPI)
 1차 `box_ui/robot-api` 와 같은 방식이다 (rosbridge 를 구독해 마지막 상태를 들고 있다가 HTTP 로 준다). 다른 점은 아래 굵은 글씨.
@@ -53,10 +44,9 @@ ros2 launch work_bringup system.launch.py rosbridge_port:=9191   # 포트 바꾸
 | 엔드포인트 | 하는 일 |
 |---|---|
 | `GET /api/status` | 마지막 `ControlStatus` + **`age_s`**(서버가 그 상태를 받은 지 몇 초) + **`announce`** `{seq, text}`. 브라우저는 **0.5초마다** 부른다 |
-| `GET /api/status/stream` (권장, 선택) | 같은 내용을 SSE 로 바뀔 때마다 보냄. 있으면 폴링 대신 쓴다 (안내 자막이 늦지 않게) |
 | `POST /api/command` | `{command, item_id, text}` → `/work/job_command` 를 `source:'ui'` 로 호출, 응답(`accepted`, `reply`, `job_id`, `reason`)을 그대로 돌려줌 |
 | `POST /api/stop` | `/work/emergency_stop` `{source:'ui', reason:'button'}` 호출. **1.5초 안에 받은 `accepted` 를 그대로 돌려줌**, 못 받으면 `accepted:false` |
-| `GET /api/results`, `GET /api/logs` | MongoDB `task_results`, `event_logs` 조회 (아래 "작업 기록") |
+| `GET /api/cameras`, `GET /api/cameras/{camera}/frame` | 카메라 상태·JPEG |
 | `GET /health` | 서버 생존 + rosbridge 연결 여부 |
 
 - **`age_s` 는 서버 시계로 잰다.** 태블릿과 관제 PC 시계가 달라도 되게, 브라우저가 `stamp` 를 자기 시계와 비교하지 않는다.
@@ -77,7 +67,7 @@ rosbridge 에는 로그인이 없다. 그래서 launch 가 **화면에 필요한
 | 서비스 | `/work/emergency_stop` | `work_interfaces/srv/EmergencyStop` | 정지 (`source: 'ui'`) |
 
 로봇 Action, 관제 신호(heartbeat), 비전, 노드 파라미터는 쓸 수 없다. 다른 것이 필요하면 관제 담당과 상의해서 목록에 넣는다.
-9090 을 시연 네트워크에 열지 않으면 이 다섯 가지도 API 서버만 쓸 수 있다.
+9090 을 시연 네트워크에 열지 않으면 웹 서버와 FastAPI를 통해 접속하도록 구성한다.
 
 ## 꼭 지킬 안전 규칙 두 개
 관제 모니터와 같은 기준이다 (`work_common/work_common/ui_contract.py`). 값이나 문구를 바꾸면 거기도 같이 바꾼다.
@@ -91,7 +81,7 @@ rosbridge 에는 로그인이 없다. 그래서 launch 가 **화면에 필요한
 그리고 **STOP 버튼은 언제나 눌리게 둔다** (`allowed_commands` 에 없어도, 연결이 끊겨도). 확인 창 없이 바로 보낸다.
 
 ## 보여 줄 것 (`ControlStatus`)
-화면이 쓰는 실시간 값은 전부 이 메시지 하나에 있다 (`work_interfaces/msg/ControlStatus.msg`). rosbridge 는 필드 이름을 그대로 JSON 으로 주고, API 서버는 그대로 전달한다. 새로 추가할 필드(카메라·음성·단계 진행·조립 안내)는 `docs/UI_HANDOFF.md` 3장.
+화면이 쓰는 실시간 값은 전부 이 메시지 하나에 있다 (`work_interfaces/msg/ControlStatus.msg`). rosbridge 는 필드 이름을 그대로 JSON 으로 주고, API 서버는 그대로 전달한다. 카메라와 음성은 별도 API 경로에서 처리한다.
 
 | 필드 | 뜻 | 화면 |
 |---|---|---|
@@ -145,107 +135,17 @@ rosbridge 에는 로그인이 없다. 그래서 launch 가 **화면에 필요한
   (`reply`: `queued` / `started` / `duplicate` / `rejected` / `done` / `parsing`)
 - `CONFIRM_STEP` 은 관제 모니터 전용이다. 작업자 화면에 두지 않는다 (API 서버도 막고, 보내도 관제가 거절한다).
 
-## 코드 예
-구조만 보여 주는 예다. 1차 `robot-api/app/rosbridge.py`(websocket-client) 를 그대로 고쳐 써도 된다. 프레임워크와 디자인은 자유.
+## 코드 위치
 
-**API 서버 (FastAPI + roslibpy)**
-```python
-import threading, time
-import roslibpy
-from fastapi import FastAPI
+- FastAPI 라우터와 rosbridge 클라이언트는 [fast_api](fast_api/README.md)에 있습니다.
+- 브라우저용 상태·정지 프록시와 채팅·음성 경로는 [my-next-app](my-next-app/README.md)에 있습니다.
+- UI의 필드 및 경로를 확인할 때는 [UI 인수인계](../docs/UI_HANDOFF.md)를 참고합니다.
 
-ros = roslibpy.Ros(host='localhost', port=9090); ros.run()
-lock = threading.Lock()
-latest = {'status': None, 'at': 0.0, 'announce': {'seq': 0, 'text': ''}}
+## 작업·채팅 기록
 
-def on_status(msg):
-    with lock: latest['status'], latest['at'] = msg, time.monotonic()
-def on_announce(msg):
-    with lock: latest['announce'] = {'seq': latest['announce']['seq'] + 1, 'text': msg['data']}
-
-roslibpy.Topic(ros, '/work/control_status', 'work_interfaces/msg/ControlStatus').subscribe(on_status)
-roslibpy.Topic(ros, '/work/announce', 'std_msgs/msg/String').subscribe(on_announce)
-job_cmd = roslibpy.Service(ros, '/work/job_command', 'work_interfaces/srv/JobCommand')
-estop = roslibpy.Service(ros, '/work/emergency_stop', 'work_interfaces/srv/EmergencyStop')
-
-app = FastAPI()
-
-@app.get('/api/status')
-def status():
-    with lock:
-        age = time.monotonic() - latest['at'] if latest['at'] else None
-        return {'status': latest['status'], 'age_s': age, 'announce': latest['announce']}
-
-@app.post('/api/command')
-def command(body: dict):
-    if body.get('command') == 'CONFIRM_STEP':
-        return {'accepted': False, 'reason': '작업자 화면에서는 쓸 수 없는 명령'}
-    req = {'command': body.get('command', ''), 'item_id': body.get('item_id', ''),
-           'source': 'ui', 'text': body.get('text', '')}
-    return job_cmd.call(roslibpy.ServiceRequest(req), timeout=3)
-
-@app.post('/api/stop')
-def stop():
-    try:
-        res = estop.call(roslibpy.ServiceRequest({'source': 'ui', 'reason': 'button'}), timeout=1.5)
-        return {'accepted': bool(res['accepted'])}
-    except Exception:
-        return {'accepted': False}
-```
-
-**브라우저**
-```js
-const API = process.env.NEXT_PUBLIC_ROBOT_API_URL;     // 예: http://<관제 PC>:8000
-const STALE_S = 2, STOP_REPLY_MS = 2000;                // ui_contract.py 와 같은 값
-const STOP_FAILED = 'STOP 이 관제에 전달됐는지 확인하지 못했어요. 물리 비상정지를 누르세요!';
-let lastOkAt = 0, lastSeq = 0;
-
-setInterval(async () => {                               // 0.5초마다 상태
-  try {
-    const r = await (await fetch(`${API}/api/status`, { cache: 'no-store', signal: AbortSignal.timeout(1500) })).json();
-    lastOkAt = Date.now();
-    if (r.age_s == null || r.age_s > STALE_S) return renderDisconnected();   // 규칙 1: 관제가 죽음
-    render(r.status);
-    if (r.announce.seq !== lastSeq) { lastSeq = r.announce.seq; showCaption(r.announce.text); }
-  } catch { /* 아래에서 처리 */ }
-  if (Date.now() - lastOkAt > STALE_S * 1000) renderDisconnected();          // 규칙 1: API 서버가 죽음
-}, 500);
-
-export async function command(cmd, itemId = '', text = '') {
-  try {
-    const res = await (await fetch(`${API}/api/command`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: cmd, item_id: itemId, text }) })).json();
-    if (!res.accepted) showReason(res.reason);
-  } catch (e) { showReason(`관제에 보내지 못함: ${e}`); }
-}
-
-export async function stop() {                          // 규칙 2: STOP 확인
-  try {
-    const res = await (await fetch(`${API}/api/stop`, { method: 'POST', signal: AbortSignal.timeout(STOP_REPLY_MS) })).json();
-    if (!res.accepted) showAlarm(STOP_FAILED);
-  } catch { showAlarm(STOP_FAILED); }
-}
-```
-`work_interfaces` 를 빌드하고 `source install/setup.bash` 한 셸에서 launch 해야 rosbridge 가 이 메시지 타입을 안다.
-
-## 작업 기록 (MongoDB)
-지난 작업·로그는 DB 담당이 `work_database` 를 MongoDB 에 저장하게 바꾼 뒤 **같은 API 서버**로 읽는다.
-
-- **저장:** `work_database/work_database/storage_template.py` 의 `Storage.save(table, row)` 를 MongoDB 로 바꾼다
-  (`db[table].insert_one(row)`). `db_node.py` 는 그대로 둔다. 관제는 DB 를 기다리지 않으므로 DB 가 꺼져도 로봇은 돈다.
-- **컬렉션:** `task_results`(작업 하나가 끝날 때 1줄), `event_logs`(모든 노드의 로그). 필드는 `db_node.py` 의 `on_result`·`on_event`.
-  `task_results` 에는 시작 점검 줄(`kind: 'PREFLIGHT'`)도 있으니 작업 통계에서는 뺀다.
-- **조회:** API 서버에 `GET /api/results?from=…`, `GET /api/logs?…` 를 둔다. **DB 조회는 상태·명령·정지와 따로** (DB 가 느려도 STOP 이 막히지 않게, 동기 DB 호출이면 스레드에서).
-- **실시간 상태는 DB 를 거치지 않는다.** 상태·명령·정지는 언제나 rosbridge 로.
-- **접속 정보:** `MONGO_URI` 는 API 서버 환경변수에만 둔다 (`.env`, `.env.local` 은 git 에 올리지 않음). 브라우저 코드에 넣지 않는다.
-- 조립 판단 사진(`~/work_data/judge/`)은 work_assembly 가 파일로 남긴다. 화면에 보여 주려면 API 서버가 그 폴더를 읽는다
-  (손·얼굴이 나올 수 있어 저장소·외부에 올리지 않는다).
-
-## 폴더 규칙
-- 이 폴더의 `COLCON_IGNORE` 는 지우지 않는다 (지우면 colcon 이 웹 프로젝트를 ROS 패키지로 찾으려 한다).
-- 1차처럼 `robot-api/`(FastAPI), `robot-ui/`(웹) 두 폴더로 나눈다.
-- `node_modules/`, `.next/`, `__pycache__/`, 빌드 결과물, `.env*` 는 올리지 않는다 (루트 `.gitignore`).
-- 프로젝트를 만들면 이 README 에 설치·실행 방법(`uv run …`, `npm run dev` 등)과 필요한 환경변수를 적는다.
+`work_database`는 ROS의 `TaskResult`와 `LogEvent`를 받아 JSONL과 설정된 MongoDB에 저장합니다. FastAPI도 이벤트를 수집합니다.
+Next.js의 채팅 기록은 MongoDB의 `chat` 컬렉션을 사용합니다. 작업 결과 조회용 `/api/results`와 `/api/logs`는 현재 FastAPI 라우터에 없습니다.
+환경변수와 중복 저장 처리는 [DB README](../work_database/README.md)를 참고합니다.
 
 ## PR 전에 확인할 것
 - [ ] fake 로 조립 시작 → 다 했어 → 다음 단계 → 끝까지 화면이 따라오는지
@@ -265,7 +165,7 @@ export async function stop() {                          // 규칙 2: STOP 확인
 | 증상 | 원인 / 해결 |
 |---|---|
 | 계속 "연결 끊김", `age_s` 가 계속 커짐 | API 서버가 rosbridge 에 못 붙었거나 관제가 안 떴다. 관제 PC 에서 `ros2 topic echo /work/control_status` 로 상태가 나오는지, API 서버 로그에 rosbridge 연결이 됐는지 본다. Docker 면 9090 에 닿는지 |
-| 계속 "연결 끊김", `/api/status` 자체가 실패 | API 서버 주소(`NEXT_PUBLIC_ROBOT_API_URL`)·포트·방화벽·CORS |
+| 계속 "연결 끊김", `/api/status` 자체가 실패 | Next.js 서버의 FastAPI 주소(`FASTAPI_URL`)·포트·방화벽·CORS |
 | 구독은 되는데 메시지 타입 오류 | `work_interfaces` 를 빌드한 셸에서 launch 하지 않았다 |
 | 다른 토픽·서비스를 구독/호출하면 조용히 안 됨 | rosbridge 허용 목록 밖이다 (위 "rosbridge 에 열려 있는 것") |
 | 버튼을 눌러도 아무 일 없음 | `allowed_commands` 에 없는 명령이었거나 거절됨. 응답의 `reason`, 다음 상태의 `last_reason` 을 본다 |

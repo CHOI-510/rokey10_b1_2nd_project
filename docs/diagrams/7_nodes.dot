@@ -12,19 +12,20 @@ digraph N {
   TAB [label="브라우저\n(태블릿 · PC)", shape=oval, fillcolor="#F1EFE8", color="#5F5E5A", width=1.2];
 
   // ---------- 2열: 입출력 노드
-  VOICE [label=<<b>work_voice</b> · voice_node<br/><font point-size="10">마이크 → 문장 → 관제<br/>ParseCommand 서버 (키워드 → gpt-4o)<br/>STT · 해석은 OpenAI API</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
-  TTS   [label=<<b>work_tts</b> · tts_node<br/><font point-size="10">/work/announce → 스피커</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
+  VOICE [label=<<b>work_voice</b> · voice_node<br/><font point-size="10">문장 입력 → 관제<br/>ParseCommand 서버 (키워드 → gpt-4o)<br/>선택적으로 LLM 명령 해석</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
+  TTS   [label=<<b>work_tts</b> · tts_node<br/><font point-size="10">/work/announce → ROS 안내 로그</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
   GUI   [label=<<b>work_admin_gui</b> · admin_gui<br/><font point-size="10">관제 모니터 (tkinter, 카메라 미리보기)</font>>, fillcolor="#EEEDFE", color="#534AB7"];
-  API   [label=<<b>API 서버</b> (FastAPI, ROS 밖)<br/><font point-size="10">/api/status · command · stop<br/>기록은 MongoDB 에서 읽음</font>>, fillcolor="#E6F1FB", color="#185FA5"];
-  RB    [label=<<b>rosbridge_websocket</b> :9090 + rosapi<br/><font point-size="10">허용: 토픽 3 · 서비스 2</font>>, fillcolor="#E6F1FB", color="#185FA5"];
+  API   [label=<<b>API 서버</b> (FastAPI, ROS 밖)<br/><font point-size="10">/api/status · command · stop<br/>카메라 영상 · 이벤트 저장</font>>, fillcolor="#E6F1FB", color="#185FA5"];
+  RB    [label=<<b>rosbridge_websocket</b> :9090 + rosapi<br/><font point-size="10">관제 토픽 · 영상 · 서비스 2</font>>, fillcolor="#E6F1FB", color="#185FA5"];
 
   // ---------- 3열: 관제
   CTRL [label=<<b>work_control</b> · control_node<br/><font point-size="10">명령 입구 · 큐 · 작업 순서 · 시작 점검<br/>CHECKING → READY / BUSY /<br/>WAIT_WORKER / STOPPED</font>>, fillcolor="#EEEDFE", color="#534AB7", penwidth=2.2, width=3.0, height=1.3];
 
   // ---------- 4열: 파트 노드
   VIS  [label=<<b>work_vision</b> · vision_node<br/><font point-size="10">YOLO 검출 · PCA 파지점 · 후크 ROI</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
+  HAND [label=<<b>work_hand</b><br/><font point-size="10">MediaPipe · 손 XY · 손바닥 마스크</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
   ROB  [label=<<b>work_robot</b> · robot_node<br/><font point-size="10">Action 서버 · 관제 신호 감시<br/>안전 상태 · DsrMotion</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
-  ASM  [label=<<b>work_assembly</b> · assembly_node<br/><font point-size="10">조립 사진 → PASS / FAIL / UNSURE</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
+  ASM  [label=<<b>work_assembly</b> · assembly_node<br/><font point-size="10">SmolVLM2 기본 판정 → 결과</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
   DBN  [label=<<b>work_database</b> · db_node<br/><font point-size="10">결과 · 로그 저장</font>>, fillcolor="#E1F5EE", color="#0F6E56"];
   FAKE [label=<<b>work_fake_world</b> · fake_world<br/><font point-size="10">mode:=fake 에서 vision · robot · assembly 를<br/>같은 이름 · 같은 타입으로 대신</font>>, fillcolor="#FAEEDA", color="#BA7517", style="rounded,filled,dashed"];
 
@@ -34,13 +35,16 @@ digraph N {
   MG  [label=<<b>MoveIt move_group</b> /dsr01<br/><font point-size="10">moveit.launch.py · 계획 전용<br/>모델 m0609_gz (RG2 · 손목 카메라)</font>>, fillcolor="#F4F3EE", color="#888780"];
   RG2 [label=<<b>OnRobot RG2</b><br/><font point-size="10">Modbus TCP 502 (ROS 밖)</font>>, fillcolor="#F4F3EE", color="#888780"];
   AI  [label=<<b>OpenAI API</b><br/><font point-size="10">whisper-1 · gpt-4o (HTTPS)</font>>, fillcolor=white, color="#888780", style="rounded,dashed"];
-  MDB [label=<<b>MongoDB</b><br/><font point-size="10">task_results · event_logs</font>>, shape=cylinder, fillcolor="#E6F1FB", color="#185FA5"];
+  MDB [label=<<b>MongoDB</b><br/><font point-size="10">chat · task_results · event_logs</font>>, shape=cylinder, fillcolor="#E6F1FB", color="#185FA5"];
 
   {rank=same; W; OP; TAB;}
   {rank=same; VOICE; TTS; GUI; API;}
   {rank=same; RB; CTRL;}
-  {rank=same; VIS; ROB; ASM; DBN; FAKE;}
+  {rank=same; VIS; HAND; ROB; ASM; DBN; FAKE;}
   {rank=same; CAM; DSR; MG; RG2; AI; MDB;}
+
+  CTRL -> HAND [label="LocateHand · LocatePalmMask"];
+  HAND -> API [label="보조 JPEG", style=dotted];
 
   // 사람
   W -> VOICE [label="음성"];
@@ -70,6 +74,6 @@ digraph N {
   ROB -> MG  [label="큰 이동 경로 계획\nmove_action · 충돌 장면"];
   DSR -> MG  [label="/dsr01/joint_states", style=dashed, color="#888780"];
   ROB -> RG2 [label="잡기 · 폭", color="#888780", style=dotted];
-  ASM -> AI [label="사진 판단", color="#888780", style=dotted];
+  ASM -> AI [label="GPT-4o 선택 시", color="#888780", style=dotted];
   DBN -> MDB [label="insert", color="#888780"];
 }

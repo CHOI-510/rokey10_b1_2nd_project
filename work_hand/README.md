@@ -35,22 +35,22 @@ FastAPI 영상 공급과 ROS 서비스 의존성은 그대로 유지합니다.
 
 ## 빌드 및 실행
 
-아래 명령은 ROS 2 Jazzy와 기존 프로젝트 패키지가 설치된 `~/cobot2_ws`를 기준으로 합니다. MediaPipe는 ROS와 같은 Python 버전의 가상환경에 설치합니다.
+아래 명령은 ROS 2 Jazzy와 기존 프로젝트 패키지가 설치된 `~/ws_work`를 기준으로 합니다. MediaPipe는 ROS와 같은 Python 버전의 가상환경에 설치합니다.
 
 ```bash
-cd ~/cobot2_ws
+cd ~/ws_work
 source /opt/ros/jazzy/setup.bash
 source install/local_setup.bash
 colcon build --base-paths src/work_project/work_hand --packages-select work_hand --symlink-install
 source install/local_setup.bash
 
-python3 -m venv --system-site-packages .venv-work-hand
-.venv-work-hand/bin/python -m pip install -r src/work_project/work_hand/requirements.txt
-mkdir -p data
-curl -fL https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task -o data/hand_landmarker.task
+mkdir -p "$HOME/.venvs" "$HOME/models"
+python3 -m venv --system-site-packages "$HOME/.venvs/toolmate-hand"
+"$HOME/.venvs/toolmate-hand/bin/python" -m pip install -r src/work_project/work_hand/requirements.txt
+curl -fL https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task -o "$HOME/models/hand_landmarker.task"
 
-ros2 run --prefix "$PWD/.venv-work-hand/bin/python" work_hand work_hand --ros-args \
-  -p model_path:="$PWD/data/hand_landmarker.task" \
+ros2 run --prefix "$HOME/.venvs/toolmate-hand/bin/python" work_hand work_hand --ros-args \
+  -p model_path:="$HOME/models/hand_landmarker.task" \
   -p config_dir:="$PWD/src/work_project/work_bringup/config" \
   -p fastapi_url:=http://127.0.0.1:8000
 ```
@@ -127,7 +127,7 @@ source install/local_setup.bash
 ### 단위 테스트 (ROS 없이)
 
 ```bash
-cd ~/cobot2_ws/src/work_project/work_hand
+cd ~/ws_work/src/work_project/work_hand
 python -m unittest discover -s test -v
 ```
 

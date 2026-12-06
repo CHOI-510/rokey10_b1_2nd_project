@@ -112,7 +112,7 @@ cd ~/cobot2_ws/src/work_project && python3 -m pytest -q work_control/test work_f
 
 ## 손 전달 통합
 
-`system.launch.py handoff:=true`로 켜면 음성·GUI·CLI의 직접 공구 요청(`REQUEST_TOOL`)이 손 전달로 실행됩니다. 관제는 기존 FETCH 큐, 타공판·작업대 공구 탐색, 파지점 측정, STOP·복구를 사용합니다. 기본 실행과 조립 단계의 자동 공구 요청은 트레이로 전달합니다.
+공용 launch의 기본값 또는 `system.launch.py handoff:=true`로 켜면 음성·GUI·CLI의 직접 공구 요청(`REQUEST_TOOL`)이 손 전달로 실행됩니다. 관제는 기존 FETCH 큐, 타공판·작업대 공구 탐색, 파지점 측정, STOP·복구를 사용합니다. 기본 실행과 조립 단계의 자동 공구 요청은 트레이로 전달합니다.
 
 | 순서 | 담당 | ROS 2 계약 |
 |---|---|---|
@@ -125,7 +125,7 @@ cd ~/cobot2_ws/src/work_project && python3 -m pytest -q work_control/test work_f
 
 각 단계는 같은 `job_id`로 연결합니다. 단계별 센서 유효성 및 로봇 작업영역 판단은 해당 노드가 맡습니다. 실기에서 여러 PC를 쓰면 카메라와 ROS 노드의 시각을 동기화하세요. 새 서비스나 Action이 연결되지 않으면 시작 점검의 `handoff`에 표시되고 손 전달 요청은 파지 전에 종료됩니다. HOME 이후 측정이나 전달이 실패하면 관제는 다음 작업을 멈추고 기존 복구 절차를 사용합니다.
 
-TRANSFER 하강 중 아래 세 경우는 로봇이 그리퍼를 열지 않고 공구를 쥔 채 z `scan_z_mm`(320)까지 올라간 뒤 HOME으로 복귀하고 `HANDOFF_RETRY_READY`(28)로 응답합니다.
+TRANSFER 하강 중 아래 세 경우는 로봇이 그리퍼를 열지 않고 공구를 쥔 채 z `robot.yaml handoff.scan_z_mm`까지 올라간 뒤 HOME으로 복귀하고 `HANDOFF_RETRY_READY`(28)로 응답합니다.
 
 - 예상치 못한 접촉: 목표 높이 전에 외력 변화가 `contact_n`(5 N)을 넘음
 - 외력값을 읽을 수 없음: 내려가기 전에 못 읽었거나, 내려가는 중 3번 잇달아 못 읽음

@@ -53,6 +53,8 @@ src/fast_api/
 
 ## 실행
 
+공용 노트북의 운영 명령은 `work_ui/fast_api/src/fast_api`에서 `uv run fastapi dev`입니다. ROS는 [공용 노트북 launch](../../README.md#실행), 웹은 [Next.js 실행](../my-next-app/README.md#실행)을 사용합니다. 아래에는 영상 구성별 검증 절차도 포함되어 있습니다.
+
 아래 명령의 기준 디렉토리는 저장소 루트다. 각 서버는 별도 터미널에서 실행한다.
 ROS 터미널에서는 먼저 ROS 환경과 현재 워크스페이스 `install/setup.bash`를 source 한다.
 

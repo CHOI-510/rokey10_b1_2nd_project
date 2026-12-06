@@ -191,7 +191,7 @@ analysis output, not automatic motion. A fully hidden tool is not detectable.
 
 ## Tests and application
 
-Apply the single patch on a new branch from reviewed main. Run git apply --check.
+The overlap policy is included in the repository. Run these tests from the repository root.
 
 ```bash
 export PYTHONPATH="$PWD/work_vision:$PWD/work_common:$PYTHONPATH"
@@ -203,5 +203,5 @@ python3 -m unittest discover -s work_vision/test -p 'test_rgbd_overlap_v3.py' -v
 
 Preparation environment: 55 synthetic/regression tests passed (21+7+12+15).
 Full ROS workspace build/test, actual model, camera and robot are NOT tested here.
-The patch preserves current GraspTarget/LocateTools messages and original confidence.
+The policy preserves current GraspTarget/LocateTools messages and original confidence.
 Do not merge into production until references, integration and physical tests pass.

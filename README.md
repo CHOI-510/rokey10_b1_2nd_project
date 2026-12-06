@@ -3,7 +3,7 @@
 협동-2 B조1팀: 음성 명령으로 공구를 건네고, 조립 단계를 확인·안내하고, 공구를 타공판에 정리하는 협동로봇.
 Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목) + 웹캠 2대.
 
-**모든 공정은 관제(`work_control`)를 거친다.** 파트끼리는 직접 부르지 않는다.
+관제(`work_control`)가 작업을 접수하고 ROS 서비스와 Action을 호출합니다. 웹 UI는 FastAPI를 거치고, 손 검출 노드는 보조 영상을 FastAPI에서 읽습니다.
 
 **팀원은 이 순서로 읽는다:** README → [CONTRIBUTING.md](CONTRIBUTING.md)(브랜치·PR 규칙) → [docs/MERGE.md](docs/MERGE.md)(파트별로 볼 파일과 코드 넣는 법) → [docs/INTERFACES.md](docs/INTERFACES.md)(구조·메시지·좌표)
 
@@ -14,35 +14,26 @@ Ubuntu 24.04 / ROS 2 Jazzy / Doosan M0609 + OnRobot RG2 / RealSense D435i(손목
 | `work_interfaces` / `work_common` / `work_bringup` | 메시지 / 공통 코드 / launch·설정 |
 | `work_control` | 관제: 명령 입구, 큐, 정지·재개, 작업 순서, **조립 단계 진행**, 관제 모니터 GUI |
 | `work_vision` | 후크 상태, 공구 위치, 사진 촬영 (카메라 3대) |
-| `work_assembly` | 사진으로 조립 완료 판단 (GPT-4o). 단계는 넘기지 않음 |
-| `work_robot` | MoveTo, PickPlace, 로봇 상태 (펜던트 비상정지 등 안전 상태 포함) |
-| `work_voice` | 마이크 문장을 관제로 전달, 문장 해석, TTS |
-| `work_database` | 결과·로그 저장 (MongoDB 로 바꿀 예정) |
+| `work_assembly` | 조립 완료 판정 서비스. 기본 SmolVLM2, 선택 YOLO 또는 GPT-4o |
+| `work_hand` | MediaPipe 손 검출, 탑뷰 접근 XY, 손목 RGB의 손바닥 마스크 |
+| `work_robot` | MoveTo, PickPlace, HandOff, 로봇 상태 (펜던트 비상정지 등 안전 상태 포함) |
+| `work_voice` | 문장 입력·해석과 안내 구독 (ROS 마이크·TTS 구현은 아래 참조) |
+| `work_database` | 작업 결과·이벤트를 JSONL 및 설정된 MongoDB에 저장 |
 | `work_ui` | 작업자 웹 화면 (**ROS 패키지 아님**, `COLCON_IGNORE`). rosbridge 로 관제에 붙는다. [work_ui/README.md](work_ui/README.md) |
-| `work_fake` | 장비·API 없이 시험하는 가상 비전 + 로봇 + 조립 판단 |
+| `work_fake` | 장비·API 없이 시험하는 가상 비전·로봇·조립 판단·손 전달 |
 
-`*_template.py` 는 팀원 코드로 교체할 파일이고, 나머지는 통신·안전 검사라 그대로 쓴다. 이미 교체한 파트와 template 그대로 쓰는 파트는 아래 표.
+## 현재 동작
 
-**지금 상태** (2026-12-03)
-- fake 모드에서 공구 건네기 → 정리(후크에 다시 걸기) → 3단계 조립 → 자동 정리까지 끝까지 돈다. 건네기 → 걸기는 관제 + fake 통합 테스트(`work_fake/test/test_flow.py`)로 매번 확인한다.
-- **실제 로봇·카메라·GPT-4o·마이크를 붙인 통합 시험은 아직 하지 않았다.**
+- 공구 요청은 구성을 따라 트레이에 놓거나 작업자의 손에 전달합니다. 정리는 작업대 공구를 손목 RGB-D로 다시 확인하고 타공판에 겁니다. 기본 `tidy.vision_order: true`에서는 방향이 확인된 후보를 한 번에 하나씩 큐에 넣습니다.
+- 조립 시작과 단계 완료는 관제가 손목 사진을 판정 서비스로 보내 확인합니다. 단계 진행은 관제가 관리합니다.
+- 웹 음성 입력은 Next.js의 Whisper 경로를 사용하고, 웹 응답 음성은 브라우저에서 재생합니다. ROS 마이크와 ROS TTS의 기본 구현은 각각 미구현 안내와 콘솔 출력입니다.
+- 장비 없는 검증은 Fake 실행과 테스트를 사용합니다. 로봇·카메라·모델·MongoDB 연결 상태는 사용하는 PC에서 각각 확인합니다.
 
-| 파트 | 지금 쓰는 코드 | 상태 | 남은 것 |
-|---|---|---|---|
-| 관제 | `work_control` | 완료 | 실물 통합 시험 |
-| 로봇 | `dsr_motion.py`(DsrMotion) + `moveit_planner.py` | 구현 완료. 큰 이동은 MoveIt 계획(PTP) + DSR 실행, goal 마다 TCP·툴 무게 확인. 에뮬레이터에서 계획·이동 확인 | 실물 저속 검증, `poses.yaml view_assembly` 티칭(지금 `null` → 조립품 촬영 이동 불가), `home` 이 카메라 시야 밖인지 확인 |
-| 비전 | 검출 `detector_template.py`(YOLO, 모델 경로만 주면 됨), 축 `pca_grasp.py`, 걸기 `hang_*.py`(Hang V4) | 건네기 · 후크 확인 구현. 걸기는 구현됐지만 **보정 미검증**(`cameras.yaml hang.validated: false` → 정리는 집기 전에 멈춤) | 걸기 실측, `test_vision.py` 걸기 테스트 3개 수정, ROI · top_view 보정 현장 확인 |
-| 조립 판단 | `judge_template.py`(GPT-4o, 정답 사진 비교) | 기본 구현으로 동작 | 실제 제품 `recipe.yaml` · `criteria.yaml` · 정답 사진 |
-| 음성 | 문장 해석 `parser.py`(키워드 + LLM) | 해석 구현. **마이크(`mic_template`) · TTS(`tts_template`)는 미구현** → 문장은 `cli say`·키보드로 | wakeword · STT · TTS |
-| DB | `storage_template.py` (JSONL) | 동작 | MongoDB 로 바꾸기 |
-| 웹 화면 | `work_ui` | 화면만 | 관제 연결(STOP 포함) |
-
-설정: 후크 4곳 위치(`board.yaml`, 실측), side_view 후크 영역, top_view 보정(임시)·작업대 높이, 트레이 범위가 들어 있다. 파트별 설정 상태는 [config/README](work_bringup/config/README.md).
-로그: 관제가 파트에 보낸 요청과 결과가 `[CALL]` 로 한 줄씩 나온다 ([관제 README](work_control/README.md#로그-읽기)).
+[관제](work_control/README.md) · [손 검출](work_hand/README.md) · [조립](work_assembly/README.md) · [비전](work_vision/README.md) · [로봇](work_robot/README.md) · [UI](work_ui/README.md) · [DB](work_database/README.md) · [설정](work_bringup/config/README.md)
 
 ## 빌드
 ```bash
-cd ~/cobot2_ws
+cd ~/ws_work
 source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install --base-paths src/work_project
 source install/setup.bash
@@ -52,15 +43,20 @@ OpenAI 와 비전 모델에는 `requirements.txt` 의 패키지도 필요하다.
 ## 실행
 ```bash
 ros2 launch work_bringup system.launch.py mode:=fake                        # 전부 fake
-ros2 launch work_bringup system.launch.py mode:=real camera_mode:=real \
-  tool_model:=/path/tool_best.pt hang_model:=/path/hang_best.pt             # 전부 실제, 카메라가 이 PC 에 연결됨
+ros2 launch work_bringup shared_laptop.launch.py                             # 공용 노트북 실물 구성
 ros2 launch work_bringup system.launch.py --show-args                       # 인자 전체 보기
 ```
 공용 노트북(`~/ws_work`)에서는 ROS와 작업공간을 source한 뒤
 `ros2 launch work_bringup shared_laptop.launch.py`로 실행합니다. 손 전달에는
 `~/.venvs/toolmate-hand/bin/python`과 `~/models/hand_landmarker.task`가 필요합니다.
 [MediaPipe 설치 절차](work_hand/README.md#빌드-및-실행)를 참고해 해당 경로에 준비합니다.
-기존 환경과 모델이 `work_hands/my_mediapipe`에 남아 있다면 새 경로에서 실행을 확인할 때까지 보관합니다.
+공구·걸기 모델과 `smolvlm2_v2/`는 `~/ws_work/src/work_project/work_models/`에 둡니다.
+조립 판정 Python은 `~/.local/bin/toolmate-assembly-python`을 사용합니다.
+필요한 인자는 `ros2 launch work_bringup shared_laptop.launch.py --show-args`에서 확인합니다.
+
+공용 launch는 `rl_samples:=2 rl_hang:=direct rl_handoff:=direct`로 시작합니다.
+재측정과 보정을 끄려면 `rl_samples:=1 rl_hang:=none rl_handoff:=none`을 지정합니다.
+예전 로컬 모델과 환경은 새 경로가 동작할 때까지 보관합니다. 신규 PC는 [환경 설치](docs/environment_set.md)를 참고합니다.
 
 웹 UI와 영상 API는 각각 별도 터미널에서 실행합니다.
 
@@ -97,13 +93,13 @@ MongoDB 설정은 [DB README](work_database/README.md)를 참고합니다.
 한 파트만 실제로 시험할 때:
 ```bash
 ros2 launch work_bringup system.launch.py vision:=true camera_mode:=udp tool_model:=/path/tool_best.pt   # 실제 비전 (UDP 영상)
-ros2 launch work_bringup system.launch.py vision:=true assembly:=true camera_mode:=topic            # 실제 사진 + GPT-4o (API 비용)
+ros2 launch work_bringup system.launch.py vision:=true assembly:=true camera_mode:=topic            # 실제 사진 + 기본 SmolVLM2 (모델 필요)
 ros2 launch work_bringup system.launch.py robot:=true                                               # 실제 로봇 (두산 드라이버 + move_group 까지 이것 하나로)
 ros2 launch work_bringup system.launch.py robot:=true robot_mode:=virtual                           # 두산 에뮬레이터 + 실제 로봇 노드
 ros2 launch work_bringup moveit.launch.py rviz:=true                                                # 계획 모델 확인 (관절 상태는 bringup 이 줌)
 ros2 launch work_bringup system.launch.py mode:=real robot:=false camera_mode:=topic                # 로봇 노드는 다른 PC 에서
 ```
-- fake 비전의 사진은 회색 그림이다. GPT-4o 판단은 실제 비전과 같이 시험한다.
+- Fake 비전은 회색 시험 이미지를 반환한다. 실제 조립 판정 모델은 실제 영상이나 별도의 시험 JPEG로 검증한다.
 - fake 로봇은 실제로 움직이지 않으니, 실제 손목 카메라는 미리 촬영 위치에 둔다.
 - 실제 로봇 + fake 비전에서는 PickPlace 를 보내지 않는다. MoveTo 는 **실제로 로봇을 움직인다**.
 - 실제 비전 + fake 로봇에서는 손목 카메라의 공구 좌표를 쓰지 않는다.
@@ -114,7 +110,7 @@ ros2 launch work_bringup system.launch.py mode:=real robot:=false camera_mode:=t
 ros2 run work_control cli status                                # 관제는 켜지면 스스로 점검한다. 통과하면 READY, 실패하면 STOPPED + 이유
 ros2 run work_control cli resume                                # 점검 실패를 고친 뒤: 다시 점검해서 통과하면 READY
 ros2 run work_control cli request 드라이버
-ros2 run work_control cli start | done | guide | tidy | stop | resume | check | cancel [공구]   # 하나씩 골라서 실행
+ros2 run work_control cli start                               # 다른 명령은 cli --help 참조
 ros2 run work_control cli say 망치 줘                           # 음성처럼 문장으로. 되물으면 cli yes / no
 ros2 run work_voice voice_node --ros-args -p input_mode:=keyboard   # launch 에 voice:=false 를 주고 실행 (TTS 도 꺼짐)
 ```
@@ -170,13 +166,15 @@ ros2 run work_control cli resume                                   # 다시 점�
 ## 실물에서 꼭 지킬 것
 캘리브레이션 파일이나 정답 사진을 추가하면 다시 빌드한다. **소프트웨어 STOP 은 물리 비상정지를 대신하지 않는다.**
 비상정지는 관제 모니터의 STOP(음성 "멈춰", `cli stop`)과 **티치 펜던트 버튼**에서 된다.
-**작업자 웹 화면의 STOP 은 아직 관제에 연결되지 않았다** (화면만 바뀜, [work_ui/README.md](work_ui/README.md)). 연결 전까지 웹 STOP 을 믿지 않는다.
+작업자 웹 STOP은 FastAPI를 거쳐 관제의 `/work/emergency_stop`을 호출합니다. 웹 응답은 정지 요청 접수 여부이며, 실제 정지는 관제 상태와 장비에서 확인합니다. [웹 STOP 계약](work_ui/README.md)
 실제 로봇은 안전 상태(펜던트 비상정지 등)를 읽지 못하면(`UNKNOWN`) 관제가 시작 점검을 통과시키지 않고 동작도 보내지 않는다.
 펜던트를 누르면 관제도 바로 멈추고, 풀고 나서 재개하면 서보만 다시 켜고 점검한 뒤 이어서 한다 ([INTERFACES.md](docs/INTERFACES.md#정지와-재개)).
 **끄기 전에 STOP 을 누르고 로봇이 멈춘 것을 확인한다.** launch 를 Ctrl-C 로 끄면 로봇 노드도 같이 꺼져서 스스로 멈추지 못할 수 있다.
 
 ## 테스트
 ```bash
-cd ~/cobot2_ws/src/work_project     # install/setup.bash 를 source 한 셸 (아니면 ROS 테스트는 건너뜀)
-PYTHONPATH=work_common:work_control:work_vision:work_assembly:work_voice:work_robot:work_database:work_fake:$PYTHONPATH python3 -m pytest -q */test
+cd ~/ws_work/src/work_project     # install/setup.bash 를 source 한 셸 (아니면 ROS 테스트는 건너뜀)
+PYTHONPATH=work_common:work_control:work_vision:work_assembly:work_voice:work_robot:work_database:work_fake:$PYTHONPATH python3 -m pytest -q work_*/test
 ```
+
+웹 테스트는 [Next.js](work_ui/my-next-app/README.md#검증)와 [FastAPI](work_ui/fast_api/README.md#검증)를 참고합니다.

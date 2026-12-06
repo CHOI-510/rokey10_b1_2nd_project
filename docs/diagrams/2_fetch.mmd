@@ -1,55 +1,30 @@
 sequenceDiagram
-  autonumber
   actor W as 작업자
-  participant V as voice
   participant C as 관제
-  participant VI as 비전
+  participant V as 공구 비전
+  participant H as work_hand
   participant R as 로봇
 
-  rect rgb(234,243,222)
-  Note over C,VI: state=READY
-  W->>V: "드라이버 줘"
-  V->>C: JobCommand(TEXT, "드라이버 줘")
-  C-->>V: accepted · reply=parsing
-  C->>V: ParseCommand
-  V-->>C: REQUEST_TOOL, screwdriver (애매하면 관제가 되물음)
-  C->>V: /announce "드라이버 드릴게요"
-  V->>W: TTS
+  W->>C: REQUEST_TOOL 또는 관제에서 해석한 TEXT
+  C->>R: MoveTo(home), 필요 시
+  C->>V: 타공판 또는 작업대에서 공구 확인
+  C->>R: 손목 촬영 자세로 이동
+  C->>V: LocateTools로 파지점 재측정
+  alt 트레이 전달
+    C->>R: PickPlace(HOOK 또는 TABLE → TRAY)
+  else 직접 손 전달 활성화
+    C->>R: HandOff(PICK_HOME)
+    C->>V: CaptureImage(top_view)
+    C->>H: LocateHand
+    H-->>C: 접근용 XY
+    C->>R: HandOff(APPROACH)
+    loop 손목 RGB-D 표본 확인
+      C->>V: CaptureHandFrame
+      C->>H: LocatePalmMask
+      C->>V: MeasureHandFrame
+    end
+    C->>V: LocateHandDepth
+    C->>R: HandOff(TRANSFER, XYZ·촬영 시각)
   end
-
-  rect rgb(230,241,251)
-  Note over C,VI: state=BUSY · current_job=FETCH screwdriver
-  C->>R: MoveTo(home) 고정 카메라 앞을 비켜 줌 (이미 home 이면 생략)
-  C->>VI: InspectBoard (board_check = side_view)
-  VI-->>C: hooks[] (H03 = screwdriver, point_mm = H03 고정 위치 board.yaml)
-  alt 타공판에 있음
-    Note over C: 후크 위치가 없거나 종류를 모르면 "위치를 못 쟀어요" HOLD
-    C->>VI: LocateTools (table_scan 카메라) → tray_occupied
-    VI-->>C: 트레이 칸 tray 비어 있음 (다 차 있으면 집기 전에 "트레이를 비워 주세요" HOLD)
-    Note over C: 시작 점검 hook_refine 이 OK 가 아니면(손목 depth 없음 등) 알리고 HOLD
-    C->>R: MoveTo('board', point_mm = H03 위치)
-    R-->>C: reached_posx (depth 측정 위치: y·z = H03, x = board.view_x_mm(450) — 로봇이 계산)
-    C->>VI: LocateTools (hook_refine = robot_view, [screwdriver], capture_posx)
-    VI-->>C: GraspTarget = 손목 RealSense depth 로 잰 잡을 점 3D (못 찾으면 HOLD)
-    C->>R: PickPlace(screwdriver, HOOK H03 → TRAY tray, target = 그 3D 점)
-    Note over R: open_mm 로 벌림 → 그 점 앞 approach_mm(100)에서 들어가 잡기 → lift_mm 들어 올려 빼기 (카메라 안 씀)
-    R-->>C: feedback APPROACH → GRASP → LIFT → PLACE → RELEASE → RETREAT
-    R-->>C: success · grip_width_mm (width_mm ± 6 이면 파지 성공)
-    C->>VI: InspectBoard (board_check 카메라) 확인
-    VI-->>C: H03 비어 있음
-  else 타공판에 없음 → 작업대
-    C->>VI: LocateTools (table_scan 카메라, [screwdriver])
-    VI-->>C: GraspTarget · tray_occupied (같은 사진으로 빈 칸 선택)
-    C->>R: PickPlace(screwdriver, TABLE → TRAY 빈 칸, target)
-    R-->>C: success
-  else 어디에도 없음
-    C->>V: /announce "드라이버가 안 보여요" → HOLD
-  end
-  end
-
-  rect rgb(234,243,222)
-  Note over C,VI: state=READY · tools.screwdriver=HANDED@tray · task_result=PASS
-  Note over C,R: 설정·좌표 검사에서 실패(motion_started=false)면 움직이지 않았으므로 STOPPED 없이 그 작업만 HOLD
-  C->>V: /announce "트레이에 놨어요"
-  V->>W: TTS
-  end
+  R-->>C: 결과
+  C-->>W: 완료 또는 실패 이유 안내

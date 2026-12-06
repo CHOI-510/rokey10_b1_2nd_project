@@ -49,7 +49,7 @@ DB 장애 시 2초 간격으로 같은 ID를 재시도합니다. 메모리 대�
 
 ## 모의 검증
 
-저장소 테스트는 실제 DB나 실제 환경 파일을 읽지 않습니다. 저장소와 FastAPI 수집기가 같은 ID를 만드는지도 확인합니다.
+ROS 노드 저장과 FastAPI 이벤트 수집은 각각 켤 수 있습니다. 테스트는 실제 DB나 실제 환경 파일을 읽지 않습니다. 저장소와 FastAPI 수집기가 같은 ID를 만드는지도 확인합니다.
 
 ```bash
 PYTHONPATH=work_database work_ui/fast_api/.venv/bin/python -m unittest discover -s work_database/test -p test_mongo_storage.py
