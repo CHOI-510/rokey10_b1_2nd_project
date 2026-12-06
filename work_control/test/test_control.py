@@ -1441,3 +1441,12 @@ def test_stow_second_hang_measurement_is_sent_as_latest_with_plan(node):
     second = node.io.picks[1]
     assert list(second.plan_pin_mm) == [790.0, 100.0, 400.0] and list(second.pin_mm) == [790.0, 103.0, 402.0]
     assert len(node.io.requests) == 6                                   # 보드 · 공구 · 공구 · LocateHang 두 번 · 보드
+
+
+def test_stow_rejects_second_measurement_of_wrong_hook(node, monkeypatch):
+    monkeypatch.setenv('WORK_RL_SAMPLES', '2')
+    node.io.responses = [_board(H01=''), _targets(_hammer()), _above(), _hang(), _hang(off=(90.0, 0.0))]
+    with pytest.raises(TaskEnd) as error:
+        tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))
+    assert error.value.pause and error.value.reason.startswith('pin_not_at_hook:H01')
+    assert len(node.io.picks) == 1 and node.world.location('hammer') == ToolLocation.UNKNOWN

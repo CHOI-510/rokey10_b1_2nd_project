@@ -127,8 +127,25 @@ def run_stow(ctx):
     ranked = ctx.job.payload.get('vision_order_selected') is True
     target = ctx.refine_on_table(tool, found[0], ranked=ranked)
     held = ctx.pick_place(tool, 'TABLE', 'HANG_VIEW', hook, target=target, hook_mm=hook_mm)
+    hang = _measure_hang(ctx, tool, hook, hook_mm, held.reached_posx)
+    plan = None
+    samples = int(os.environ.get('WORK_RL_SAMPLES') or ctx.cfg.control['tidy'].get('hang_samples') or 1)
+    if samples >= 2:
+        plan = hang
+        hang = _measure_hang(ctx, tool, hook, hook_mm, held.reached_posx,
+                             stage='REINFORCE', prefix='리인포스 2차 측정: ')
+    ctx.pick_place(tool, 'HAND', 'HOOK', hook, hang=hang, hang_plan=plan)
+    hooks = ctx.inspect_board(after_motion=True)
+    if not any(h.hook_id == hook and h.occupied and h.class_id == tool for h in hooks):
+        ctx.world.set_tool(tool, ToolLocation.UNKNOWN)
+        hold(f'hang_not_confirmed:{hook}', pause=True)
+    ctx.world.set_tool(tool, ToolLocation.SLOT, hook)
+    return Outcome.PASS, f'stowed:{hook}'
+
+
+def _measure_hang(ctx, tool, hook, hook_mm, capture_posx, **log_fields):
     try:
-        hang = ctx.locate_hang(hook, held.reached_posx)
+        hang = ctx.locate_hang(hook, capture_posx, **log_fields)
     except TaskEnd:
         ctx.world.set_tool(tool, ToolLocation.UNKNOWN)
         ctx.announce(f'{ctx.tool_name(tool)} 거는 위치를 못 찾았어요. 로봇이 공구를 들고 있으니 확인해 주세요.')
@@ -138,16 +155,7 @@ def run_stow(ctx):
         ctx.world.set_tool(tool, ToolLocation.UNKNOWN)
         ctx.announce(f'{hook} 걸쇠를 확인하지 못했어요. 로봇이 공구를 들고 있으니 확인해 주세요.')
         hold(f'pin_not_at_hook:{hook} ({off:.0f}mm)', pause=True)
-    plan = None
-    if int(os.environ.get('WORK_RL_SAMPLES') or ctx.cfg.control['tidy'].get('hang_samples') or 1) >= 2:     # 시험용: 같은 자세에서 한 번 더 재서 처음 값을 plan 으로
-        plan, hang = hang, ctx.locate_hang(hook, held.reached_posx, stage='REINFORCE', prefix='리인포스 2차 측정: ')
-    ctx.pick_place(tool, 'HAND', 'HOOK', hook, hang=hang, hang_plan=plan)
-    hooks = ctx.inspect_board(after_motion=True)
-    if not any(h.hook_id == hook and h.occupied and h.class_id == tool for h in hooks):
-        ctx.world.set_tool(tool, ToolLocation.UNKNOWN)
-        hold(f'hang_not_confirmed:{hook}', pause=True)
-    ctx.world.set_tool(tool, ToolLocation.SLOT, hook)
-    return Outcome.PASS, f'stowed:{hook}'
+    return hang
 
 
 def _choose_hook(ctx, hooks):

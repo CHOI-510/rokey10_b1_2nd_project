@@ -104,5 +104,6 @@ class HangCorrection:
             # 처음 값(plan) 에서 벗어난 양만 정책에 넣고, 처음 값에 더한다.
             delta = [u - float(p) for u, p in zip(used, plan_yz)]
             if max(abs(v) for v in delta) <= self.TRAINED_MM:
-                return [float(p) + m for p, m in zip(plan_yz, self._policy(delta))]
+                corrected = [float(p) + m for p, m in zip(plan_yz, self._policy(delta))]
+                return self._guard(plan_yz, corrected)
         return used

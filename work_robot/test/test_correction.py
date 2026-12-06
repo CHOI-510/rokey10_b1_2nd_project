@@ -96,3 +96,11 @@ def test_ppo_default_model_loads_when_sb3_installed():
     pytest.importorskip('stable_baselines3')
     c = ZCorrection('ppo')
     assert c.mode == 'ppo' and abs(c.offset(40.)) <= 15.
+
+
+def test_bundled_qtable_output_stays_within_limit():
+    correction = HangCorrection('qtable')
+    assert correction.mode == 'qtable'
+    plan = [-12., 31.]
+    corrected = correction.yz(plan, [-18., 36.])
+    assert all(abs(result - initial) <= correction.limit for result, initial in zip(corrected, plan))
