@@ -22,6 +22,8 @@ class ScriptedContext:
     def __init__(self, monkeypatch, failure=None):
         self.now = 0.
         self.failure = failure
+        self.cfg = NS(control={})
+        monkeypatch.delenv("WORK_RL_SAMPLES", raising=False)
         self.t = {'service': 8., 'handoff_depth': 8.}
         self.job = NS(job_id='J-test')
         self.io = NS(settled_at=1_000_000_000, clock=lambda: 1_000_000_000 + int(self.now*1e9),
