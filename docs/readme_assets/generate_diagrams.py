@@ -290,4 +290,91 @@ s.text(600, 330, 'PASS → 다음 단계', 12.5, C['green'], wt=700)
 s.text(600, 356, 'FAIL · UNSURE → 같은 단계 다시', 12.5, C['orange'], wt=700)
 s.text(600, 400, '같은 단계에서 연속 3회 통과하지 못하면 관리자 모니터에서만 확인 가능 (MANUAL 기록) · STOP 뒤 도착한 판정은 버림', 12.5, C['mute'])
 s.save('assembly.svg')
+# Additional README figures; no rasterizer or installed font file required.
+from pathlib import Path
+import yaml
+
+
+def sequence_svg(name, title, rows):
+    w = 1200
+    h = 90 + len(rows) * 125
+    s = Svg(w, h, title)
+    s.text(w/2, 32, title, 22, C['navy'], wt=700, halo=False)
+    for ri, row in enumerate(rows):
+        bw = 208 if len(row) == 5 else (w - 88 - 26*(len(row)-1))/len(row)
+        gap = (w - 88 - len(row)*bw)/(len(row)-1) if len(row)>1 else 0
+        y = 60 + ri*125
+        for i,(label,detail,style) in enumerate(row):
+            x=44+i*(bw+gap)
+            s.box(x,y,bw,88,label,detail,style,16,12)
+            if i: s.line(x-gap,y+44,x,y+44,'flow')
+        if ri:
+            old=rows[ri-1]; oldbw=208 if len(old)==5 else (w-88-26*(len(old)-1))/len(old)
+            s.path([(w-44-oldbw/2,y-37),(w-44-oldbw/2,y-23),(44+bw/2,y-23),(44+bw/2,y)],'flow')
+    s.save(name)
+
+
+sequence_svg('scenario.svg','ToolMate | 사람 중심 조립 보조 시나리오',[
+    [('01  준비','작업대·후크 상태 확인','input'),('02  공구 요청','음성 · 웹 · GUI','input'),('03  직접 손 전달','탐색 · 파지 · 손 XYZ','hub')],
+    [('04  조립 보조','작업자 조립 · 단계 판정','warn'),('05  자동 정리','공구 탐색 · 빈 후크 거치','part'),('06  결과 기록','관제 · 웹 · DB','ok')]])
+
+s=Svg(1200,415,'운영 인터페이스와 기록 | 기능 구성도 (실제 화면 아님)')
+s.text(600,30,'운영 인터페이스와 기록 | 기능 구성도',22,C['navy'],wt=700,halo=False)
+s.box(35,75,240,90,'작업자 웹','Next.js · 음성 · 버튼','input')
+s.box(320,75,240,90,'FastAPI','Whisper · API · 영상','part')
+s.box(605,75,240,90,'rosbridge','WebSocket :9090','part')
+s.box(890,75,275,90,'work_control','명령 · FSM · 큐','hub')
+for a,b in [(275,320),(560,605),(845,890)]:s.line(a,120,b,120,'service',tail=True)
+s.box(35,250,330,100,'관리자 GUI','상태 · 후크 · 로그 · 영상\nSTOP / RESUME','input')
+s.path([(365,300),(580,300),(580,200),(1027,200),(1027,165)],'service',tail=True)
+s.box(825,250,340,100,'work_database','작업 결과 · 이벤트\nJSONL / MongoDB','ok')
+s.line(1027,165,1027,250,'topic')
+s.text(600,395,'화면은 관제 상태를 표시하며 실제 작업 순서는 관제에서 결정합니다.',13,C['mute'],halo=False)
+s.save('ui.svg')
+
+s=Svg(1200,460,'3대 카메라 공유 | 개발 모드와 최종 실행 모드')
+s.text(600,30,'3대 카메라 공유 | 개발 및 실물 통합',22,C['navy'],wt=700,halo=False)
+for i,(label,detail) in enumerate([('탑뷰 웹캠','공구·손 XY'),('사이드뷰 웹캠','후크 점유'),('D435i 손목','RGB + 정렬 Depth')]):
+    x=40+390*i;s.box(x,65,340,75,label,detail,'device');s.path([(x+170,140),(x+170,164),(600,164),(600,190)],'hw')
+s.box(440,190,320,70,'cobot_camera','USB 장치 수집','hub')
+for i,(label,detail,sty) in enumerate([('ROS Topic','raw / compressed · RGB-D','part'),('H.264 UDP Unicast','RGB 전용 · 5000~5002','part'),('실물 통합','공용 PC USB · camera_mode:=real','ok')]):
+    x=40+390*i;s.path([(600,260),(600,282),(x+170,282),(x+170,310)],'service');s.box(x,310,340,85,label,detail,sty)
+s.text(600,430,'UDP는 RGB 개발 공유용이며 직접 손 전달의 정밀 Depth 측정을 대신하지 않습니다.',13,C['mute'],halo=False)
+s.save('camera.svg')
+
+# Draw the actual configured BASE geometry, not a taught delivery TCP.
+config=Path(__file__).resolve().parents[2]/'work_bringup'/'config'
+def load_yaml(name):
+    return yaml.safe_load((config/name).read_text(encoding='utf-8'))
+robot=load_yaml('robot.yaml'); scene=robot['moveit']['scene']; poses=load_yaml('poses.yaml')['poses']; hooks=load_yaml('board.yaml')['hooks']
+x0,x1=scene['desk_x_mm']; half=scene['desk_half_width_mm']; mx,my=scene['mat_center_xy_mm']; mw,mh=scene['mat_size_mm']; wx=robot['workspace_mm']['x']; wy=robot['workspace_mm']['y']; desk=scene['desk_z_mm']; front=robot['board']['front_x_mm']; bh=scene['board_height_mm']; bw=2*scene['board_half_width_mm']; cy=scene['board_center_y_mm']; vz=scene['operator_zone_y_mm']; vx,vy,*_=poses['view_assembly']
+s=Svg(1200,585,'작업공간 설정 좌표 | BASE XY 및 YZ')
+s.text(600,30,'작업공간 설정 좌표 | BASE XY 및 YZ (mm)',22,C['navy'],wt=700,halo=False)
+s.text(365,62,'BASE XY 평면도',17,C['navy'],wt=700,halo=False);s.text(965,62,'후크 정면도 (BASE YZ)',17,C['navy'],wt=700,halo=False)
+scale=min(630/(x1-x0),340/(2*half)); X=lambda x:55+(x-x0)*scale; Y=lambda y:100+(half-y)*scale
+
+def rect(x,y,w,h,fill,stroke,extra=''):
+    s.el.append(f'<rect x="{x:.2f}" y="{y:.2f}" width="{w:.2f}" height="{h:.2f}" fill="{fill}" stroke="{stroke}" stroke-width="1.5" {extra}/>')
+def dot(x,y,r,fill):s.el.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{r}" fill="{fill}"/>')
+rect(X(x0),Y(half),(x1-x0)*scale,2*half*scale,'#EDF4F8','#55798D')
+rect(X(wx[0]),Y(wy[1]),(wx[1]-wx[0])*scale,(wy[1]-wy[0])*scale,'none','#18877C','stroke-dasharray="7 5"')
+rect(X(mx-mw/2),Y(my+mh/2),mw*scale,mh*scale,'#D9F2EC','#18877C')
+rect(X(x0),Y(vz),(x1-x0)*scale,52,'#FFF0D9','#E29830')
+s.text(X((x0+x1)/2),Y(vz)+31,'작업자 구역 모델',13,C['mute'],halo=False)
+dot(X(0),Y(0),18,'#102239');s.text(X(0),Y(0)-26,'BASE (0, 0)',13,C['navy'])
+s.line(X(front),Y(half),X(front),Y(-half),'flow',head=False)
+s.text(X(front)-4,Y(half)-13,f'판 X={front:g}',13,C['orange'],'end')
+s.text(X(mx),Y(my+mh/2)+22,f'매트 {mw:g} × {mh:g}',13,C['green'])
+dot(X(vx),Y(vy),5,'#E29830');s.text(X(vx)-7,Y(vy)+19,'조립 촬영 TCP',12,C['navy'],'end')
+for key,(x,y,z) in hooks.items():dot(X(x),Y(y),5,'#266FB0');s.text(X(x)-8,Y(y)+4,key,11,C['blue'],'end')
+s.text(X(x0),Y(-half)+78,f'X={x0:g}',12,C['mute'],'start',halo=False);s.text(X(x1),Y(-half)+78,f'X={x1:g}',12,C['mute'],'end',halo=False)
+s.text(52,Y(half)-9,f'+Y {half:g}',11,C['mute'],'start',halo=False);s.text(52,Y(-half)-7,f'−Y {-half:g}',11,C['mute'],'start',halo=False)
+bs=min(365/bw,365/bh); U=lambda y:965-(y-cy)*bs; V=lambda z:105+(desk+bh-z)*bs
+rect(U(cy+bw/2),V(desk+bh),bw*bs,bh*bs,'#EDF4F8','#55798D')
+for key,(x,y,z) in hooks.items():dot(U(y),V(z),7,'#266FB0');s.text(U(y),V(z)+23,key,12,C['navy']);s.text(U(y),V(z)+41,f'Y {y:g}',11,C['mute'])
+s.text(965,V(desk)+23,f'폭 {bw:g} × 높이 {bh:g} / 후크 Z {next(iter(hooks.values()))[2]:g}',13,C['mute'],halo=False)
+s.text(965,V(desk)+42,f'판 앞면 X {front:g} / 후크 X {next(iter(hooks.values()))[0]:g}',13,C['mute'],halo=False)
+s.text(600,550,'출처: work_bringup/config/robot.yaml · board.yaml · poses.yaml | 실제 도달성 및 안전 영역은 현장 검증 필요',13,C['mute'],halo=False)
+s.save('workspace.svg')
+
 print('ok')

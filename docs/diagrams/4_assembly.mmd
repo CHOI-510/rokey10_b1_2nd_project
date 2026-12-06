@@ -12,7 +12,7 @@ sequenceDiagram
   Note over C,R: 조립 내내 로봇은 view_assembly 에서 지켜본다
   opt 조립 중 공구 요청
     W->>C: "망치 줘" (REQUEST_TOOL)
-    C->>R: FETCH (타공판·작업대 → 트레이 또는 손 전달)
+    C->>R: FETCH (타공판·작업대 → 직접 손 전달)
     C->>R: MoveTo(view_assembly) 로 복귀 (다음 작업이 없을 때)
   end
   W->>C: "다 했어" (DONE)

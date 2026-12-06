@@ -10,7 +10,7 @@
 | 파일 | 담당 | 들어 있는 것 |
 |---|---|---|
 | `robot.yaml` | 로봇 | 연결·속도, 그리퍼, 작업영역, 공구별 그리퍼 값(`grip`), 꺼내기 거리(`board`), 걸기 촬영 자세(`hang_view`) |
-| `poses.yaml` | 로봇 | 고정 자세 (`home`, `view_assembly`, `tray`, `hang_via`) |
+| `poses.yaml` | 로봇 | 고정 자세 (`home`, `view_assembly`, `hang_via`) |
 | `calib/robot_view_hand_eye.yaml` | 로봇 (읽는 쪽은 비전) | 손목 카메라 핸드-아이 |
 | `cameras.yaml` | 비전 | 카메라 토픽·보정, 후크 영역, 작업대 겹침 판정, 걸기 설정 |
 | `calib/top_view_homography.yaml` | 비전 | top_view 보정 |
@@ -38,7 +38,7 @@
 | `robot.yaml grip.<공구>.command_mm` | ⚠️ | 잡을 때 보내는 폭 = 폭 − 10. 실제로 잡아 보고 조정 | — |
 | `calib/robot_view_hand_eye.yaml` | ⚠️ | 통합 후 비전 좌표와 티칭 자세를 2~3곳 비교 | — |
 
-이미 채운 값: `workspace_mm`, `poses.yaml tray`(선택형 기존 전달 자세), `robot.yaml moveit.scene.mat_center_xy_mm`(매트 충돌체 중심), `grip`(폭·벌림·힘), `board.view_x_mm`(700, 손목 depth 측정 위치), `board.abc_deg`(⚠️ 설정 `[0, 90, 90]`, 판을 향함), `board.approach_mm`(100, 잡으러 들어가는 거리), `board.lift_mm`(30),
+이미 채운 값: `workspace_mm`, `robot.yaml moveit.scene.mat_center_xy_mm`(매트 충돌체 중심), `grip`(폭·벌림·힘), `board.view_x_mm`(700, 손목 depth 측정 위치), `board.abc_deg`(⚠️ 설정 `[0, 90, 90]`, 판을 향함), `board.approach_mm`(100, 잡으러 들어가는 거리), `board.lift_mm`(30),
 `gripper.host`(192.168.1.1, 툴체인저 Modbus TCP, port 502), `tcp_name`·`tcp_z_mm`(Pegboard_RG2_v1, 208.4), `tool_weight_name`·`tool_weight_kg`·`tool_cog_mm`(Tool Weight, 1.53 kg, [13.52, 79.74, 0.12] mm, 1차 펜던트 값 · 같은 장착). TCP · 툴은 goal 마다 확인하고 다르면 다시 건다
 
 > **왜 `hang_view` 가 필요한가:** 걸 때 로봇은 공구를 쥔 채 후크 앞으로 가서 손목 카메라로 고리·걸쇠를 본다.
@@ -98,7 +98,7 @@
 ---
 
 ## 관제
-채울 값 없음. `tidy.pin_match_mm`(60): 손목으로 잰 걸쇠가 `board.yaml` 후크 위치와 y, z 로 이만큼 안이어야 그 후크에 건다 (후크 간격보다 작게). 바꿀 때만: `fetch.trays`(기존 매트 전달 옵션에만 사용), `views`(과정별 카메라), `timeouts_s`.
+채울 값 없음. `tidy.pin_match_mm`(60): 손목으로 잰 걸쇠가 `board.yaml` 후크 위치와 y, z 로 이만큼 안이어야 그 후크에 건다 (후크 간격보다 작게). 바꿀 때만: `views`(과정별 카메라), `timeouts_s`.
 
 ### MoveIt (`moveit.launch.py`, 계획 전용)
 - 로봇 노드(DsrMotion)가 큰 이동 경로를 `/dsr01/move_action` 으로 계획하고 DSR `movej` 로 실행한다. move_group 은 궤적을 실행하지 않는다.
@@ -137,7 +137,7 @@
 | `board.yaml hooks.*.approach_dir`, `lift_mm` | `robot.yaml board.approach_mm`, `lift_mm` (한 세트) |
 | `board.yaml hooks.*.rois.<카메라>` | `cameras.yaml <카메라>.hook_rois` |
 | `cameras.yaml side_view.board_homography`, `board_x_mm`, `calib/side_view_board.yaml` | 보정 파일은 참고용. 실행 시 후크 위치는 `board.yaml` 고정값 |
-| `board.yaml tray_areas_mm` · `cameras.yaml tray_half_mm` | 트레이 칸 점유 규칙 삭제 (2026-12-03). 방금 건넨 공구 재집기 방지만 `control.yaml fetch.handed_radius_mm` |
+| `board.yaml tray_areas_mm` · `cameras.yaml tray_half_mm` · `poses.yaml tray` · `control.yaml fetch.trays` / `handed_radius_mm` | 기본 설정에서 삭제. 구형 매트 전달을 별도 사용자 설정으로 명시한 경우만 호환 지원 |
 | `board.yaml holder`, `tools.yaml loop_to_grasp_mm`, `robot.yaml vel_slow` | 없음 (아무 코드도 읽지 않았음) |
 | `tools.yaml grip_command_mm`, `grip_width_mm`, `grip_force_n` | `robot.yaml grip.<공구>.command_mm`, `width_mm`, `force_n` (+ `open_mm`) |
 | `tools.yaml thickness_mm` | 없음. 잡는 부분 폭은 `robot.yaml grip.<공구>.width_mm`, 꺼낼 때 깊이는 손목 RealSense depth, top_view z 는 작업대 윗면 |
@@ -149,8 +149,8 @@
 
 ## 바뀐 인터페이스
 - `HookState`: `has_point`, `point_mm[3]` 추가 (side_view 좌표)
-- `PickPlace`: `hook_mm[3]` 추가 (`TABLE → HANG_VIEW`). `HOOK → TRAY` 는 `target` 필수 (side_view 공구 중앙)
+- `PickPlace`: `hook_mm[3]` (`TABLE → HANG_VIEW`), 정리의 파지점 `target`과 걸기 좌표를 사용. 직접 전달은 `HandOff(PICK_HOME/APPROACH/TRANSFER)`.
 
 ## 흐름
-- **꺼내기:** 비전 side_view(어느 후크에 그 공구가 있는지) → 로봇: 그 후크 위치의 y, z, x = `view_x_mm`(450)로 이동(`MoveTo 'board'`) → **비전: 손목 RealSense depth 로 잡을 점(3D)** → 로봇: 벌림 → 그 점 앞 `approach_mm` 에서 들어가 잡기 → 들어 올려 빼기 → tray
+- **꺼내기:** side_view 후크 점유 → `MoveTo(board)` (`robot.yaml board.view_x_mm`) → 손목 RGB-D 파지점 → `HandOff(PICK_HOME)` → 손 위치 측정 → `APPROACH`/`TRANSFER`로 직접 전달.
 - **걸기:** 비전 top_view(작업대 공구) + side_view(빈 후크) → 로봇: 집어서 쥔 채 촬영 자세(후크 위치 + `hang_view`) → 비전 hang_model(ring, pin) → 로봇: 보정해서 걸기

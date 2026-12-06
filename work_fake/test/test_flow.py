@@ -23,6 +23,9 @@ from work_interfaces.srv import (CaptureImage, InspectBoard, JobCommand, JudgeAs
 def make_world(scenario='normal'):
     w = FakeWorld.__new__(FakeWorld)
     w.cfg, w.lock, w.scenario = Config(), threading.RLock(), scenario
+    # Test the historical fallback only with explicit fixture settings.
+    w.cfg.control['fetch'].update(trays=['tray'], handed_radius_mm=150)
+    w.cfg.poses['tray'] = [487.06, 7.69, 52.67, -90.965, 180.0, 0.0]
     w.hooks = {h: '' for h in w.cfg.hooks}
     w.table, w.tray = {}, {t: '' for t in w.cfg.control['fetch']['trays']}
     for i, tool in enumerate(w.cfg.tools):                  # FakeWorld.__init__ 과 같은 배치
@@ -95,6 +98,8 @@ class Robot:
 def make_control(w):
     n = cn.ControlNode.__new__(cn.ControlNode)
     n.cfg, n.sched, n.io = Config(), Scheduler(), FakeIo(w)
+    n.cfg.control['fetch'].update(trays=['tray'], handed_radius_mm=150)
+    n.cfg.poses['tray'] = [487.06, 7.69, 52.67, -90.965, 180.0, 0.0]
     n.world = World(n.cfg.tools.keys(), n.cfg.hooks)
     n.session, n.lock = assembly.AssemblySession(), threading.RLock()
     n.stopped, n.stop_seq, n.last_reason = False, 0, ''

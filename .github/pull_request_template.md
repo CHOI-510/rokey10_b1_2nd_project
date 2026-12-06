@@ -4,7 +4,7 @@
 ## 테스트
 - [ ] 최신 `main` 을 가져온 뒤 빌드 성공
 - [ ] README 의 테스트 모두 통과
-- [ ] `mode:=fake` 전체 흐름 확인
+- [ ] `mode:=fake handoff:=true` 전체 흐름 확인
 - [ ] 바꾼 코드를 실제로 켜서 확인 (사용한 launch 인자: )
 - [ ] 실제 장비로 확인 (안 했으면 체크하지 않고 아래에 적기)
 - [ ] 시작 점검(`ros2 run work_control cli status`)에서 내 파트 항목 확인 (FAIL·WARN 이 남았으면 아래에 적기)

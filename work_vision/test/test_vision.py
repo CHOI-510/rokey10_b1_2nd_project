@@ -302,6 +302,9 @@ def test_locate_hang_returns_ring_and_center_pin_from_one_frame(vision):
         400.0, -26.6666667, 100.0
     ]
 
+    # Other synthetic pin differs only in BASE X; the YZ matcher correctly rejects the tie.
+    # Keep one candidate in the success fixture and test the original tie separately.
+    vision.hang_dets = vision.hang_dets[:2]
     r = hang(vision)
 
     assert r.success, r.reason
@@ -444,3 +447,10 @@ def test_check_reports_each_camera_without_detecting(vision):
     assert not v['side_view'].frame_ok and v['side_view'].depth_ok and v['side_view'].hook_rois == 1
     assert v['top_view'].frame_ok and not v['top_view'].calibrated
     assert not v['nope'].frame_ok and 'cameras.yaml' in v['nope'].detail
+
+
+def test_locate_hang_rejects_equal_yz_pin_candidates(vision):
+    vision.cfg.load('board')['hooks']['H01'] = [400.0, -26.6666667, 100.0]
+    r = hang(vision)
+    assert not r.success and r.error_code == ErrorCode.HANG_NOT_SEEN
+    assert 'ambiguous requested hook candidates' in r.reason

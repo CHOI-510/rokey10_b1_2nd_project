@@ -7,7 +7,7 @@
 
 **ToolMate**는 작업자의 음성 요청에 따라 공구를 찾아 전달하고, 조립 단계의 완료 여부를 확인·안내하며, 사용한 공구를 타공판에 정리하는 ROS 2 기반 협동로봇 시스템입니다. 두산 M0609, OnRobot RG2, 3대의 카메라, 학습 기반 비전·조립 판정, 관리자 GUI 및 작업자 웹 화면을 하나의 관제 흐름으로 연결합니다.
 
-![ToolMate 작업 시나리오](docs/readme_assets/scenario.png)
+![ToolMate 작업 시나리오](docs/readme_assets/scenario.svg)
 
 ## 목차
 
@@ -113,7 +113,7 @@
 
 1. 작업자 요청을 접수하고 후크 또는 작업대에서 공구를 찾습니다.
 2. 손목 카메라로 실제 파지점을 다시 측정합니다.
-3. 파지부터 전달까지 `HandOff` Action 하나로 처리합니다.
+3. 동일한 `job_id`의 `HandOff` Action을 단계별로 호출합니다 (`PICK_HOME`, `APPROACH`, `TRANSFER`).
 4. 직접 전달은 PICK_HOME → 탑뷰 손 위치 → APPROACH → 손목 RGB-D 표본 검증 → TRANSFER 순서로 처리합니다.
 5. 결과와 실패 원인을 기록합니다. `received`는 사람의 실제 파지 성공을 독립적으로 검출한 값이 아닙니다.
 
@@ -148,7 +148,7 @@
 
 ### 4-6. 관리자 GUI / 작업자 웹 / DB
 
-![운영 인터페이스 구성](docs/readme_assets/ui.png)
+![운영 인터페이스 구성](docs/readme_assets/ui.svg)
 
 | 구분 | 기능 |
 |---|---|
@@ -274,7 +274,7 @@ ros2 pkg prefix work_bringup
 ### 7-2. 장비 없는 Fake 실행 (먼저 권장)
 
 ```bash
-ros2 launch work_bringup system.launch.py mode:=fake robot:=false bringup:=false moveit:=false camera_mode:=topic gui:=true
+ros2 launch work_bringup system.launch.py mode:=fake robot:=false bringup:=false moveit:=false camera_mode:=topic handoff:=true gui:=true
 ```
 
 새 터미널에서 같은 환경을 source한 후:
@@ -298,11 +298,15 @@ cd ~/ws_work
 source /opt/ros/jazzy/setup.bash
 source install/setup.bash  # 기존 공용 노트북 기준
 ros2 launch work_bringup shared_laptop.launch.py --show-args
-# 실제 장비에 연결되며 handoff 기본 활성화: 초기 점검은 직접 전달을 끄고 진행
+# 실제 장비 연결: 초기 점검만 할 때는 직접 전달 비활성화 (FETCH는 HOLD)
 ros2 launch work_bringup shared_laptop.launch.py handoff:=false
+# 안전 점검 및 감독 준비 완료 후 기존 런치를 종료하고 직접 전달 모드로 재실행
+# ros2 launch work_bringup shared_laptop.launch.py
 ```
 
-기존 공용 런치 기본값은 `mode:=real`, `camera_mode:=real`, `handoff:=true`, `handoff_hand:=true`, `rl_samples:=2`, `rl_hang:=direct`, `rl_handoff:=direct`입니다. **direct 보정 기본 설정을 학습 정책 실행으로 해석하지 않습니다.** `qtable`/`ppo`는 선택 가능한 정책 경로입니다. 재측정·보정을 끄는 비교 설정은 `rl_samples:=1 rl_hang:=none rl_handoff:=none`입니다.
+기본 설정에는 트레이 전달 자세와 전달 칸 설정이 없습니다. `handoff:=false`에서는 FETCH가 파지 전에 HOLD합니다. 구형 PickPlace 전달은 별도의 사용자 설정에 명시적으로 전달 자세와 칸을 추가한 경우에만 호환 지원합니다.
+
+공용 런치 기본값은 `mode:=real`, `camera_mode:=real`, `handoff:=true`, `handoff_hand:=true`, `rl_samples:=2`, `rl_hang:=direct`, `rl_handoff:=direct`입니다. **direct 보정 기본 설정을 학습 정책 실행으로 해석하지 않습니다.** `qtable`/`ppo`는 선택 가능한 정책 경로입니다. 재측정·보정을 끄는 비교 설정은 `rl_samples:=1 rl_hang:=none rl_handoff:=none`입니다.
 
 별도의 수업 bringup이나 RG2 드라이버가 같은 장치를 점유하지 않도록 합니다. MoveIt은 계획 전용으로 동작하고 실제 이동은 두산 API로 실행합니다. 설정상 PTP 계획 실패 시 미검증 OMPL 경로를 자동 실행하지 않습니다.
 
@@ -338,7 +342,7 @@ npm run dev
 <a id="camera"></a>
 ## 8. 📷 카메라 공유 및 작업공간
 
-![카메라 공유 구조](docs/readme_assets/camera.png)
+![카메라 공유 구조](docs/readme_assets/camera.svg)
 
 개발 과정에서 카메라 3대를 팀원들이 공유할 수 있도록 ROS Topic과 H.264 UDP 전송을 구성했습니다. 무선 네트워크의 영상 정체·드롭 문제를 완화하기 위해 Unicast를 사용했고, 개발 중 약 15 FPS 수준의 수신을 목표로 확보했습니다(환경별 차이 있음). 최종 통합은 USB 직접 연결 기반 real 모드를 사용합니다.
 
@@ -366,7 +370,7 @@ sudo apt install python3-gi gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-bas
 
 ### 작업공간 (BASE, mm)
 
-![작업공간 설정 좌표](docs/readme_assets/workspace.png)
+![작업공간 설정 좌표](docs/readme_assets/workspace.svg)
 
 | 구역 | 좌표 또는 치수 |
 |---|---|

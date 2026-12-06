@@ -79,6 +79,9 @@ class Robot:
 def node():
     n = cn.ControlNode.__new__(cn.ControlNode)     # ROS 통신 없이 로직만
     n.cfg, n.sched, n.io = Config(), Scheduler(), Io()
+    # Legacy delivery fixtures are explicit; production config has no tray.
+    n.cfg.control['fetch'].update(trays=['tray'], handed_radius_mm=150)
+    n.cfg.poses['tray'] = [487.06, 7.69, 52.67, -90.965, 180.0, 0.0]
     n.world = World(n.cfg.tools.keys(), n.cfg.hooks)
     n.session, n.lock = assembly.AssemblySession(), threading.RLock()
     n.stopped, n.stop_seq, n.last_reason = False, 0, ''
@@ -1136,9 +1139,9 @@ def test_config_warnings_name_what_to_fill(node):
 
 def test_used_poses_follow_views_and_trays():
     cfg = Config()
-    assert set(used_poses(cfg)) == {'home', 'tray', 'view_assembly'}   # 후크 앞 자세는 로봇이 계산
+    assert set(used_poses(cfg)) == {'home', 'view_assembly'}   # 기본 설정에는 구형 전달 자세 없음
     cfg.control['fetch']['trays'] = ['tray', 'tray_2']
-    assert 'tray_2' in used_poses(cfg)
+    assert set(used_poses(cfg)) == {'home', 'view_assembly', 'tray', 'tray_2'}
 
 
 # ---------------- 놓는 자리 (트레이 칸 규칙 없음)
@@ -1450,3 +1453,22 @@ def test_stow_rejects_second_measurement_of_wrong_hook(node, monkeypatch):
         tidy.run_stow(TaskContext(node, Job(JobKind.STOW, 'hammer')))
     assert error.value.pause and error.value.reason.startswith('pin_not_at_hook:H01')
     assert len(node.io.picks) == 1 and node.world.location('hammer') == ToolLocation.UNKNOWN
+
+
+def test_default_fetch_without_handoff_holds_before_pick(node):
+    from pathlib import Path
+    node.cfg = Config(str(Path(__file__).resolve().parents[2] / 'work_bringup' / 'config'))
+    assert 'trays' not in node.cfg.control['fetch'] and 'tray' not in node.cfg.poses
+    assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer'))) == (Outcome.HOLD, 'handoff_disabled')
+    assert not node.io.requests and not node.io.sent
+
+
+def test_default_fetch_inherits_enabled_handoff(node, monkeypatch):
+    node.handoff_enabled = True
+    node.cfg.control['fetch'].pop('trays')
+    node.cfg.poses.pop('tray')
+    node.io.responses = [_board(H02='hammer'), _near('hammer', 'H02'), _board(H02='')]
+    deliveries = []
+    monkeypatch.setattr(handoff, 'deliver', lambda ctx, tool, source, target, hook: deliveries.append((tool, source, hook)))
+    assert fetch.run(TaskContext(node, Job(JobKind.FETCH, 'hammer', 'system')))[0] == Outcome.PASS
+    assert deliveries == [('hammer', 'HOOK', 'H02')] and not node.io.picks

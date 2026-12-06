@@ -20,7 +20,7 @@
 
 ## 실행
 
-1. [공용 launch](../README.md#실행) 또는 `system.launch.py mode:=fake`로 관제와 rosbridge를 실행합니다.
+1. [공용 launch](../README.md#run) 또는 `system.launch.py mode:=fake handoff:=true`로 관제와 rosbridge를 실행합니다.
 2. 별도 터미널에서 FastAPI를 실행합니다.
 
    ```bash
@@ -93,7 +93,7 @@ rosbridge 에는 로그인이 없다. 그래서 launch 가 **화면에 필요한
 | `session`, `step`, `total_steps`, `step_id` | 조립 중인지(`ASSEMBLY`), 몇 단계인지 | "2 / 3 단계" |
 | `last_verdict`, `attempts` | 마지막 조립 판단(`PASS`/`FAIL`/`UNSURE`/`MANUAL`), 연속 실패 횟수 | 결과 표시 |
 | `current_job`, `has_current_job`, `queue` | 지금 하는 일, 기다리는 일 (`kind`, `item_id`) | "드라이버 가져오는 중", 대기 목록 |
-| `tools` | 공구별 위치 (`location`: `SLOT`/`HANDED`/`FLOOR`/`UNKNOWN`, `hook_id`) | 공구 요청 버튼, "트레이에 있음" 표시 |
+| `tools` | 공구별 위치 (`location`: `SLOT`/`HANDED`/`FLOOR`/`UNKNOWN`, `hook_id`) | 공구 요청 버튼 및 공구 위치 상태 표시 (`HANDED`: 전달 기록) |
 | `allowed_commands` | 지금 받을 수 있는 명령 | **버튼 켜고 끄기의 유일한 기준** |
 | `last_reason` | 마지막 명령을 거절·보류한 이유 | 작게 |
 | `robot_safety` | 로봇 안전 상태. `NORMAL` 이 아니면 펜던트 비상정지 등 | `EMERGENCY_STOP` 등이면 빨갛게 크게 |

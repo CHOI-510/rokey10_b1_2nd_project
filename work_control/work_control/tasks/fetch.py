@@ -9,7 +9,8 @@
    단, 방금 건넨(HANDED) 공구가 놓는 자리 근처(fetch.handed_radius_mm)에 그대로 있으면 다시 집지 않고 알린다
 3. 둘 다 없으면 HANDED 기록 여부에 따라 안내
 순서는 world 의 마지막 기록으로 정한다 (FLOOR 였으면 작업대 먼저).
-직접 공구 요청에 손 전달이 선택되면 같은 파지점을 handoff 작업에 넘긴다."""
+기본 전달은 HandOff. handoff가 꺼져 있고 별도 구형 전달 설정도 없으면 파지 전에 HOLD.
+구형 매트 전달은 사용자가 fetch.trays와 해당 자세를 명시한 경우에만 호환 지원한다."""
 from work_common.types import Outcome, ToolLocation
 
 from ..preflight import missing_handoff
@@ -21,7 +22,10 @@ def run(ctx):
     tool = ctx.job.item
     name = ctx.tool_name(tool)
     cfg = ctx.cfg.control['fetch']
-    to_hand = ctx.job.payload.get('handoff', False)
+    to_hand = ctx.job.payload.get('handoff', getattr(ctx.node, 'handoff_enabled', False))
+    if not to_hand and not cfg.get('trays'):
+        ctx.announce('손 전달이 꺼져 있어 공구를 건넬 수 없어요.')
+        return Outcome.HOLD, 'handoff_disabled'
     if to_hand and (missing := missing_handoff(ctx.io, ctx.node.mode)):
         ctx.announce('손 전달에 필요한 노드가 아직 연결되지 않았어요.')
         hold(f'handoff_not_ready: {", ".join(missing)}')

@@ -6,13 +6,13 @@
 |---|---|---|
 | `MoveTo(pose_name)` → `reached_posx` | `poses.yaml` 의 이름 붙인 자세로 이동. `'board'` + `point_mm` 이면 그 후크 앞 depth 측정 위치(y, z = 후크 위치, x = `board.view_x_mm`, 방향 `board.abc_deg`)를 노드가 계산 | 손목 카메라 촬영 자세 (`view_assembly`, 타공판 공구 앞), 카메라 앞 비키기 (`home`) |
 | `PickPlace(tool, pick_from, place_to, target, ring/pin)` | 공구를 집어서 놓기 | 아래 4가지 조합 |
-| `HandOff` | 공구를 파지해 HOME으로 이동하고 손목 측정 자세를 거쳐 전달 및 인수를 확인 | 직접 손 전달 |
+| `HandOff` | 동일 작업 ID의 PICK_HOME → APPROACH → TRANSFER 단계별 호출. `received`는 그리퍼 해제·복귀 완료이며 사람의 실제 파지를 감지하지 않는다. | 직접 손 전달 |
 | `RobotState` 발행 (5Hz) | 정지/동작, 파지, 안전 상태(펜던트 비상정지) | 관제가 시작·재개·다음 동작을 결정 |
 
 | PickPlace | pick_from → place_to | target | 순서 (노드가 부르는 `Motion` 함수) |
 |---|---|---|---|
-| 타공판 공구 건네기 | HOOK → TRAY | 필수. 비전이 공구 앞에서 손목 depth 로 잰 잡을 점 (관제가 먼저 `MoveTo('board')`) | `approach_board` → `grip` → `leave_board` → `place_tray` → `release` → `retreat` |
-| 작업대 공구 건네기 | TABLE → TRAY | 필수 | `approach_table` → `grip` → `lift` → `place_tray` → `release` → `retreat` |
+| 구형 호환: 타공판 공구 매트 전달 | HOOK → TRAY | 필수. 비전이 공구 앞에서 손목 depth 로 잰 잡을 점 (관제가 먼저 `MoveTo('board')`) | `approach_board` → `grip` → `leave_board` → `place_tray` → `release` → `retreat` |
+| 구형 호환: 작업대 공구 매트 전달 | TABLE → TRAY | 필수 | `approach_table` → `grip` → `lift` → `place_tray` → `release` → `retreat` |
 | 정리 1단계 | TABLE → HANG_VIEW | 필수, `heading_known=true` | `approach_table` → `grip` → `lift` → `to_hang_view` (쥔 채 멈춤, 결과 `reached_posx`) |
 | 정리 2단계 | HAND → HOOK | `ring_mm`·`pin_mm` 필수 | (쥐고 있는지 폭 확인) → `hang` → `release` → `retreat` |
 
@@ -31,7 +31,7 @@
 | `grip(command_mm, force_n)` / `grip_width()` | RG2 닫기 / 실측 폭 | 노드가 `robot.yaml grip.<공구>.width_mm ± grip_ok_tolerance_mm` 로 파지 성공을 본다 |
 | `approach_board(target, tool)` · `leave_board(target, tool)` | 공구 앞 → 잡을 자세 / 들어 올려 빼기 | 다가가기 전 `tool['grip']['open_mm']` 로 벌림. `target.point_mm` = 비전이 손목 depth 로 잰 잡을 점(3D). 그 앞 `board.approach_mm` 에서 들어가 잡고 `lift_mm` 들어 올려 뺌. **카메라는 다루지 않는다** |
 | `approach_table(target, tool)` · `lift()` | 작업대 공구 위 → 잡을 자세 / 들기 | 다가가기 전 `tool['grip']['open_mm']` 로 벌림. `target` = 비전 `GraspTarget` (아래 좌표 약속) |
-| `place_tray(posx, tool)` | 트레이에 놓기 | `posx` = `poses.yaml` 트레이 칸 자세 |
+| `place_tray(posx, tool)` | 구형 호환 매트 전달 | 별도 설정에 명시한 전달 자세만 사용 |
 | `to_hang_view(tool, posx)` | 쥔 채 걸기 촬영 자세로 | `posx` = 후크 위치(`board.yaml`) + `robot.yaml hang_view` (노드가 계산). 고리·걸쇠가 한 화면에 보이게 `hang_view` 를 맞춘다 |
 | `hang(tool, ring_mm, pin_mm)` | 후크에 걸기 | `pin - ring` 만큼 보정해서 건다 (base, mm). 계산과 MoveIt 계획은 여기서 |
 | `release()` · `retreat()` | 그리퍼 열기 / 빠지기 | |
@@ -55,7 +55,7 @@
 ## 좌표 약속 (비전 담당과 같이 지킨다)
 - 모두 **base 기준, mm, deg, 두산 posx(ZYZ), 로봇에 설정한 같은 TCP 기준.** 비전의 핸드아이도 이 TCP 기준이다. TCP 설정을 바꾸면 비전 담당에게 알린다.
 - `GraspTarget.point_mm` = 잡을 점. **z:** 손목 카메라는 depth 로 잰 공구 표면, top_view 는 작업대 윗면. 접근 높이·TCP 오프셋·내려갈 깊이는 로봇이 정한다.
-- 타공판 공구(`HOOK → TRAY`): side_view 는 y, z 만 잰다. 관제가 로봇을 공구 앞(`MoveTo('board')`)으로 보내고 **비전이 손목 depth 로 잡을 점(3D)을 잰다**. 로봇은 그 점으로만 움직인다.
+- 타공판 공구: side_view 후크 위치 → `MoveTo(board)` → 손목 depth 파지점 → `HandOff(PICK_HOME)`부터 직접 전달. 구형 PickPlace는 명시적 사용자 설정에만 호환 지원.
 - `yaw_deg` = 손잡이 → 머리 방향 (base +X 에서 반시계). **잡을 때 머리가 손목 카메라 반대쪽(TCP −Y)을 향하게 맞춘다** (우리 RG2 는 손가락이 TCP X 로 벌어지고 카메라가 TCP +Y 쪽 → TCP +X = yaw − 90°, `robot.yaml table.yaw_offset_deg`).
   그러면 집은 뒤 고리는 항상 같은 쪽에 있다. 남는 오차는 걸기 직전 `ring_mm`·`pin_mm` 으로 보정한다.
 - `heading_known=false` 인 공구는 집어서 건넬 수는 있지만 걸지 않는다 (노드가 막는다).
@@ -64,7 +64,7 @@
 ## 채울 설정
 | 파일 | 항목 | 내용 |
 |---|---|---|
-| `poses.yaml` | `home`, `view_assembly`, `tray` | 티칭값 (후크 앞 자세는 티칭하지 않는다). `home` 은 top_view·side_view 시야 밖. **`view_assembly` 는 조립 내내 머무는 자세**다 (공구를 건네고 나면 다시 돌아온다). 조립 구역이 다 보이고 작업자 손·동선과 겹치지 않게 잡는다. 바꾸면 조립 판단 정답 사진도 다시 찍어야 한다 (조립 담당에게 알린다) |
+| `poses.yaml` | `home`, `view_assembly`, `hang_via` | 티칭값 (후크 앞 자세는 티칭하지 않는다). `home` 은 top_view·side_view 시야 밖. **`view_assembly` 는 조립 내내 머무는 자세**다 (공구를 건네고 나면 다시 돌아온다). 조립 구역이 다 보이고 작업자 손·동선과 겹치지 않게 잡는다. 바꾸면 조립 판단 정답 사진도 다시 찍어야 한다 (조립 담당에게 알린다) |
 | `robot.yaml` | `grip.<공구>.width_mm`, `open_mm`, `command_mm`, `force_n` | 공구 폭(실측), 다가가기 전 벌리는 폭(폭 + 20), 보낼 폭(공구보다 좁게), 힘. **null 이면 그 공구는 집지 않는다** |
 | `robot.yaml` | `board.view_x_mm`, `board.abc_deg`, `board.approach_mm`, `board.lift_mm`, `hang_view.offset_mm`, `hang_view.abc_deg` | 타공판: 설정된 손목 depth 측정 위치 x·방향, 잡으러 들어가는 거리, 들어 올릴 높이 / 걸기 촬영 자세(후크 위치 기준) |
 | `robot.yaml` | `workspace_mm`, `vel`/`acc`, `gripper.host`·`port` | 작업영역 (**없으면 움직이지 않음**), 속도, RG2 툴체인저 Modbus TCP 주소 (기본 `192.168.1.1:502`) |
@@ -82,8 +82,8 @@ ros2 action send_goal /work/robot/move_to work_interfaces/action/MoveTo "{job_id
 3. **동작 중 펜던트 비상정지**: 관제가 `STOPPED` 가 되는지 → 풀면 `SAFE_OFF` → `cli resume` 으로 서보만 켜지고 다시 점검하는지.
 4. **동작 중 관제 강제 종료** (관제 터미널 Ctrl-C 또는 `kill`): 로봇이 1초 안에 스스로 멈추는지.
 5. `MoveTo` 로 티칭한 자세를 하나씩.
-6. 후크 하나 + 공구 하나로 `cli request <공구>` (HOOK → TRAY). fake 비전이면 **PickPlace 는 보내지 않는다** (실제 비전과 같이 시험).
-7. 실제 비전과 같이: 공구 1개·후크 1개로 후크 → 트레이 → 작업자가 작업대에 놓음 → `cli tidy` 로 같은 후크.
+6. 실제 비전 및 손 노드, `handoff:=true`를 준비하고 위험성 평가·감독 하에 공구 1개로 직접 손 전달을 확인한다. Fake 좌표로 실물 파지·전달을 실행하지 않는다.
+7. 실제 비전과 같이: 후크 → 직접 손 전달 → 작업자가 작업대에 놓음 → `cli tidy`로 같은 후크.
 
 - `cli start` / `cli done` 도 `view_assembly` 로 **실제로 움직인다.**
 - 끄기 전에 STOP 을 누르고 멈춘 것을 확인한다. launch 를 Ctrl-C 로 끄면 로봇 노드도 같이 꺼져 스스로 멈추지 못할 수 있다.
@@ -100,7 +100,7 @@ PYTHONPATH=work_common:work_robot:$PYTHONPATH python3 -m pytest -q work_robot/te
 - [ ] 동작 중 STOP / 펜던트 비상정지 / 관제 강제 종료에서 모두 멈췄다 (위 2~4)
 - [ ] `self_check()` 가 움직이지 않고, DSR·RG2 가 꺼져 있으면 `problems` 를 준다
 - [ ] `poses.yaml`, `robot.yaml grip`·`hang_view`, `workspace_mm` 을 채웠다 (못 채운 것을 PR 에 적는다)
-- [ ] HOOK → TRAY, TABLE → TRAY, 정리(TABLE → HANG_VIEW → HOOK) 를 각각 몇 번 해 봤는지, 실패한 단계(`failed_stage`)를 PR 에 적는다
+- [ ] 후크/작업대 → HandOff, 정리(TABLE → HANG_VIEW → HOOK)의 시험 횟수 및 실패 단계(`failed_stage`)를 PR에 기록한다.
 - [ ] `work_robot/test` 통과
 - [ ] 팀 네트워크의 실제 IP 를 커밋하지 않았다 (툴체인저 기본 주소 `192.168.1.1` 은 괜찮다)
 

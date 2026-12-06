@@ -215,8 +215,10 @@ def test_default_smol_judge_never_constructs_openai_client(tmp_path, monkeypatch
         rclpy.shutdown()
 
 
-@pytest.mark.parametrize('weights, device', [('model.engine', 0), ('model.pt', 'cpu')])
-def test_yolo_selects_device_by_model(weights, device, monkeypatch):
+@pytest.mark.parametrize('weights, cuda_available, device', [
+    ('model.engine', False, 0), ('model.pt', False, 'cpu'), ('model.pt', True, 0),
+])
+def test_yolo_selects_device_by_model(weights, cuda_available, device, monkeypatch):
     import sys
     import numpy as np
     from work_assembly.assembly_models import YoloStageClassifier
@@ -230,7 +232,8 @@ def test_yolo_selects_device_by_model(weights, device, monkeypatch):
             numpy=lambda: np.array([0.01, 0.01, 0.95, 0.02, 0.01])))))]
 
     model.predict = predict
+    monkeypatch.setitem(sys.modules, 'torch', NS(cuda=NS(is_available=lambda: cuda_available)))
     monkeypatch.setitem(sys.modules, 'ultralytics', NS(YOLO=lambda *a, **kw: model))
     classifier = YoloStageClassifier(weights)
     assert classifier.predict(np.zeros((20, 10, 3), dtype=np.uint8), 0.7, 0.04)[0] == 3
-    assert calls == ([0, 0] if device == 0 else ['cpu'])
+    assert calls == ([device, device] if weights.endswith('.engine') else [device])

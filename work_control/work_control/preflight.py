@@ -53,7 +53,7 @@ def failed(items, name):
 
 def used_poses(cfg):
     """관제가 로봇에 보낼 수 있는 자세 이름 (실제 로봇이면 값이 있어야 함). 후크 앞·작업대 위 측정 자세는 로봇이 계산하므로 없다."""
-    poses = set(cfg.control['fetch']['trays'])
+    poses = set(cfg.control['fetch'].get('trays', ()))
     poses.update(v.get('pose') for v in cfg.control['views'].values())
     return sorted(p for p in poses if p and p not in POINT_POSES)
 

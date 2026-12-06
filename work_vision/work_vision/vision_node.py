@@ -1,7 +1,7 @@
 # STATUS: DONE | 관제 | 통신·검사 (교체하지 않음). 검출은 detector_template.py, 축 계산은 pca_template.py
 """비전 노드 (real). 카메라는 요청의 view_id 로 고른다. 세 서비스 모두 어떤 카메라든 쓸 수 있다.
   InspectBoard : 후크 ROI 별 점유·공구 종류 (cameras.yaml <카메라>.hook_rois 필요) + 그 후크의 고정 위치 (board.yaml)
-  LocateTools  : 검출 -> 축 계산 -> base 좌표 -> 트레이 제외 -> GraspTarget[] + 공구가 든 트레이 칸 (그 카메라의 좌표 보정값 필요)
+  LocateTools  : 검출 -> 축 계산 -> base 좌표 -> GraspTarget[] (해당 카메라 좌표 보정값 필요)
   LocateHang   : 걸기 직전 손목 카메라. 걸기 모델(ring·pin) -> 같은 프레임의 고리·걸쇠 중심 -> base 좌표
   CaptureImage : 요청 이후에 찍힌 사진 1장
   CheckVision  : 관제 시작 점검. 카메라별 영상·depth·보정값·후크 ROI 와 모델 상태 (로봇은 움직이지 않음)"""
@@ -474,7 +474,7 @@ class VisionNode(WorkNode):
         """관제 시작 점검. 카메라마다 최근 영상(1초 이내)이 오는지, 손목 카메라는 depth 까지, 보정값·ROI 가 있는지."""
         res.model_ready = self.tool_det.ready
         res.hang_model_ready = self.hang_det.ready and hang_ready(self.cfg)   # 모델 + cameras.yaml hang 실측 확인 (validated·rectified_rgb)
-        res.tray_areas_set = True                          # 트레이 칸 규칙 없음 (필드는 호환용). 놓는 자세는 관제가 검사
+        res.tray_areas_set = True  # 호환 필드: 실제 시작 점검에 사용하지 않음
         recent = max(1.0, self.settle_s + 0.5)                     # udp 는 받은 시각이라 조금 더 넓게
         for view in list(req.view_ids) or list(self.cfg.cameras):
             v = ViewCheck(view_id=view, depth_ok=True)
