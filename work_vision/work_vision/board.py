@@ -7,10 +7,24 @@ MASK_IOU_THRESHOLD = 0.7
 BOARD_FRAME_COUNT = 3
 
 
-def hook_state(roi, dets, loop_class, in_hook=IN_HOOK, blocked=BLOCKED):
+def hook_states(rois, dets, loop_class, in_hook=IN_HOOK, blocked=BLOCKED):
+    """Reuse full-mask areas across all hooks in this frame."""
+    areas = [int(d.mask.sum()) for d in dets]
+    return {key: hook_state(roi, dets, loop_class, in_hook, blocked, areas=areas)
+            for key, roi in rois.items()}
+
+
+def hook_state(roi, dets, loop_class, in_hook=IN_HOOK, blocked=BLOCKED, *, areas=None):
     x0, y0, x1, y1 = roi
-    inside = _inside(roi, dets, in_hook)
-    covered = max((int(d.mask[y0:y1, x0:x1].sum()) for d in dets), default=0)
+    if areas is None:
+        areas = [int(d.mask.sum()) for d in dets]
+    inside = []
+    covered = 0
+    for detection, area in zip(dets, areas):
+        overlap = int(detection.mask[y0:y1, x0:x1].sum())
+        covered = max(covered, overlap)
+        if area and overlap > in_hook * area:
+            inside.append(detection)
     tools = [d for d in inside if d.class_id != loop_class]
     if len({d.class_id for d in tools}) == 1:
         best = max(tools, key=lambda d: d.confidence)
@@ -18,28 +32,24 @@ def hook_state(roi, dets, loop_class, in_hook=IN_HOOK, blocked=BLOCKED):
     return bool(inside) or covered > blocked * (x1-x0)*(y1-y0), '', 0.0
 
 
-def _inside(roi, dets, in_hook=IN_HOOK):
-    x0,y0,x1,y1 = roi
-    out = []
-    for d in dets:
-        area = int(d.mask.sum())
-        if area and int(d.mask[y0:y1,x0:x1].sum()) > in_hook * area:
-            out.append(d)
-    return out
-
-
 def deduplicate(dets, threshold=MASK_IOU_THRESHOLD):
     """Class-independent mask NMS, highest confidence first (preview V2)."""
+    ordered = sorted(dets, key=lambda d: d.confidence, reverse=True)
+    if len(ordered) < 2:
+        return ordered
     kept = []
-    for d in sorted(dets, key=lambda x: x.confidence, reverse=True):
-        m = np.asarray(d.mask, dtype=bool)
-        for k in kept:
-            n = np.asarray(k.mask, dtype=bool)
-            union = np.count_nonzero(m | n)
-            if union and np.count_nonzero(m & n) / union >= threshold:
+    kept_masks = []
+    for detection in ordered:
+        mask = np.asarray(detection.mask, dtype=bool)
+        area = np.count_nonzero(mask)
+        for other_mask, other_area in kept_masks:
+            intersection = np.count_nonzero(mask & other_mask)
+            union = area + other_area - intersection
+            if union and intersection / union >= threshold:
                 break
         else:
-            kept.append(d)
+            kept.append(detection)
+            kept_masks.append((mask, area))
     return kept
 
 

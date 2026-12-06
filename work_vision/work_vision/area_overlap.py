@@ -63,6 +63,10 @@ class AreaSettings:
                 low, med, high = (float(ref[k]) for k in ('low_px','median_px','high_px'))
             except (KeyError, TypeError, ValueError) as e:
                 raise ValueError(f'{cls}: invalid area reference') from e
+            if 'min_loss_fraction' in ref:
+                minimum_loss = float(ref['min_loss_fraction'])
+                if not 0 < minimum_loss < 1:
+                    raise ValueError(f'{cls}: invalid min_loss_fraction')
             if not all(map(math.isfinite,(low,med,high))) or not 0 < low <= med <= high <= np.prod(self.image_size_wh):
                 raise ValueError(f'{cls}: invalid reference bounds')
         if self.reference_k is not None:
@@ -155,6 +159,22 @@ def clean_area_masks(detections, cfg):
     return cleaned,stats
 
 
+def suppress_near_identical_masks(detections):
+    """Keep the highest-confidence copy of each near-identical same-class mask."""
+    kept = set()
+    for i in sorted(range(len(detections)), key=lambda i: detections[i].confidence, reverse=True):
+        d = detections[i]
+        if any(
+            d.class_id == detections[j].class_id
+            and (union := np.count_nonzero(d.mask | detections[j].mask))
+            and np.count_nonzero(d.mask & detections[j].mask) / union >= .95
+            for j in kept
+        ):
+            continue
+        kept.add(i)
+    return [d for i, d in enumerate(detections) if i in kept]
+
+
 def group_occluded_fragments(detections, cfg):
     """Conservative area-only grouping for the one-tool-per-class project.
 
@@ -233,10 +253,14 @@ def mask_box(mask):
 
 
 def measure_area(det, cfg):
+    return _measure_area(det, cfg, mask_box(det.mask))
+
+
+def _measure_area(det, cfg, box):
     m=np.asarray(det.mask,dtype=bool)
     if m.shape != tuple(cfg.image_size_wh[::-1]):
         raise ValueError('area mask resolution mismatch')
-    area=int(np.count_nonzero(m)); box=mask_box(m)
+    area=int(np.count_nonzero(m))
     rec=dict(area_px=area, reference_px=None, normal_low_px=None,
              normal_high_px=None, loss_fraction=None, area_state='UNKNOWN', reason='')
     if box is None or area<cfg.min_mask_px:
@@ -254,7 +278,7 @@ def measure_area(det, cfg):
     rec.update(reference_px=med,normal_low_px=low,normal_high_px=high,loss_fraction=loss)
     if low<=area<=high:
         rec.update(area_state='NORMAL',reason='within_reference_range')
-    elif area<low and loss>=cfg.min_loss_fraction:
+    elif area<low and loss>=float(ref.get('min_loss_fraction', cfg.min_loss_fraction)):
         rec.update(area_state='DEFICIT',reason='area_loss')
     elif area>high:
         rec['reason']='area_above_reference'
@@ -272,29 +296,37 @@ def analyze_area(detections, cfg=AreaSettings()):
     """
     dets=list(detections); ids=[id(d) for d in dets]
     if len(set(ids)) != len(ids): raise ValueError('duplicate detection identities')
-    stats={id(d):measure_area(d,cfg) for d in dets}
+    masks = {id(d): np.asarray(d.mask, dtype=bool) for d in dets}
+    boxes = {i: mask_box(m) for i, m in masks.items()}
+    stats = {id(d): _measure_area(d, cfg, boxes[id(d)]) for d in dets}
     # Project contract: at most one physical tool of each class. Multiple masks
     # of one class cannot safely establish a unique blocker or grasp target.
     counts={d.class_id:sum(e.class_id==d.class_id for e in dets) for d in dets}
     for d in dets:
         if counts[d.class_id]>1:
             stats[id(d)].update(area_state='UNKNOWN',reason='duplicate_tool_class')
-    masks={id(d):np.asarray(d.mask,dtype=bool) for d in dets}
-    boxes={i:mask_box(m) for i,m in masks.items()}
     near={i:set() for i in ids}; uncertain={i:set() for i in ids}; blocked={i:set() for i in ids}
     pairs=[]; conflicts=set(); incident_by_id={i:[] for i in ids}
-    dilated={i:cv2.dilate(m.astype(np.uint8),_kernel(cfg.near_px)).astype(bool) for i,m in masks.items()}
-    contact={i:cv2.dilate(m.astype(np.uint8),_kernel(cfg.contact_px)).astype(bool) for i,m in masks.items()}
+    near_kernel, contact_kernel = _kernel(cfg.near_px), _kernel(cfg.contact_px)
+    dilated, contact = {}, {}
+
+    def expanded(i, cache, kernel):
+        if i not in cache:
+            cache[i] = cv2.dilate(masks[i].astype(np.uint8), kernel).astype(bool)
+        return cache[i]
+
     for n,i in enumerate(ids):
         a=boxes[i]
         if a is None: continue
         for j in ids[n+1:]:
             b=boxes[j]
             if b is None or max(a[0]-b[2],b[0]-a[2],a[1]-b[3],b[1]-a[3])>cfg.near_px: continue
-            if not (np.any(dilated[i]&masks[j]) or np.any(dilated[j]&masks[i])): continue
+            if not (np.any(expanded(i, dilated, near_kernel) & masks[j])
+                    or np.any(expanded(j, dilated, near_kernel) & masks[i])): continue
             near[i].add(j); near[j].add(i)
             shared=float(np.count_nonzero(masks[i]&masks[j])/max(1,min(stats[i]['area_px'],stats[j]['area_px'])))
-            touching=bool(np.any(contact[i]&masks[j]) or np.any(contact[j]&masks[i]))
+            touching=bool(np.any(expanded(i, contact, contact_kernel) & masks[j])
+                          or np.any(expanded(j, contact, contact_kernel) & masks[i]))
             pairs.append(dict(i=i,j=j,shared_fraction=shared,touching=touching,
                               loss_i=stats[i]['loss_fraction'],loss_j=stats[j]['loss_fraction'],reason='near_only'))
             incident_by_id[i].append(pairs[-1]); incident_by_id[j].append(pairs[-1])

@@ -10,9 +10,14 @@ from .area_overlap import (AreaSettings, analyze_area, validate_capture,
 from .overlap_analysis import State
 from .pick_priority import sort_area_priority, rank_area_candidates, area_return_reason, area_gate_reason
 from .pca_grasp import analyze
+from .area_overlap import suppress_near_identical_masks
+from .overlap_diagnostics import edge_evidence, diagnostic_directory
 from .detection_refinement import refine
 from .depth_quality import grasp_projector
 from .geometry_local import to_target
+
+ALTERNATE_GRASP_RADIUS_PX = 15.0
+ALTERNATE_GRASP_SHIFTS = (-2, 2, -5, 5, -10, 10)
 
 @dataclass
 class Candidate:
@@ -82,8 +87,9 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSetti
     if T[2,2]>-.85: raise ValueError('camera not facing table')
     if frame.depth is None or frame.color.shape[:2]!=np.asarray(frame.depth).shape:
         raise ValueError('missing or unaligned depth frame')
-    z=base_height_map(frame.depth,frame.K,frame.depth_scale_m,T)
     validate_capture(T,frame.K,table_z_mm,frame.color.shape,cfg)
+    z=base_height_map(frame.depth,frame.K,frame.depth_scale_m,T)
+    dets = suppress_near_identical_masks(dets)
     raw_dets = dets
     dets,noise_stats=clean_area_masks(dets,cfg)
     raw_by_clean_id = {id(clean): raw.mask for clean, raw in zip(dets, raw_dets)}
@@ -99,6 +105,13 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSetti
                        fragment_areas_px=[int(np.count_nonzero(d.mask)) for d in parts])
         else:
             rec.update(noise_stats[i], grouped_fragment_count=1)
+    if diagnostic_directory():
+        masks = {id(d): d.mask for d in dets}
+        for pair in relations.evidence:
+            if not pair['touching']:
+                a, b = masks[pair['i']], masks[pair['j']]
+                pair['edge_evidence'] = (edge_evidence(a, b, z, cfg.near_px, table_z_mm, cfg),
+                                         edge_evidence(b, a, z, cfg.near_px, table_z_mm, cfg))
     pixel_cache = {id(d): np.nonzero(d.mask) for d in dets}
     inner=exclusive_inner_masks(dets,z.shape,cfg.erode_px)
     # BASE surface median is diagnostic only, never used for overlap ordering.
@@ -134,9 +147,11 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSetti
         tool=tool_configs[d.class_id]
         try:
             ax=analyze(d.mask,tool.get('handle_end'),None,class_id=d.class_id,log=log)
-            c.grasp_pixel=np.asarray(ax.grasp).tolist(); c.axis_pixel=np.asarray(ax.axis).tolist()
-            c.bbox_clear, blockers, c.bbox_reason, c.bbox_clearance_px=grasp_mask_screen(d,ax.grasp,dets,cfg,pixel_cache=pixel_cache)
-            c.bbox_blockers=[names[j] for j in blockers]
+            screen = grasp_mask_screen(d, ax.grasp, dets, cfg, pixel_cache=pixel_cache)
+            c.grasp_pixel = np.asarray(ax.grasp).tolist()
+            c.axis_pixel = np.asarray(ax.axis).tolist()
+            c.bbox_clear, blockers, c.bbox_reason, c.bbox_clearance_px = screen
+            c.bbox_blockers = [names[j] for j in blockers]
             # Exclude boundaries and ambiguous instance pixels from Depth only.
             # PCA uses the noise-filtered mask. The strict projection/yaw search
             # uses the exclusive inner mask and can choose a shorter valid axis span.
@@ -149,7 +164,30 @@ def inspect_rgbd(detections, frame, geo, tool_configs, table_z_mm, cfg=AreaSetti
                 if p[2]<table_z_mm+cfg.min_height_mm: raise ValueError('surface below table')
                 if p[2]>table_z_mm+cfg.max_surface_height_mm: raise ValueError('surface above permitted table height')
                 return p
-            target=to_target(clean,ax,checked,tool.get('grasp_offset_mm'))
+            target = None
+            if screen[1]:
+                for shift in ALTERNATE_GRASP_SHIFTS:
+                    try:
+                        alternate = analyze(d.mask, tool.get('handle_end'), None,
+                                            class_id=d.class_id, target_shift=shift)
+                        distance = float(np.linalg.norm(alternate.grasp - ax.grasp))
+                        if not 0 < distance <= ALTERNATE_GRASP_RADIUS_PX:
+                            continue
+                        alternate_screen = grasp_mask_screen(d, alternate.grasp, dets, cfg,
+                                                             pixel_cache=pixel_cache)
+                        if not alternate_screen[0]:
+                            continue
+                        target = to_target(clean, alternate, checked, tool.get('grasp_offset_mm'))
+                    except ValueError:
+                        continue
+                    c.grasp_pixel = np.asarray(alternate.grasp).tolist()
+                    c.axis_pixel = np.asarray(alternate.axis).tolist()
+                    c.bbox_clear, _, c.bbox_reason, c.bbox_clearance_px = alternate_screen
+                    c.bbox_blockers = []
+                    log(f'  alternate grasp accepted: {shift:+d} handle bins, {distance:.1f}px from default')
+                    break
+            if target is None:
+                target = to_target(clean, ax, checked, tool.get('grasp_offset_mm'))
             c.surface_xyz_mm=list(target.point_mm); c.yaw_deg=float(target.yaw_deg); c.heading_known=bool(target.heading_known); c.grasp_valid=True
         except ValueError as e: c.reason=str(e)
     ordered = rank_area_candidates(results)

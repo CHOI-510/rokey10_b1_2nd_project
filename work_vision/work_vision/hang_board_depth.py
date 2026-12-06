@@ -8,7 +8,21 @@ class BoardDepthError(HangMeasurementError):
     pass
 
 
-def measure_board(depth, scale_m, shape, K, T, detections, pin_mask, cfg, *, log=lambda _: None):
+def exclusion_mask(detections, shape, cfg):
+    from .hang_analyzer import integer
+    margin = integer(cfg,'mask_margin_px',0,50)
+    blocked = np.zeros(shape,np.uint8)
+    for d in detections:
+        m = np.asarray(d.mask)
+        if m.shape != shape or m.dtype != bool:
+            raise HangMeasurementError('invalid detection mask')
+        blocked |= m.astype(np.uint8)
+    if margin:
+        blocked = cv2.dilate(blocked,np.ones((2*margin+1,2*margin+1),np.uint8))
+    return blocked
+
+
+def measure_board(depth, scale_m, shape, K, T, detections, pin_mask, cfg, *, log=lambda _: None, excluded=None, expected_offset=None):
     from .hang_analyzer import number, integer
     z = np.asarray(depth)
     try:
@@ -32,15 +46,7 @@ def measure_board(depth, scale_m, shape, K, T, detections, pin_mask, cfg, *, log
     if n @ T[:3,2] <= .1:
         raise HangCalibrationError('board normal must point away from camera')
     stride = integer(cfg,'stride_px',1,32)
-    margin = integer(cfg,'mask_margin_px',0,50)
-    blocked = np.zeros(shape,np.uint8)
-    for d in detections:
-        m = np.asarray(d.mask)
-        if m.shape != shape or m.dtype != bool:
-            raise HangMeasurementError('invalid detection mask')
-        blocked |= m.astype(np.uint8)
-    if margin:
-        blocked = cv2.dilate(blocked,np.ones((2*margin+1,2*margin+1),np.uint8))
+    blocked = exclusion_mask(detections, shape, cfg) if excluded is None else excluded
     yy,xx = np.mgrid[y0:y1:stride,x0:x1:stride]
     eligible = blocked[yy,xx]==0
     zz = z[yy,xx].astype(float)*scale
@@ -86,5 +92,12 @@ def measure_board(depth, scale_m, shape, K, T, detections, pin_mask, cfg, *, log
     log(f"DEPTH_PLANE p10={p10:.2f} median={med:.2f} p90={p90:.2f} spread={p90-p10:.2f}mm span_px={[int(np.ptp(u[inliers])),int(np.ptp(v[inliers]))]}")
     if p90-p10 > number(cfg,'max_spread_mm',.001,1000):
         raise BoardDepthError('board surface depth inconsistent')
+    if expected_offset is not None:
+        error = float(abs(med - expected_offset))
+        log(f'DEPTH_REFERENCE expected={expected_offset:.2f}mm measured={med:.2f}mm error={error:.2f}mm')
+        if cfg.get('reference_tolerance_mm') is not None:
+            limit = number(cfg, 'reference_tolerance_mm', .001, 1000)
+            if error > limit:
+                raise BoardDepthError('board plane outside calibrated reference')
     # This is a dominant plane hypothesis, not semantic board recognition.
     return n*med,n

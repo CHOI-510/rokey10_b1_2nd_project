@@ -23,15 +23,16 @@ def test_ring_background_higher_confidence_excluded():
     ds = [background, held]
     assert select(ds, 'ring', SHAPE, 30, .5, 2.) is held
     assert select(ds, 'ring', SHAPE, 30, .5, 2., roi=ROI) is held
-    # Strong confidence disagreement remains a rejection without ROI.
+    # Once both pass the confidence floor, select the dominant area.
     held.confidence = .85
-    with pytest.raises(HangMeasurementError, match='area and confidence disagree'):
-        select(ds, 'ring', SHAPE, 30, .5, 2.)
+    assert select(ds, 'ring', SHAPE, 30, .5, 2.) is held
     assert select(ds, 'ring', SHAPE, 30, .5, 2., roi=ROI) is held
-    # A small confidence gap must not bypass the area-dominance guard.
+    # Similar-sized candidates still require rejection.
     similar = det('ring', 420, 200, 580, 350, .85)
     with pytest.raises(HangMeasurementError, match='ambiguous candidates'):
         select([held, similar], 'ring', SHAPE, 30, .5, 2.)
+    held.confidence = .49
+    assert select(ds, 'ring', SHAPE, 30, .5, 2.) is background
 
 
 def test_pin_central_candidate():
@@ -72,3 +73,18 @@ def test_analyzer_preserves_outside_masks_for_depth(monkeypatch):
     assert result.ring_uv == baseline.ring_uv and result.pin_uv == baseline.pin_uv
     np.testing.assert_allclose(result.pin_mm, baseline.pin_mm)
     assert any('제외' in s and 'ROI' in s for s in logs)
+
+
+@pytest.mark.parametrize(('name', 'min_area'), [('ring', 30), ('pin', 20)])
+def test_boundary_filter_ignores_tiny_detached_pixel(name, min_area):
+    item = det(name, 250, 180, 280, 220)
+    item.mask[30, 0] = True
+    assert select([item], name, SHAPE, min_area, .5, roi=ROI) is item
+    assert item.mask[30, 0]
+
+
+@pytest.mark.parametrize(('name', 'min_area'), [('ring', 30), ('pin', 20)])
+def test_boundary_filter_rejects_clipped_main_component(name, min_area):
+    item = det(name, 250, 0, 280, 220)
+    with pytest.raises(HangMeasurementError, match='no valid candidate'):
+        select([item], name, SHAPE, min_area, .5, roi=ROI)

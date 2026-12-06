@@ -52,7 +52,9 @@ def refine(detections, image_shape, view_id=''):
         crop=mask[y:y+bh,x:x+bw]
         n,_,stats,_=cv2.connectedComponentsWithStats(m[y:y+bh,x:x+bw], connectivity=8)
         if n<2 or stats[1:,cv2.CC_STAT_AREA].max()/area < S.MIN_COMPONENT_FRACTION:
-            rejected[id(d)]='fragmented mask'; continue
+            fraction = stats[1:,cv2.CC_STAT_AREA].max()/area if n >= 2 else 0.0
+            rejected[id(d)] = f'fragmented mask: fraction={fraction:.3f}, min={S.MIN_COMPONENT_FRACTION}'
+            continue
         valid.append(_Candidate(d,area,(x,y,x+bw,y+bh),crop))
     # Resolve cross-class conflicts first, even if one would have been suppressed
     # by same-class deduplication. Keep distinct same-class objects if not overlapping.

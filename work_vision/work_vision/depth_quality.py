@@ -42,7 +42,7 @@ def _project(u, v, vals, max_spread, K, T, log=lambda _: None):
     p10, med, p90 = np.percentile(vals, (10, 50, 90))
     log(f'    Depth ({u:.1f}, {v:.1f}) | 중앙값 {med:.2f}mm | P10~P90 {p10:.2f}~{p90:.2f}mm | 편차 {p90-p10:.2f}/{max_spread:.2f}mm')
     if p90 - p10 > max_spread:
-        raise ValueError('inconsistent depth')
+        raise ValueError(f'inconsistent depth: P90-P10={p90-p10:.2f}mm, max={max_spread:.2f}mm')
     p = g.transform(T, g.deproject(u, v, med, K))
     if not np.isfinite(p).all():
         raise ValueError('invalid projected depth')
@@ -60,7 +60,7 @@ def _local_projector(geo, det, frame, min_samples, max_spread, log=lambda _: Non
             log(f'    Depth 표본 ({u:.1f}, {v:.1f}) | {2*r+1}×{2*r+1} 영역 | 유효 {vals.size}개 (최소 {min_samples}개)')
             if vals.size >= min_samples:
                 return _project(u,v,vals,max_spread,K,T,log)
-        raise ValueError('insufficient local depth samples')
+        raise ValueError(f'insufficient local depth samples: {vals.size} < {min_samples}')
     return project
 
 

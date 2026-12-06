@@ -92,3 +92,20 @@ def test_pin_inside_filled_ring_interior():
     m = np.zeros_like(m); m[25:85, 50:61] = True
     out, uv, mode = repair_mask(m, other, 'pin', PIN_ARGS)
     assert mode == 'NONE' and tuple(uv) == (55, 25) and np.array_equal(out, m)
+
+
+def test_pin_ignores_noise_above_tip_but_far_to_the_side():
+    m = pin()
+    m[5, 90] = True
+    out, uv, mode = repair_mask(m, np.zeros_like(m), 'pin', PIN_ARGS)
+    assert mode == 'A' and tuple(uv) == (55, 10)
+    assert not out[5, 90]
+
+
+def test_ring_rim_near_but_not_covering_pin_tip_is_accepted():
+    m = pin()
+    other = np.zeros_like(m)
+    other[4:18, 56:76] = True
+    out, uv, mode = repair_mask(m, other, 'pin', PIN_ARGS)
+    assert mode == 'NONE' and tuple(uv) == (55, 10)
+    assert np.array_equal(out, m)

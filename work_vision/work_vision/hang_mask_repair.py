@@ -4,31 +4,21 @@ Experimental: validate on recorded frames before enabling automatic motion.
 import cv2
 import numpy as np
 from .hang_geometry import HangMeasurementError
-from .hang_masks import ring_center, pin_tip
+from .hang_masks import components, noise_size, ring_center, pin_tip
 
-MAX_RING_NOISE_PX = 50
-MAX_RING_NOISE_RATIO = .005
-MAX_PIN_NOISE_PX = 4
-MAX_PIN_NOISE_RATIO = .02
 PIN_RING_BOUNDARY_PX = 5  # trial native-image pixels, not measured material thickness
 KERNELS = (3, 5)
 MAX_ADDED_RATIO = .05
 MAX_CENTER_SHIFT = 2.
 
 
-def components(mask):
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
-    areas = stats[1:, cv2.CC_STAT_AREA].astype(int)
-    order = np.argsort(-areas, kind='stable')
-    return labels, [int(i)+1 for i in order], [int(areas[i]) for i in order]
+
+def ring_edge_distances(mask):
+    return cv2.distanceTransform(np.pad(mask.astype(np.uint8), 1),
+                                 cv2.DIST_L2, cv2.DIST_MASK_PRECISE)[1:-1, 1:-1]
 
 
-def describe(mask):
-    _, _, areas = components(np.asarray(mask, dtype=bool))
-    return f'components={len(areas)} areas={areas} dominant={areas[0]/sum(areas):.3f}' if areas else 'components=0 areas=[]'
-
-
-def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None):
+def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None, other_rim=None):
     """Return (mask, reference pixel, mode). Never invent a Pin tip.
     Ring B/C repair requires a valid stable reference on the original major component.
     Pin B/C repair requires an observed, unchanged upper tip and a narrow internal gap.
@@ -41,13 +31,13 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None):
     fn = ring_center if name == 'ring' else pin_tip
     def reject(reason):
         raise HangMeasurementError(f'{name}: {reason}')
-    def reference(x):
+    def reference(x, *, known_single=True):
         try:
-            return fn(x, *args)
+            return fn(x, *args, known_single=known_single)
         except HangMeasurementError as e:
             reject(str(e))
     labels, ids, areas = components(m)
-    log(f'{name} original {describe(m)}')
+    log(f'{name} original components={len(areas)} areas={areas}')
     if not areas:
         reject('empty mask')
     def pin_visible(uv):
@@ -56,19 +46,16 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None):
         # Experimental boundary proxy: validate material thickness on real frames.
         if not m[y,x]:
             reject('pin tip not present in original mask')
-        y0,y1=max(0,y-8),min(m.shape[0],y+2)
-        x0,x1=max(0,x-2),min(m.shape[1],x+3)
-        region = other[y0:y1,x0:x1]
-        if region.any():
-            dist = cv2.distanceTransform(np.pad(other.astype(np.uint8), 1),
-                                         cv2.DIST_L2, cv2.DIST_MASK_PRECISE)[1:-1, 1:-1]
-            boundary = region & (dist[y0:y1,x0:x1] <= PIN_RING_BOUNDARY_PX)
-            log(f'pin overlap | filled={int(region.sum())} boundary={int(boundary.sum())} '
-                f'boundary_width={PIN_RING_BOUNDARY_PX}px')
-            if boundary.any():
+        # Check the observed tip itself against the silhouette rim. A nearby
+        # rim pixel alone does not establish that this endpoint is covered.
+        if other[y, x]:
+            dist = ring_edge_distances(other) if other_rim is None else other_rim
+            distance = float(dist[y, x])
+            log(f'pin overlap | tip_distance_to_ring_edge={distance:.2f}px')
+            if distance <= PIN_RING_BOUNDARY_PX:
                 reject('pin tip near estimated ring boundary')
     if len(areas) == 1 or not enabled:
-        uv = reference(m)
+        uv = reference(m, known_single=len(areas) == 1)
         if name == 'pin' and enabled:
             pin_visible(uv)
         log(f'{name} mode=NONE uv={uv.tolist()}')
@@ -76,11 +63,7 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None):
     total = sum(areas)
     major = labels == ids[0]
     # A: class-specific tiny islands; never discard a potential upper Pin tip.
-    max_noise_px = MAX_RING_NOISE_PX if name == 'ring' else MAX_PIN_NOISE_PX
-    max_noise_ratio = MAX_RING_NOISE_RATIO if name == 'ring' else MAX_PIN_NOISE_RATIO
-    noise_px = max(areas[1:])
-    noise_ratio = sum(areas[1:])/total
-    eligible = (noise_px <= max_noise_px and noise_ratio <= max_noise_ratio)
+    eligible, noise_px, max_noise_px, noise_ratio, max_noise_ratio = noise_size(areas, name)
     log(f'{name} Case A | 최대 분리 성분 {noise_px}/{max_noise_px}px | '
         f'전체 노이즈 {noise_ratio:.4%}/{max_noise_ratio:.4%} | '
         f'면적 조건 {"통과" if eligible else "실패"}')
@@ -88,7 +71,11 @@ def repair_mask(mask, other, name, args, *, enabled=True, log=lambda _: None):
         uv = reference(major)
         removed = m & ~major
         if name == 'pin':
-            if np.nonzero(removed)[0].min() <= int(uv[1])+max(2,int(args[2])):
+            ry, rx = np.nonzero(removed)
+            yy, xx = np.nonzero(major)
+            top = yy <= int(uv[1]) + max(2, int(args[2]))
+            if np.any((ry <= int(uv[1]) + max(2, int(args[2])))
+                      & (rx >= xx[top].min() - 2) & (rx <= xx[top].max() + 2)):
                 reject('noise candidate near observed pin tip')
             pin_visible(uv)
         else:
