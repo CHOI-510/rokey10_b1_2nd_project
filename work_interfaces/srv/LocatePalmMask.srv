@@ -16,5 +16,6 @@ uint8 MULTIPLE_HANDS=2
 uint8 INVALID_PALM=3
 uint8 palm_status
 float64[2] center_uv # single palm: mean of landmarks 0,5,9,13,17
+float64[10] palm_landmarks_uv # SINGLE_HAND: flattened (u,v) of 0,5,9,13,17
 # SINGLE_HAND만 1개 마스크, 다른 상태는 빈 목록.
 sensor_msgs/CompressedImage[] palm_masks

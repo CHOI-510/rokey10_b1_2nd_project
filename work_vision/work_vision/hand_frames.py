@@ -1,5 +1,6 @@
 """Capture and consume one synchronized wrist RGB-D pair, without MediaPipe or ROS client calls."""
 import math
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -12,8 +13,10 @@ from work_common.errors import ErrorCode
 from work_common.stamps import to_ns
 from work_common.types import Origin
 from .cameras import FrameError
-from .hand_depth import finite, palm_xyz, wrist_transform, stable_xyz
-from .hand_surface import CENTER_RADIUS_PX, validate_surface, exclude_tool_masks
+from .hand_depth import finite, wrist_transform, stable_xyz
+from .hand_surface import CENTER_RADIUS_PX
+from .hand_occlusion import detect_occluders, visible_palm_xyz, ModelUnavailable, ModelInferenceError
+from .hand_debug import depth_diagnostics, overlay_diagnostics, FailureCapture
 
 MAX_FRAME_AGE_S = 1.5
 
@@ -44,7 +47,7 @@ def decode_masks(messages, frame):
     return masks
 
 
-def draw_hand_preview(color, masks, center, ok, status, title, radius=CENTER_RADIUS_PX):
+def draw_hand_preview(color, masks, center, ok, status, title, radius=CENTER_RADIUS_PX, diagnostics=None):
     """MediaPipe palm mask + center + depth verdict over the wrist RGB frame (BGR)."""
     image = np.ascontiguousarray(color, dtype=np.uint8).copy()
     tint = (60, 200, 60) if ok else (40, 40, 230)          # BGR: green accepted, red rejected
@@ -57,12 +60,19 @@ def draw_hand_preview(color, masks, center, ok, status, title, radius=CENTER_RAD
         image = cv2.addWeighted(layer, .35, image, .65, 0)
         contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         cv2.drawContours(image, contours, -1, tint, 2)
+    if diagnostics is not None:
+        image = overlay_diagnostics(image, diagnostics)
     if center is not None and np.all(np.isfinite(center)):
         u, v = (int(round(float(c))) for c in center[:2])
         cv2.circle(image, (u, v), int(radius), (0, 220, 255), 1)   # validate_surface central disk
         cv2.drawMarker(image, (u, v), (0, 220, 255), cv2.MARKER_CROSS, 14, 2)
-    cv2.rectangle(image, (0, 0), (image.shape[1], 46), (0, 0, 0), -1)   # readable text bar
-    for i, line in enumerate((title, status)):
+    lines = [title, status]
+    if diagnostics is not None and diagnostics.get('summary'):
+        lines.append(diagnostics['summary'].split(' D10/')[0])
+    if diagnostics is not None and "candidate_id" in diagnostics:
+        lines.append(f"candidate P{diagnostics['candidate_id']}")
+    cv2.rectangle(image, (0, 0), (image.shape[1], 6+20*len(lines)), (0, 0, 0), -1)
+    for i, line in enumerate(lines):
         cv2.putText(image, line, (6, 18 + 20*i), cv2.FONT_HERSHEY_SIMPLEX, .5,
                     (255, 255, 255) if i == 0 else tint, 1, cv2.LINE_AA)
     return image
@@ -75,6 +85,8 @@ class HandFrames:
         # Bounded memory: one pending token, consumed exactly once or replaced/expired.
         self.pending = None
         self.session = None
+        self.failure_capture = FailureCapture()
+        self.allow_alternate = os.environ.get("WORK_HAND_ALLOW_ALTERNATE", "0") == "1"
         robot = node.cfg.load('robot')
         table = robot['table']
         handoff = robot.get('handoff') or {}
@@ -214,36 +226,34 @@ class HandFrames:
             try:
                 center = finite(req.center_uv, 2)
                 preview["center"] = center
-                mask = validate_surface(frame, masks[0], center, transform, self.min_z, max_z)
-                # Keep the original closer-depth guard on the unmodified palm first.
-                point = palm_xyz(frame, xy, transform, self.min_z, max_z, palm_masks=[mask])
-                if not self.node.tool_det.ready:
-                    return self.fail(res, ErrorCode.NOT_IMPLEMENTED, 'tool_model not loaded for handoff')
-                try:
-                    tools = self.node.tool_det.run(frame.color)
-                except Exception as e:
-                    return self.fail(res, ErrorCode.INTERNAL, 'handoff tool inference failed: ' + str(e))
-                clean_mask = exclude_tool_masks(mask, center, [d.mask for d in tools])
-                # Avoid duplicate geometry when YOLO excludes no palm pixels.
-                # When it does, both support and XYZ must be recomputed.
-                if not np.array_equal(clean_mask, mask):
-                    validate_surface(frame, clean_mask, center, transform, self.min_z, max_z)
-                    point = palm_xyz(frame, xy, transform, self.min_z, max_z, palm_masks=[clean_mask])
-                # A depth-only match elsewhere in the polygon must not replace its center.
-                camera_point = np.linalg.inv(transform) @ np.r_[point, 1.]
-                K = np.asarray(frame.K).reshape(3, 3)
-                pixel = (K @ camera_point[:3])[:2] / camera_point[2]
-                if np.linalg.norm(pixel - center) > 25.:
-                    raise ValueError("PALM_OCCLUDED: depth point far from palm center")
+                mask = masks[0]
+                blocked = detect_occluders(self.node, frame, preview)
+                point = visible_palm_xyz(frame, mask, center, xy, transform,
+                                         self.min_z, max_z, blocked, preview,
+                                         landmarks=req.palm_landmarks_uv,
+                                         allow_alternate=self.allow_alternate)
+            except ModelUnavailable as e:
+                return self.frame_failure(res, ErrorCode.NOT_IMPLEMENTED, str(e), req.job_id)
+            except ModelInferenceError as e:
+                return self.frame_failure(res, ErrorCode.INTERNAL, str(e), req.job_id)
             except (ValueError, cv2.error) as e:
                 reason = str(e)
                 if not reason.startswith(("PALM_OCCLUDED", "INSUFFICIENT_DEPTH")):
                     reason = ("PALM_OCCLUDED: " if "obscured" in reason or "multiple" in reason else
                               "PALM_NOT_DETECTED: " if "no RGB palm" in reason else "INSUFFICIENT_DEPTH: ") + reason
+                # Diagnostics must never convert a rejection into a valid sample.
+                self.diagnose(req, frame, masks[0], preview, pose, xy, transform, max_z, reason)
                 return reject(reason)
+            if getattr(self.node, 'preview_publishers', {}).get(req.view_id) is not None:
+                self.diagnose(req, frame, masks[0], preview, pose, xy, transform, max_z, '')
             if not self.fresh(frame):
                 return self.frame_failure(res, ErrorCode.STALE_FRAME, 'INSUFFICIENT_DEPTH: hand frame expired during measurement', req.job_id)
             samples = session["samples"]
+            candidate_id = preview["candidate_id"]
+            if samples and session.get("candidate_id") != candidate_id:
+                samples.clear()
+                self.log("UNSTABLE_PALM: measurement candidate changed", req.job_id)
+            session["candidate_id"] = candidate_id
             if samples and (stamp <= samples[-1][0] or stamp-samples[-1][0] > 1_000_000_000
                             or any(np.linalg.norm(point-q)>10. for _,q in samples)):
                 samples.clear()
@@ -261,6 +271,19 @@ class HandFrames:
                 self.publish_preview(req, res, preview)
             self.lock.release()
 
+    def diagnose(self, req, frame, palm, preview, pose, xy, transform, max_z, reason):
+        if 'center' not in preview:
+            return
+        try:
+            summary = depth_diagnostics(frame, palm, preview['center'], transform, self.min_z, max_z, preview)
+            preview['summary'] = summary
+            if reason:
+                self.log('HAND_DEPTH_DEBUG ' + summary, req.job_id)
+                self.failure_capture.save(frame, palm, preview['center'], pose, xy, transform,
+                                          [self.min_z, max_z], reason, preview)
+        except Exception as error:
+            self.log(f'hand diagnostics failed: {error}', req.job_id)
+
     def publish_preview(self, req, res, preview):
         """Show the MediaPipe palm result on the GUI's last-vision panel. Never affects the measurement."""
         publisher = getattr(self.node, 'preview_publishers', {}).get(req.view_id)
@@ -276,7 +299,7 @@ class HandFrames:
             frame = preview["frame"]
             title = f'HANDOFF palm | {req.view_id} | {req.job_id or "-"}'
             image = draw_hand_preview(frame.color, preview.get("masks", []), preview.get("center"),
-                                      ok, status, title)
+                                      ok, status, title, diagnostics=preview)
             done, jpg = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 80])
             if done:
                 publisher.publish(CompressedImage(header=frame.header, format='jpeg', data=jpg.tobytes()))
@@ -302,7 +325,7 @@ class HandFrames:
             if incomplete or (session["stamp"] is not None and to_ns(session["stamp"]) != session["last_capture"]):
                 session["samples"].clear()
                 if incomplete:
-                    reason = "INSUFFICIENT_DEPTH: last capture not measured or expired"
+                    reason += "; last capture not measured or expired"
             if session["pose"] is not None and not (np.array_equal(req.capture_posx, session["pose"])
                                                       and np.array_equal(req.xy_mm, session["xy"])):
                 reason = 'INVALID_REQUEST: final XY or pose mismatch'

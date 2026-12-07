@@ -73,6 +73,7 @@ def capture_sample(sample):
         get_clock=lambda: SimpleNamespace(now=lambda: clock),
         hub=SimpleNamespace(wait=wait),
         tool_det=SimpleNamespace(ready=True, run=lambda image: []),
+        hang_det=SimpleNamespace(ready=True, run=lambda image: []),
     )
     service = HandFrames(vision)
     result = service.capture(CaptureHandFrame.Request(view_id='robot_view', job_id='handoff'),
@@ -85,7 +86,9 @@ def measure_request(picture, masks):
     return MeasureHandFrame.Request(view_id='robot_view', job_id='handoff',
                                     frame_token=picture.frame_token, stamp=picture.image.header.stamp,
                                     xy_mm=POSE[:2], capture_posx=POSE, palm_status=int(bool(masks)),
-                                    center_uv=[100., 100.], palm_masks=masks)
+                                    center_uv=[100., 100.],
+                                    palm_landmarks_uv=[100.,125.,75.,95.,90.,80.,110.,85.,125.,115.],
+                                    palm_masks=masks)
 
 
 def mask_message(picture, mask):

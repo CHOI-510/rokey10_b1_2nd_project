@@ -77,9 +77,11 @@ class ScriptedContext:
             if self.failure == 'expired_once' and self.count == 1:
                 return self.response(success=False, error_code=ErrorCode.STALE_FRAME, reason='expired')
             return self.response(frame_token=self.token, stamp=self.stamp,
-                                 palm_status=1, center_uv=[100.,100.], palm_masks=[])
+                                 palm_status=1, center_uv=[100.,100.],
+                                 palm_landmarks_uv=[100.,125.,75.,95.,90.,80.,110.,85.,125.,115.], palm_masks=[])
         if name == names.MEASURE_HAND_FRAME:
             assert list(request.xy_mm) == self.xyz[:2] and list(request.capture_posx) == self.pose
+            assert list(request.palm_landmarks_uv) == [100.,125.,75.,95.,90.,80.,110.,85.,125.,115.]
             valid = self.failure != 'occluded'
             return self.response(stamp=self.stamp, point_mm=self.xyz, valid=valid,
                                  stable=valid and self.count >= (4 if self.failure == 'expired_once' else 3),
