@@ -123,13 +123,13 @@ class PalmDetector:
         # Do not silently discard an invalid candidate or replace it with another hand.
         count = len(result.hand_landmarks)
         if count != 1:
-            return count, None, None
+            return count, None, None, None
         points = [(p.x * width, p.y * height) for p in result.hand_landmarks[0]]
         mask = palm_polygon(points, (height, width))
         center = palm_center(points, width, height)
         if center is None:
             raise ValueError("invalid palm center")
-        return count, mask, center
+        return count, mask, center, np.asarray(points, dtype=float)[[0, 5, 9, 13, 17]].reshape(10)
 
     def close(self):
         self.landmarker.close()

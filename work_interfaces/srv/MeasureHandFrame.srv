@@ -7,6 +7,7 @@ float64[2] xy_mm
 float64[6] capture_posx
 uint8 palm_status
 float64[2] center_uv
+float64[10] palm_landmarks_uv # same order and frame as LocatePalmMask
 sensor_msgs/CompressedImage[] palm_masks
 ---
 bool success

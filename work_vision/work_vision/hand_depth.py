@@ -33,7 +33,7 @@ HAND_DEPTH_SUPPORT_WINDOW = (7, 7)
 HAND_DEPTH_SUPPORT_MIN = 30
 
 
-def palm_xyz(frame, xy, transform, min_z, max_z, *, palm_masks=None):
+def palm_xyz(frame, xy, transform, min_z, max_z, *, palm_masks=None, preferred_uv=None, verified_ring_hole=None):
     """RGB 손바닥 영역 안의 유효 깊이를 우선 측정한다. 영역 밖의 물체는 후보에서 제외한다."""
     xy = finite(xy, 2)
     depth = np.asarray(frame.depth, dtype=float)
@@ -108,7 +108,23 @@ def palm_xyz(frame, xy, transform, min_z, max_z, *, palm_masks=None):
     _, labels = cv2.connectedComponents(mask, connectivity=8)
     indices = np.flatnonzero(supported)
     if np.unique(labels[rows[indices], cols[indices]]).size != 1:
-        raise ValueError('multiple depth candidates near top-view XY')
+        # A filled ring ROI can split one visible palm into a hole and an
+        # exterior. Select the measured hole component only if independently
+        # verified by the ring depth separation and all supported surfaces
+        # have the same depth band. Never merge disconnected depth geometry.
+        uv = finite(preferred_uv, 2) if preferred_uv is not None else None
+        hole = np.asarray(verified_ring_hole) if verified_ring_hole is not None else None
+        if uv is None or hole is None or hole.shape != depth.shape or hole.dtype != np.bool_:
+            raise ValueError('multiple depth candidates near top-view XY')
+        u, v = np.rint(uv).astype(int)
+        if (not (0 <= u < depth.shape[1] and 0 <= v < depth.shape[0])
+                or not hole[v, u] or labels[v, u] == 0
+                or np.ptp(np.percentile(z[indices], [10, 90])) > 20.):
+            raise ValueError('multiple depth candidates near top-view XY')
+        label = labels[v, u]
+        indices = indices[labels[rows[indices], cols[indices]] == label]
+        if not indices.size:
+            raise ValueError('no supported ring-hole palm surface')
     # A low percentile avoids choosing an isolated minimum-depth pixel.
     near_depth = float(np.percentile(z[indices], HAND_DEPTH_NEAR_PERCENTILE))
     lower = near_depth - HAND_DEPTH_NEAR_BAND_MM
@@ -122,7 +138,12 @@ def palm_xyz(frame, xy, transform, min_z, max_z, *, palm_masks=None):
     band = band[counts[rows[band], cols[band]] >= HAND_DEPTH_SUPPORT_MIN]
     if not band.size:
         raise ValueError('no supported near-depth band')
-    i = band[np.argmin(distance[band])]
+    if preferred_uv is None:
+        i = band[np.argmin(distance[band])]
+    else:
+        uv = finite(preferred_uv, 2)
+        pixel_distance = np.hypot(cols[band]-uv[0], rows[band]-uv[1])
+        i = band[np.argmin(pixel_distance)]
     row, col = rows[i], cols[i]
     label = labels[row, col]
     window = np.s_[max(0, row - 3):row + 4, max(0, col - 3):col + 4]

@@ -124,7 +124,8 @@ def locate_hand_depth_real(ctx, xy, pose, hold):
             result = call(names.MEASURE_HAND_FRAME, MeasureHandFrame.Request(
                 **common, frame_token=picture.frame_token, stamp=masks.stamp,
                 xy_mm=xy, capture_posx=pose, palm_status=masks.palm_status,
-                center_uv=masks.center_uv, palm_masks=masks.palm_masks), sampling_deadline)
+                center_uv=masks.center_uv, palm_landmarks_uv=masks.palm_landmarks_uv,
+                palm_masks=masks.palm_masks), sampling_deadline)
             if not result.success:
                 if reject_frame(result, 'Depth'):
                     break

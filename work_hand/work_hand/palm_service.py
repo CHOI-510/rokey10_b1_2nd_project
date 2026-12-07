@@ -35,7 +35,7 @@ def locate_palm_mask(node, req, res):
     if node.detector is None:
         return fail(ErrorCode.NOT_IMPLEMENTED, 'MediaPipe detector unavailable')
     try:
-        count, mask, center = node.detector.detect_masks(bgr)
+        count, mask, center, landmarks = node.detector.detect_masks(bgr)
     except (ValueError, cv2.error) as e:
         # Invalid landmark geometry rejects the entire sample (never select another hand).
         res.success, res.error_code, res.reason = True, int(ErrorCode.OK), "INVALID_PALM: " + str(e)
@@ -48,6 +48,10 @@ def locate_palm_mask(node, req, res):
     encoded = []
     if count == 1:
         res.center_uv = list(center)
+        points = np.asarray(landmarks, dtype=float)
+        if points.shape != (10,) or not np.isfinite(points).all():
+            return fail(ErrorCode.INTERNAL, 'invalid palm landmarks from detector')
+        res.palm_landmarks_uv = points.tolist()
         if (mask.dtype != np.bool_ or mask.shape != bgr.shape[:2] or not mask.any()):
             return fail(ErrorCode.INTERNAL, 'invalid palm mask from detector')
         try:
