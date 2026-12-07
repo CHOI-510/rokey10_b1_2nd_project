@@ -24,15 +24,19 @@ def test_missing_center():
         validate_surface(f,m,[50,50],t,100,230)
 
 
-def test_nearer_center():
-    f,m,t = fixture(); f.depth[46:55,46:55] = 260
-    with pytest.raises(ValueError, match='PALM_OCCLUDED'):
-        validate_surface(f,m,[50,50],t,100,230)
+def test_nearer_center_is_skipped_as_tool_layer():
+    f,m,t = fixture(); f.depth[46:55,46:55] = 260       # 공구: 가장 높은 면 -> 건너뛰고 아래 손바닥 면을 본다
+    assert validate_surface(f,m,[50,50],t,100,230) is m
 
 
-def test_two_inband_surfaces():
-    f,m,t = fixture(); f.depth[38:63,38:50] = 290
-    with pytest.raises(ValueError, match='PALM_OCCLUDED'):
+def test_two_inband_surfaces_top_one_is_skipped():
+    f,m,t = fixture(); f.depth[38:63,38:44] = 290
+    assert validate_surface(f,m,[50,50],t,100,230) is m
+
+
+def test_tool_covering_most_of_center_still_fails():
+    f,m,t = fixture(); f.depth[36:65,36:65] = 260       # 아래 손바닥 면이 원판의 65% 미만
+    with pytest.raises(ValueError, match='PALM_OCCLUDED|INSUFFICIENT_DEPTH'):
         validate_surface(f,m,[50,50],t,100,230)
 
 
@@ -59,7 +63,12 @@ def test_mask_and_depth_support_use_original_disk():
         validate_surface(f,m,[50,50],t,100,230)
 
 
-def test_near_foreground_below_depth_cutoff_is_occlusion():
+def test_near_foreground_below_depth_cutoff_is_skipped_as_tool_layer():
     f,m,t = fixture(); f.depth[46:55,46:55] = 225
+    assert validate_surface(f,m,[50,50],t,100,230) is m
+
+
+def test_tool_only_below_depth_cutoff_is_still_occlusion():
+    f,m,t = fixture(); f.depth[:,:] = 225               # 아래에 손바닥 면이 없다
     with pytest.raises(ValueError, match='PALM_OCCLUDED'):
         validate_surface(f,m,[50,50],t,100,230)

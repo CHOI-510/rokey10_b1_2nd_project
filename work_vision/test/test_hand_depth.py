@@ -148,12 +148,30 @@ def test_rgb_palm_excludes_other_palm_sized_depth_object():
     assert point[0] > POSE[0]
 
 
-def test_rgb_palm_keeps_foreground_check_inside_hand():
-    sample = frame([(np.s_[65:135, 65:135], 320),
-                    (np.s_[95:105, 95:105], 225)])
-    with pytest.raises(ValueError, match='obscured'):
+def test_rgb_palm_skips_held_tool_layer_above_the_hand():
+    # 손 위(카메라 쪽)에 공구가 있다: 가장 높은 면과 그 아래 15 mm 는 건너뛰고 손바닥 면을 잰다.
+    sample = frame([(np.s_[50:150, 50:150], 320),
+                    (np.s_[92:108, 92:108], 225)])
+    point = palm_xyz(sample, POSE[:2], TRANSFORM, TABLE+80, 236,
+                     palm_masks=[palm_mask(np.s_[50:150, 50:150])])
+    assert point[2] == pytest.approx(180.)                       # 공구(z 275)가 아니라 손바닥 높이
+    assert np.hypot(point[0] - POSE[0], point[1] - POSE[1]) < 30.   # 공구에 가려진 곳 바로 옆 손바닥 점
+
+
+def test_rgb_palm_keeps_top_surface_when_no_second_layer():
+    # 면이 하나뿐이면 (공구가 안 보임) 손바닥 윗부분을 잘라 내지 않는다.
+    sample = frame([(np.s_[60:140, 60:140], 320)])
+    point = palm_xyz(sample, POSE[:2], TRANSFORM, TABLE+80, 236,
+                     palm_masks=[palm_mask(np.s_[60:140, 60:140])])
+    np.testing.assert_allclose(point, [450., -180., 180.])
+
+
+def test_rgb_palm_tool_only_still_fails():
+    # 공구 아래에 손바닥 면이 없으면 공구 깊이를 손으로 쓰지 않는다.
+    sample = frame([(np.s_[60:140, 60:140], 225)])
+    with pytest.raises(ValueError):
         palm_xyz(sample, POSE[:2], TRANSFORM, TABLE+80, 236,
-                 palm_masks=[palm_mask(np.s_[65:135, 65:135])])
+                 palm_masks=[palm_mask(np.s_[60:140, 60:140])])
 
 
 @pytest.mark.parametrize('foreground', ['single_pixel', 'thin_ring'])

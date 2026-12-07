@@ -2,6 +2,8 @@
 import cv2
 import numpy as np
 
+from .hand_depth import top_layer_to_skip
+
 CENTER_RADIUS_PX = 12
 MIN_CENTER_SUPPORT = .65
 MAX_CENTER_SPREAD_MM = 20.
@@ -31,6 +33,11 @@ def validate_surface(frame, mask, center, transform, min_z, max_z):
         raise ValueError('INSUFFICIENT_DEPTH: invalid intrinsics')
     x, y = (c-K[0,2])*z/K[0,0], (r-K[1,2])*z/K[1,1]
     base_z = transform[2,0]*x + transform[2,1]*y + transform[2,2]*z + transform[2,3]
+    # 잡고 있는 공구가 손보다 높다. 가장 높은 면과 그 아래 15 mm 는 손 중앙으로 보지 않는다.
+    drop = top_layer_to_skip(r, c, base_z, depth.shape, np.ones(z.shape, dtype=bool))
+    if drop.any():
+        keep = ~drop
+        r, c, z, base_z = r[keep], c[keep], z[keep], base_z[keep]
     # Reject substantial central foreground, including too-close samples.
     foreground_points = (base_z > max_z) | (z <= 250.)
     if np.any(foreground_points):

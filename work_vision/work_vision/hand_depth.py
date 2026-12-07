@@ -31,6 +31,32 @@ HAND_DEPTH_NEAR_PERCENTILE = 10.0
 HAND_DEPTH_NEAR_BAND_MM = 10.0
 HAND_DEPTH_SUPPORT_WINDOW = (7, 7)
 HAND_DEPTH_SUPPORT_MIN = 30
+HAND_DEPTH_TOOL_LAYER_MM = 15.0     # 가장 높은 면(잡고 있는 공구)에서 이만큼 아래까지는 손 후보에서 뺀다
+
+
+def top_layer_to_skip(rows, cols, height, shape, candidate, band_mm=HAND_DEPTH_TOOL_LAYER_MM):
+    """가장 높게 잰 면(공구)과 그 아래 band_mm 안의 픽셀을 True 로 돌려준다.
+
+    조건: 그 아래에 7x7 안에 30개 이상 모인 다른 면이 있을 때만 뺀다. 면이 하나뿐이면(공구가 안 보이는 경우)
+    손바닥 윗부분을 잘라 내지 않도록 아무것도 빼지 않는다."""
+    skip = np.zeros(height.shape, dtype=bool)
+    if not np.any(candidate):
+        return skip
+
+    def dense(select):
+        image = np.zeros(shape, dtype=np.uint8)
+        image[rows[select], cols[select]] = 1
+        count = cv2.boxFilter(image, cv2.CV_32F, HAND_DEPTH_SUPPORT_WINDOW, normalize=False,
+                              borderType=cv2.BORDER_CONSTANT)
+        return select & (count[rows, cols] >= HAND_DEPTH_SUPPORT_MIN)
+
+    top_dense = dense(candidate)
+    if not top_dense.any():
+        return skip
+    layer = candidate & (height > float(height[top_dense].max()) - band_mm)
+    if not dense(candidate & ~layer).any():
+        return skip
+    return layer
 
 
 def palm_xyz(frame, xy, transform, min_z, max_z, *, palm_masks=None):
@@ -71,6 +97,11 @@ def palm_xyz(frame, xy, transform, min_z, max_z, *, palm_masks=None):
             raise ValueError('multiple RGB palm candidates near top-view XY' if matching
                              else 'no RGB palm near top-view XY')
         in_palm = matching[0]
+        # 잡고 있는 공구가 손보다 높다. 가장 높은 면과 그 아래 15 mm 는 손으로 보지 않고 그 다음 면을 본다.
+        drop = top_layer_to_skip(rows, cols, base_z, depth.shape, in_palm & (distance <= 65.))
+        if drop.any():
+            keep = ~drop
+            rows, cols, z, base_z, distance, in_palm = (a[keep] for a in (rows, cols, z, base_z, distance, in_palm))
 
     # Without RGB, retain the original conservative check. With a matched
     # palm mask, require dense foreground support; a thin rim or isolated
